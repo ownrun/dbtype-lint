@@ -93,11 +93,12 @@ is checked elsewhere.
 - **Rust enums:** the texts come from `sqlx` or
   [diesel-derive-enum](https://docs.rs/diesel-derive-enum), also inside of `cfg_attr`. Without them,
   `as_str`, `strum` and `serde` have to agree. `serde` alone is `not checked`, because it shows what
-  JSON gets and not what the database gets.
+  JSON gets and not what the database gets. An enum with `#[repr(i16)]` and a number for each variant
+  is read as numbers, if its `TryFrom` accepts the same ones.
 - **Rust newtypes:** [nutype](https://docs.rs/nutype), and types around a text, a whole number, bytes
   or another newtype. The linter reads every public function that makes the type. The checks have to
   be steps such as `if ... { return Err(...) }` or `ensure!(...)` over the length, the characters,
-  parts of the text, or a `Regex`.
+  parts of the text, such as those of `split_once`, or a `Regex`.
 
 A newtype with a public field, or with `Deserialize` and no `serde(try_from)`, can be filled without
 its check. The linter says so.

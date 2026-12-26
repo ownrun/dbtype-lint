@@ -153,3 +153,56 @@ pub enum TwoStyles {
 pub enum Unclear {
     A1B,
 }
+
+/// Digits are fine before the colon, not after it.
+#[nutype(validate(with = WrongSide::check, error = Error))]
+pub struct WrongSide(String);
+
+impl WrongSide {
+    fn check(s: &str) -> Result<(), Error> {
+        let Some((before, after)) = s.split_once(":") else {
+            return Err(Error);
+        };
+        if before.is_empty() || !before.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()) {
+            return Err(Error);
+        }
+        if after.is_empty() || !after.chars().all(|c| c.is_ascii_lowercase()) {
+            return Err(Error);
+        }
+        Ok(())
+    }
+}
+
+#[nutype(sanitize(with = OtherSpelling::clean), validate(regex = "^[ -~]+$"))]
+pub struct OtherSpelling(String);
+
+impl OtherSpelling {
+    fn clean(s: String) -> String {
+        let s = s.trim();
+        if s.eq_ignore_ascii_case("INBOX") {
+            "INBOX".to_string()
+        } else {
+            s.to_string()
+        }
+    }
+}
+
+/// `try_from` accepts a number that no variant has.
+#[repr(i16)]
+pub enum MoreNumbers {
+    One = 1,
+    Two = 2,
+}
+
+impl TryFrom<i16> for MoreNumbers {
+    type Error = Error;
+
+    fn try_from(value: i16) -> Result<Self, Error> {
+        match value {
+            1 => Ok(Self::One),
+            2 => Ok(Self::Two),
+            3 => Ok(Self::Two),
+            _ => Err(Error),
+        }
+    }
+}

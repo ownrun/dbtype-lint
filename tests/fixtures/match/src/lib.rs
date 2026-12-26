@@ -232,3 +232,89 @@ impl Event {
         }
     }
 }
+
+#[nutype(sanitize(trim, lowercase), validate(with = MediaType::check, error = Error))]
+pub struct MediaType(String);
+
+impl MediaType {
+    fn check(s: &str) -> Result<(), Error> {
+        if s.chars().count() > 40 {
+            return Err(Error);
+        }
+        let Some((kind, subtype)) = s.split_once('/') else {
+            return Err(Error);
+        };
+        if kind.chars().any(|c| c.is_ascii_digit()) {
+            return Err(Error);
+        }
+        Self::check_part(kind)?;
+        Self::check_part(subtype)?;
+        Ok(())
+    }
+
+    fn check_part(part: &str) -> Result<(), Error> {
+        let mut chars = part.chars();
+        let Some(first) = chars.next() else {
+            return Err(Error);
+        };
+        if !(first.is_ascii_lowercase() || first.is_ascii_digit())
+            || !chars.all(|c| {
+                c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '+' | '-')
+            })
+        {
+            return Err(Error);
+        }
+        Ok(())
+    }
+}
+
+/// Only the domain check cannot be read.
+#[nutype(validate(with = Address::check, error = Error))]
+pub struct Address(String);
+
+impl Address {
+    fn check(s: &str) -> Result<(), Error> {
+        if s.chars().any(|c| c.is_control() || c == ' ') {
+            return Err(Error);
+        }
+        let Some((local, domain)) = s.split_once('@') else {
+            return Err(Error);
+        };
+        if local.is_empty() || domain.is_empty() || domain.contains('@') {
+            return Err(Error);
+        }
+        parse_domain(&domain.to_ascii_lowercase()).map_err(|_| Error)
+    }
+}
+
+#[nutype(sanitize(with = Folder::clean), validate(not_empty))]
+pub struct Folder(String);
+
+impl Folder {
+    fn clean(s: String) -> String {
+        let trimmed = s.trim();
+        if trimmed.eq_ignore_ascii_case("INBOX") {
+            "INBOX".to_string()
+        } else {
+            trimmed.to_string()
+        }
+    }
+}
+
+#[repr(i16)]
+pub enum KeyVersion {
+    Old = 1,
+    New = 2,
+}
+
+impl TryFrom<i16> for KeyVersion {
+    type Error = Error;
+
+    fn try_from(value: i16) -> Result<Self, Error> {
+        match value {
+            1 => Ok(Self::Old),
+            2 => Ok(Self::New),
+            _other => Err(Error),
+        }
+    }
+}

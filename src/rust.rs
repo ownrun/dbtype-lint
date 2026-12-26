@@ -1,7 +1,7 @@
 //! Read the rules of Rust types: enums, `nutype` newtypes, and newtypes that check their text in
 //! `FromStr`, `TryFrom` or a constructor.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -272,6 +272,7 @@ impl Crate {
     fn read_values(&self, ty: &RustType, outer: &[&str]) -> Result<Reading, Unreadable> {
         let item = match &ty.definition {
             Definition::Struct(item) => item,
+            Definition::Enum(item) if is_numbered(item) => return self.numbered(ty, item),
             Definition::Enum(item) => {
                 let texts = self
                     .function(&(ty.name.clone(), "as_str".to_owned()), &ty.path)
@@ -300,6 +301,28 @@ impl Crate {
             }),
             _ => Ok(read),
         }
+    }
+
+    /// An enum such as `#[repr(i16)] enum Version { Old = 1, New = 2 }`. The numbers of the
+    /// variants and those that `TryFrom` accepts have to agree.
+    fn numbered(&self, ty: &RustType, item: &ItemEnum) -> Result<Reading, Unreadable> {
+        let reader = Reader::new(self, &ty.name, &ty.path, Values::Number(Amounts::from(0)));
+        let mut numbers = BTreeSet::new();
+        for (_, number) in item.variants.iter().flat_map(|one| &one.discriminant) {
+            numbers.insert(reader.amount(number)?);
+        }
+        let key = (ty.name.clone(), "TryFrom::try_from".to_owned());
+        let accepted = self.function(&key, &ty.path).and_then(matched_numbers);
+        if accepted.is_none_or(|accepted| accepted != numbers) {
+            let what = "cannot tell that try_from accepts exactly the numbers of the variants";
+            return reader.refuse(item.ident.span(), what);
+        }
+        let numbers = numbers.into_iter().map(Amounts::one);
+        let all = numbers.reduce(|all, one| all.or(&one));
+        Ok(Reading {
+            values: Values::Number(all.unwrap_or_else(|| Amounts::one(0).and(&Amounts::one(1)))),
+            unread: None,
+        })
     }
 
     /// What the field of a newtype can hold.
@@ -513,6 +536,50 @@ impl Crate {
         });
         reader.finish()
     }
+}
+
+/// Every variant has a number, and `repr` gives their type.
+fn is_numbered(item: &ItemEnum) -> bool {
+    let is_repr = |a: &&Attribute| a.path().is_ident("repr");
+    let mut reprs = item
+        .attrs
+        .iter()
+        .filter(is_repr)
+        .flat_map(|a| options(&a.meta));
+    let is_number = |name: Meta| integer(&name.path().to_token_stream().to_string()).is_some();
+    reprs.any(is_number) && item.variants.iter().all(|one| one.discriminant.is_some())
+}
+
+fn is_err(expr: &Expr) -> bool {
+    matches!(expr, Expr::Call(call)
+        if matches!(&*call.func, Expr::Path(path) if path.path.is_ident("Err")))
+}
+
+/// The numbers in `match value { 1 => Ok(Self::Old), other => Err(...) }`.
+fn matched_numbers(function: &Function) -> Option<BTreeSet<i128>> {
+    let [Stmt::Expr(Expr::Match(test), None)] = &function.block.stmts[..] else {
+        return None;
+    };
+    if ident(&test.expr) != parameter(function) {
+        return None;
+    }
+    let is_ok = |expr: &Expr| {
+        matches!(expr, Expr::Call(call)
+            if matches!(&*call.func, Expr::Path(path) if path.path.is_ident("Ok")))
+    };
+    let (last, arms) = test.arms.split_last()?;
+    let is_rest = matches!(last.pat, Pat::Ident(_) | Pat::Wild(_)) && last.guard.is_none();
+    if !is_rest || !(is_error(&last.body) || is_err(&last.body)) {
+        return None;
+    }
+    let numbers = arms.iter().map(|arm| match (&arm.pat, &arm.guard) {
+        (Pat::Lit(value), None) if is_ok(&arm.body) => match &value.lit {
+            Lit::Int(number) => number.base10_parse().ok(),
+            _ => None,
+        },
+        _ => None,
+    });
+    numbers.collect()
 }
 
 /// `as_str` with one text for each variant.
@@ -930,6 +997,11 @@ enum Name {
     First,
     Length,
     ByteLength,
+    /// A part of the text, around the first `at`.
+    Part {
+        at: char,
+        is_before: bool,
+    },
 }
 
 /// Follows a function: every way to `Err` is a condition that the value must not meet.
@@ -1037,12 +1109,63 @@ impl<'a> Reader<'a> {
                     ident(expr).is_some_and(|name| name == argument)
                 })
             }
+            [Stmt::Local(first), Stmt::Expr(Expr::If(test), None)] => {
+                self.one_spelling(&parameter(function)?, first, test)
+            }
             _ => None,
         });
         rule.map_or_else(
             || self.refuse(step.span(), "cannot tell what this function changes"),
             Ok,
         )
+    }
+
+    /// `let s = s.trim(); if s.eq_ignore_ascii_case(WORD) { WORD.into() } else { s.into() }`
+    fn one_spelling(&self, argument: &str, first: &syn::Local, test: &syn::ExprIf) -> Option<Rule> {
+        let is = |expr: &Expr, wanted: &str| ident(strip(expr)).is_some_and(|name| name == wanted);
+        let copied = |block: &Block| match &block.stmts[..] {
+            [Stmt::Expr(Expr::MethodCall(call), None)]
+                if COPIES.contains(&call.method.to_string().as_str()) =>
+            {
+                Some((*call.receiver).clone())
+            }
+            _ => None,
+        };
+        let (Pat::Ident(name), Some(init)) = (&first.pat, &first.init) else {
+            return None;
+        };
+        let name = name.ident.to_string();
+        let cleaned = clean(&init.expr, &|expr| is(expr, argument))?;
+        let word = match &*test.cond {
+            Expr::MethodCall(call)
+                if call.method == "eq_ignore_ascii_case" && is(&call.receiver, &name) =>
+            {
+                self.literal_text(call.args.first()?)?
+            }
+            _ => return None,
+        };
+        let Some((_, otherwise)) = &test.else_branch else {
+            return None;
+        };
+        let Expr::Block(otherwise) = &**otherwise else {
+            return None;
+        };
+        let is_word = self.literal_text(&copied(&test.then_branch)?)? == word;
+        if !is_word || !is(&copied(&otherwise.block)?, &name) {
+            return None;
+        }
+        let pattern = word.chars().fold("^".to_owned(), |pattern, c| {
+            let code = |c: char| format!("\\x{{{:x}}}", u32::from(c));
+            pattern
+                + &format!(
+                    "[{}{}]",
+                    code(c.to_ascii_lowercase()),
+                    code(c.to_ascii_uppercase())
+                )
+        }) + "$";
+        let pattern = Pattern::new(&regex_syntax::parse(&pattern).ok()?)?;
+        let other = Rule::pattern(pattern, false).or(&Rule::listed([word]));
+        Some(cleaned.and(&other))
     }
 
     /// A check of `nutype`.
@@ -1188,7 +1311,10 @@ impl<'a> Reader<'a> {
                     (Pat::TupleStruct(some), Some((_, otherwise)))
                         if last_segment(&some.path) == "Some" && is_error(otherwise) =>
                     {
-                        self.take_first(some.elems.first(), &init.expr)
+                        match some.elems.first() {
+                            Some(Pat::Tuple(parts)) => self.take_parts(parts, &init.expr),
+                            name => self.take_first(name, &init.expr),
+                        }
                     }
                     (_, None) => self.name_value(&local.pat, &init.expr),
                     _ => {
@@ -1293,6 +1419,19 @@ impl<'a> Reader<'a> {
                 {
                     let reading = self.validate(&function.path)?;
                     self.take(reading);
+                    Ok(())
+                }
+                Expr::Path(function) if args.len() == 1 => {
+                    let part = args.first().and_then(|part| match self.name(strip(part)) {
+                        Some(Name::Part { at, is_before }) => Some((at, is_before)),
+                        _ => None,
+                    });
+                    let Some(part) = part else {
+                        return self.refuse(value.span(), "cannot read this result");
+                    };
+                    let reading = self.validate(&function.path)?;
+                    let more = self.part_reading(part, reading, value.span())?;
+                    self.add(&more);
                     Ok(())
                 }
                 _ => self.refuse(value.span(), "cannot read this result"),
@@ -1428,6 +1567,92 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// `let Some((before, after)) = s.split_once('@') else { ... }`
+    fn take_parts(&mut self, parts: &syn::PatTuple, value: &Expr) -> Result<(), Unreadable> {
+        let at = match value {
+            Expr::MethodCall(call)
+                if call.method == "split_once" && self.is_text(&call.receiver) =>
+            {
+                call.args.first().and_then(|at| self.separator(at))
+            }
+            _ => None,
+        };
+        self.shadow(&Pat::Tuple(parts.clone()));
+        let (Some(at), [before, after]) = (at, &parts.elems.iter().collect::<Vec<_>>()[..]) else {
+            return self.refuse(value.span(), "cannot read this line");
+        };
+        for (name, is_before) in [(before, true), (after, false)] {
+            match name {
+                Pat::Ident(name) if name.mutability.is_none() => {
+                    let part = Name::Part { at, is_before };
+                    self.names.insert(name.ident.to_string(), part);
+                }
+                Pat::Wild(_) => {}
+                _ => return self.refuse(value.span(), "cannot read this line"),
+            }
+        }
+        let whole = self.around(at, true, Rule::any(), value.span())?;
+        self.add(&whole);
+        Ok(())
+    }
+
+    fn separator(&self, expr: &Expr) -> Option<char> {
+        if let Expr::Lit(value) = strip(expr)
+            && let Lit::Char(c) = &value.lit
+        {
+            return Some(c.value());
+        }
+        let text = self.literal_text(expr)?;
+        let mut chars = text.chars();
+        chars.next().filter(|_| chars.next().is_none())
+    }
+
+    /// What a rule for one part means for the whole text.
+    fn around(
+        &self,
+        at: char,
+        is_before: bool,
+        rule: Rule,
+        span: Span,
+    ) -> Result<Values, Unreadable> {
+        let (before, after) = if is_before {
+            (rule, Rule::any())
+        } else {
+            (Rule::any(), rule)
+        };
+        match Rule::split(at, before, after) {
+            Some(rule) => Ok(Values::Text(rule)),
+            None => self.refuse(span, "cannot read a list of words for a part of the text"),
+        }
+    }
+
+    fn part_reading(
+        &mut self,
+        (at, is_before): (char, bool),
+        reading: Reading,
+        span: Span,
+    ) -> Result<Values, Unreadable> {
+        if let Some(err) = reading.unread {
+            self.skip(err);
+        }
+        match reading.values {
+            Values::Text(rule) => self.around(at, is_before, rule, span),
+            _ => self.refuse(span, "cannot read this condition"),
+        }
+    }
+
+    /// The one part of the text that the expression is about.
+    fn part_in(&self, expr: &Expr) -> Option<(String, (char, bool))> {
+        let words = flat(expr.to_token_stream());
+        let mut found = self.names.iter().filter(|(name, _)| words.contains(name));
+        match (found.next(), found.next()) {
+            (Some((name, Name::Part { at, is_before })), None) => {
+                Some((name.clone(), (*at, *is_before)))
+            }
+            _ => None,
+        }
+    }
+
     fn take_first(&mut self, name: Option<&Pat>, value: &Expr) -> Result<(), Unreadable> {
         if let (Some(Pat::Ident(name)), Expr::MethodCall(call)) = (name, value)
             && call.method == "next"
@@ -1516,6 +1741,16 @@ impl<'a> Reader<'a> {
                 }
             }
             _ => {}
+        }
+        if let Some((name, part)) = self.part_in(expr) {
+            let text = Values::Text(Rule::any());
+            let mut reader = Reader::new(self.source, self.ty, self.path, text);
+            reader.names.insert(name, Name::Value);
+            reader.in_either = self.in_either;
+            let more = reader.read_condition(expr, answer)?;
+            reader.add(&more);
+            let reading = reader.finish()?;
+            return self.part_reading(part, reading, expr.span());
         }
         if let Some(found) = self.measure(expr, answer) {
             return found;
@@ -1901,6 +2136,10 @@ impl<'a> Reader<'a> {
         let is_name = |expr: &Expr| ident(strip(expr)).is_some_and(|found| found == name);
         match expr {
             Expr::Paren(inner) => self.characters(&inner.expr, name),
+            Expr::Block(block) => match &block.block.stmts[..] {
+                [Stmt::Expr(only, None)] => self.characters(only, name),
+                _ => self.refuse(expr.span(), "cannot read this test"),
+            },
             Expr::Unary(unary) if matches!(unary.op, UnOp::Not(_)) => {
                 Ok(self.characters(&unary.expr, name)?.not())
             }
@@ -2120,10 +2359,6 @@ fn last_expr(block: &Block) -> Option<&Expr> {
 /// `{ return Err(...); }`, or `None` for `Err(...)`.
 fn ends_with_error(block: &Block) -> bool {
     let is_none = |expr: &Expr| matches!(expr, Expr::Path(path) if path.path.is_ident("None"));
-    let is_err = |expr: &Expr| {
-        matches!(expr, Expr::Call(call)
-            if matches!(&*call.func, Expr::Path(path) if path.path.is_ident("Err")))
-    };
     let value = match last_expr(block) {
         Some(Expr::Return(value)) => value.expr.as_deref(),
         other => other,

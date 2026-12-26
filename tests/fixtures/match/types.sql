@@ -51,3 +51,12 @@ CREATE TYPE app.sort_type AS ENUM ('most_recent', 'top');
 CREATE TYPE app.old_sort AS ENUM ('MOST_RECENT', 'best');
 CREATE TYPE app.plain_name AS ENUM ('ReadWrite');
 CREATE DOMAIN app.event AS text CHECK (VALUE IN ('log_in', 'log_out'));
+CREATE DOMAIN app.media_type AS text
+  CHECK (char_length(VALUE) <= 40) CHECK (VALUE ~ '^[a-z][a-z.+-]*/[a-z0-9][a-z0-9.+-]*$');
+CREATE DOMAIN app.address AS text
+  CHECK (VALUE ~ '^[^@]+@[^@]+$') CHECK (VALUE !~ '[ \u0001-\u001f\u007f-\u009f]');
+CREATE DOMAIN app.folder AS text
+  CHECK (VALUE ~ '^[^ \u0009-\u000d\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]')
+  CHECK (VALUE ~ '[^ \u0009-\u000d\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]$')
+  CHECK (VALUE = 'INBOX' OR VALUE !~ '^[Ii][Nn][Bb][Oo][Xx]$');
+CREATE DOMAIN app.key_version AS smallint CHECK (VALUE IN (1, 2));

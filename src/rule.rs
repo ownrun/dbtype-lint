@@ -131,7 +131,7 @@ impl Set {
 }
 
 /// Which texts a type accepts: those that fit at least one case.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rule(Vec<Case>);
 
 /// All conditions must hold.
@@ -152,6 +152,15 @@ struct Case {
     except: BTreeSet<String>,
     /// Patterns that say more than the fields above, and whether the text has to match them.
     patterns: Vec<(Pattern, bool)>,
+    splits: Vec<Split>,
+}
+
+/// The text has the character, and both parts around the first one fit their rule.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Split {
+    at: char,
+    before: Rule,
+    after: Rule,
 }
 
 impl Rule {
@@ -253,6 +262,43 @@ impl Rule {
         .into()
     }
 
+    /// The rules of the parts before and after the first `at`. Nothing if one is about whole words.
+    pub fn split(at: char, before: Self, after: Self) -> Option<Self> {
+        let mut cases = before.0.iter().chain(&after.0);
+        if cases.any(|case| case.words().next().is_some()) {
+            return None;
+        }
+        let split = Split { at, before, after };
+        let case = Case {
+            splits: vec![split],
+            ..Case::any()
+        };
+        Some(case.into())
+    }
+
+    fn start(&self) -> Vec<Option<Progress>> {
+        self.0.iter().map(|case| Some(case.start())).collect()
+    }
+
+    /// Nothing if no case can accept a longer text.
+    fn step(&self, all: &[Option<Progress>], at: usize, c: char) -> Option<Vec<Option<Progress>>> {
+        let cases = self.0.iter().zip(all);
+        let next: Vec<_> = cases
+            .map(|(case, progress)| case.step(progress.as_ref()?, at, c))
+            .collect();
+        next.iter().any(Option::is_some).then_some(next)
+    }
+
+    fn ends(&self, all: &[Option<Progress>], count: usize) -> bool {
+        let mut cases = self.0.iter().zip(all);
+        cases.any(|(case, progress)| case.ends(progress.as_ref(), count, None))
+    }
+
+    /// The largest number in the rule. Behind it, a step does not depend on the position.
+    fn largest(&self) -> usize {
+        self.0.iter().map(Case::largest).max().unwrap_or(0)
+    }
+
     pub fn and(&self, other: &Self) -> Self {
         let pairs = self
             .0
@@ -297,6 +343,7 @@ impl Case {
             listed: None,
             except: BTreeSet::new(),
             patterns: Vec::new(),
+            splits: Vec::new(),
         }
     }
 
@@ -314,6 +361,7 @@ impl Case {
             },
             except: self.except.union(&other.except).cloned().collect(),
             patterns: [&self.patterns[..], &other.patterns[..]].concat(),
+            splits: [&self.splits[..], &other.splits[..]].concat(),
         }
     }
 
@@ -415,6 +463,35 @@ struct Progress {
     left: Vec<bool>,
     /// Where the text can be in each pattern.
     places: Vec<BTreeSet<usize>>,
+    parts: Vec<Part>,
+}
+
+/// Where the text is in a `Split`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Part {
+    Before(Vec<Option<Progress>>),
+    /// With the length of the second part, up to the largest one that matters.
+    After(Vec<Option<Progress>>, usize),
+}
+
+impl Split {
+    fn step(&self, part: &Part, position: usize, c: char) -> Option<Part> {
+        match part {
+            Part::Before(all) if c == self.at => self
+                .before
+                .ends(all, position)
+                .then(|| Part::After(self.after.start(), 0)),
+            Part::Before(all) => self.before.step(all, position, c).map(Part::Before),
+            Part::After(all, count) => {
+                let next = self.after.step(all, *count, c)?;
+                Some(Part::After(next, (count + 1).min(self.after.largest() + 1)))
+            }
+        }
+    }
+
+    fn ends(&self, part: &Part) -> bool {
+        matches!(part, Part::After(all, count) if self.after.ends(all, *count))
+    }
 }
 
 impl Case {
@@ -423,6 +500,11 @@ impl Case {
             ends_well: true,
             left: vec![false; self.beyond.len()],
             places: vec![Pattern::start(); self.patterns.len()],
+            parts: self
+                .splits
+                .iter()
+                .map(|split| Part::Before(split.before.start()))
+                .collect(),
         }
     }
 
@@ -448,11 +530,16 @@ impl Case {
         if self.patterns.iter().zip(&places).any(is_lost) {
             return None;
         }
+        let parts = self.splits.iter().zip(&progress.parts);
+        let parts = parts
+            .map(|(split, part)| split.step(part, position, c))
+            .collect::<Option<_>>()?;
         let left = self.beyond.iter().zip(&progress.left);
         Some(Progress {
             ends_well: self.last.has(c),
             left: left.map(|(set, left)| *left || !set.has(c)).collect(),
             places,
+            parts,
         })
     }
 
@@ -461,10 +548,12 @@ impl Case {
         let is_in = |words: &BTreeSet<String>| word.is_some_and(|word| words.contains(word));
         progress.is_some_and(|progress| {
             let mut patterns = self.patterns.iter().zip(&progress.places);
+            let mut splits = self.splits.iter().zip(&progress.parts);
             count >= self.min
                 && progress.ends_well
                 && progress.left.iter().all(|left| *left)
                 && patterns.all(|((pattern, matches), places)| pattern.ends(places) == *matches)
+                && splits.all(|(split, part)| split.ends(part))
                 && self.listed.as_ref().is_none_or(is_in)
                 && !is_in(&self.except)
         })
@@ -474,12 +563,26 @@ impl Case {
         self.listed.iter().flatten().chain(&self.except)
     }
 
-    fn sets(&self) -> impl Iterator<Item = &Set> {
+    fn largest(&self) -> usize {
+        let parts = self.splits.iter().flat_map(|s| [&s.before, &s.after]);
+        let parts = parts.map(Rule::largest).max().unwrap_or(0);
+        self.min.max(self.max.unwrap_or(0)).max(parts)
+    }
+
+    fn sets(&self) -> Vec<Set> {
         let patterns = self.patterns.iter().flat_map(|(pattern, _)| pattern.sets());
+        let parts = self.splits.iter().flat_map(|split| {
+            let at = u32::from(split.at);
+            let cases = split.before.0.iter().chain(&split.after.0);
+            cases.flat_map(Self::sets).chain([Set::new([(at, at)])])
+        });
         [&self.first, &self.rest, &self.last]
             .into_iter()
             .chain(&self.beyond)
             .chain(patterns)
+            .cloned()
+            .chain(parts)
+            .collect()
     }
 }
 
@@ -498,7 +601,7 @@ fn shortest(a: &Rule, b: &Rule, wanted: impl Fn(bool, bool) -> bool) -> Option<S
         .iter()
         .flat_map(|word| word.chars())
         .map(|c| Set::new([(u32::from(c), u32::from(c))]));
-    let sets = cases.iter().flat_map(|case| case.sets()).cloned();
+    let sets = cases.iter().flat_map(|case| case.sets());
     let alphabet: Vec<char> = sets
         .chain(letters)
         .fold(vec![Set::all()], |classes: Vec<Set>, set| {
@@ -516,7 +619,7 @@ fn shortest(a: &Rule, b: &Rule, wanted: impl Fn(bool, bool) -> bool) -> Option<S
     // that was there before leads to nothing new, and there are only so many states.
     let largest = cases
         .iter()
-        .flat_map(|case| [case.min, case.max.unwrap_or(0)])
+        .map(|case| case.largest())
         .chain(words.iter().map(|word| word.chars().count()))
         .max()
         .unwrap_or(0);

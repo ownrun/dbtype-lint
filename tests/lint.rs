@@ -19,10 +19,13 @@ const MATCHES: &str = "\
 match: app.digest and Digest
 match: app.event and Event
 match: app.field_key and FieldKey
+match: app.folder and Folder
 match: app.follow_state and FollowState
 match: app.host and Host
+match: app.key_version and KeyVersion
 match: app.link and Link
 match: app.maybe_word and MaybeWord
+match: app.media_type and MediaType
 match: app.message_id and MessageId
 match: app.mood and Mood
 match: app.old_sort and OldSort
@@ -36,11 +39,12 @@ match: app.sku and Sku
 match: app.sort_type and SortType
 match: app.store_name and StoreName
 match: app.title and Title
+partly: app.address accepts all that Address accepts, maybe more: cannot read this result (PLACE)
 partly: app.website accepts all that Website accepts, maybe more: cannot find one function parse (PLACE)
 left out: app.items: a rule over starts, ends (PLACE)
 left out: app.items.ends: a rule about this kind of value (PLACE)
 left out: app.items.roles: a rule about a list (PLACE)
-20 match, 1 partly, 0 differ, 0 missing, 0 unnamed, 0 not checked, 3 left out
+23 match, 2 partly, 0 differ, 0 missing, 0 unnamed, 0 not checked, 3 left out
 ";
 
 /// Both files describe the same tables, with other line numbers.
@@ -153,7 +157,14 @@ fn pairs_that_only_look_equal_are_found() -> anyhow::Result<()> {
         "left out: app.items.tags: a list of any texts",
         "left out: app.items.place: no single type geometry is in these files",
         "left out: app.items.which: no single type kind is in these files",
-        "2 match, 0 partly, 7 differ, 1 missing, 4 unnamed, 12 not checked, 3 left out",
+        "differ: app.wrong_side and WrongSide accept different values",
+        "= example: only SQL accepts \"a:0\"",
+        "= example: only Rust accepts \"0:a\"",
+        "differ: app.other_spelling and OtherSpelling accept different values",
+        "= example: only SQL accepts \"Inbox\"",
+        "= example: only Rust accepts \"INBOX\"",
+        "cannot tell that try_from accepts exactly the numbers of the variants",
+        "2 match, 0 partly, 9 differ, 1 missing, 4 unnamed, 13 not checked, 3 left out",
     ];
     expected
         .iter()
