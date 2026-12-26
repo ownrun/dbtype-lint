@@ -100,6 +100,29 @@ CREATE DOMAIN app.website AS text
 	CONSTRAINT website_check CHECK (((char_length(VALUE) >= 1) AND (char_length(VALUE) <= 200)));
 ALTER DOMAIN app.website OWNER TO app;
 
+CREATE DOMAIN app.event AS text
+	CONSTRAINT event_check CHECK ((VALUE = ANY (ARRAY['log_in'::text, 'log_out'::text])));
+ALTER DOMAIN app.event OWNER TO app;
+CREATE TYPE app.follow_state AS ENUM (
+    'Accepted',
+    'ApprovalRequired'
+);
+ALTER TYPE app.follow_state OWNER TO app;
+CREATE TYPE app.old_sort AS ENUM (
+    'MOST_RECENT',
+    'best'
+);
+ALTER TYPE app.old_sort OWNER TO app;
+CREATE TYPE app.plain_name AS ENUM (
+    'ReadWrite'
+);
+ALTER TYPE app.plain_name OWNER TO app;
+CREATE TYPE app.sort_type AS ENUM (
+    'most_recent',
+    'top'
+);
+ALTER TYPE app.sort_type OWNER TO app;
+
 SET default_tablespace = '';
 
 SET default_table_access_method = heap;

@@ -46,3 +46,8 @@ CREATE DOMAIN app.host AS text
 CREATE DOMAIN app.percent AS smallint CHECK (VALUE NOT IN (13) AND VALUE BETWEEN 0 AND 100);
 -- The Rust type parses a URL, which only refuses more.
 CREATE DOMAIN app.website AS text CHECK (char_length(VALUE) BETWEEN 1 AND 200);
+CREATE TYPE app.follow_state AS ENUM ('Accepted', 'ApprovalRequired');
+CREATE TYPE app.sort_type AS ENUM ('most_recent', 'top');
+CREATE TYPE app.old_sort AS ENUM ('MOST_RECENT', 'best');
+CREATE TYPE app.plain_name AS ENUM ('ReadWrite');
+CREATE DOMAIN app.event AS text CHECK (VALUE IN ('log_in', 'log_out'));

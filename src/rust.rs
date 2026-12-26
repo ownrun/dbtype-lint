@@ -667,109 +667,227 @@ fn function_key(ty: &str, path: &SynPath) -> (String, String) {
     }
 }
 
-/// The texts of an enum. `sqlx` decides what the database gets. Without it, take the first that
-/// gives names: `as_str`, `strum` or `serde`.
+/// The attributes, also those inside of `cfg_attr`.
+fn metas(attributes: &[Attribute]) -> Vec<Meta> {
+    fn open(meta: &Meta) -> Vec<Meta> {
+        if !meta.path().is_ident("cfg_attr") {
+            return vec![meta.clone()];
+        }
+        let inner = options(meta);
+        let is_test = inner.first().is_some_and(|c| c.path().is_ident("test"));
+        let used = inner.iter().skip(1).filter(|_| !is_test);
+        used.flat_map(open).collect()
+    }
+    attributes.iter().flat_map(|one| open(&one.meta)).collect()
+}
+
+/// What is inside the brackets of an attribute.
+fn options(meta: &Meta) -> Vec<Meta> {
+    let Meta::List(list) = meta else {
+        return Vec::new();
+    };
+    let inner = list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated);
+    inner.into_iter().flatten().collect()
+}
+
+/// How a library names the variants of an enum.
+struct Naming {
+    library: &'static str,
+    /// The attribute and its option for the style of all names. Some attributes have no options.
+    style: &'static [(&'static str, &'static str)],
+    /// The same for the name of one variant, in the order of preference.
+    own: &'static [(&'static str, &'static str)],
+    default_style: &'static str,
+    /// Libraries that write to the database are used with this derive alone.
+    derive: Option<&'static str>,
+}
+
+const NAMINGS: &[Naming] = &[
+    Naming {
+        library: "sqlx",
+        style: &[("sqlx", "rename_all")],
+        own: &[("sqlx", "rename")],
+        default_style: "verbatim",
+        derive: Some("sqlx::Type"),
+    },
+    // Version 2 of diesel-derive-enum, and version 3 with `db_enum`.
+    Naming {
+        library: "diesel",
+        style: &[("DbValueStyle", ""), ("db_enum", "value_style")],
+        own: &[("db_rename", ""), ("db_enum", "rename")],
+        default_style: "snake_case",
+        derive: Some("DbEnum"),
+    },
+    Naming {
+        library: "strum",
+        style: &[("strum", "serialize_all")],
+        own: &[("strum", "to_string"), ("strum", "serialize")],
+        default_style: "verbatim",
+        derive: None,
+    },
+    Naming {
+        library: "serde",
+        style: &[("serde", "rename_all")],
+        own: &[("serde", "rename")],
+        default_style: "verbatim",
+        derive: None,
+    },
+];
+
+impl Naming {
+    fn is_used(&self, item: &ItemEnum) -> bool {
+        let has = |attributes: &[Attribute], wanted: &[(&str, &str)]| {
+            wanted.iter().any(|one| !found(attributes, *one).is_empty())
+        };
+        let is_derived = |wanted: &str| {
+            metas(&item.attrs).iter().any(|meta| {
+                let is_wanted = |one: &Meta| {
+                    let path = one.path().to_token_stream().to_string().replace(' ', "");
+                    path == wanted || path.ends_with(&format!("::{wanted}"))
+                };
+                meta.path().is_ident(self.library)
+                    || (meta.path().is_ident("derive") && options(meta).iter().any(is_wanted))
+            })
+        };
+        has(&item.attrs, self.style)
+            || item.variants.iter().any(|one| has(&one.attrs, self.own))
+            || self.derive.is_some_and(is_derived)
+    }
+
+    /// The text of each variant.
+    fn words(&self, item: &ItemEnum) -> Result<Vec<String>, (Span, String)> {
+        let text = |attributes: &[Attribute], wanted: &[(&str, &str)]| {
+            let options = wanted.iter().map(|one| found(attributes, *one));
+            let options = options.into_iter().find(|options| !options.is_empty());
+            let mut texts = options.iter().flatten().map(|option| {
+                let what = "cannot tell the text from this option".to_owned();
+                literal(option).ok_or((option.span(), what))
+            });
+            let Some(first) = texts.next().transpose()? else {
+                return Ok(None);
+            };
+            // Several names, or one for each `cfg_attr`.
+            match texts.find(|other| other.as_ref().ok() != Some(&first)) {
+                Some(_) => Err((item.ident.span(), "this has several texts".to_owned())),
+                None => Ok(Some(first)),
+            }
+        };
+        if self.library == "sqlx" && metas(&item.attrs).iter().any(|m| m.path().is_ident("repr")) {
+            let what = "sqlx stores an enum with repr as a number".to_owned();
+            return Err((item.ident.span(), what));
+        }
+        let style = text(&item.attrs, self.style)?;
+        let style = style.as_deref().unwrap_or(self.default_style);
+        let words = used_variants(item).map(|variant| {
+            let own = text(&variant.attrs, self.own)?;
+            own.or_else(|| styled(&variant.ident.to_string(), style))
+                .ok_or_else(|| {
+                    let what = "cannot tell the text of this variant, name it with rename";
+                    (variant.span(), what.to_owned())
+                })
+        });
+        words.collect()
+    }
+}
+
+/// The options with this name, such as `("sqlx", "rename_all")`.
+fn found(attributes: &[Attribute], (attribute, option): (&str, &str)) -> Vec<Meta> {
+    let outer = metas(attributes)
+        .into_iter()
+        .filter(|meta| meta.path().is_ident(attribute));
+    if option.is_empty() {
+        return outer.collect();
+    }
+    let inner = outer.flat_map(|meta| options(&meta));
+    inner.filter(|one| one.path().is_ident(option)).collect()
+}
+
+/// The text of `name = "text"`. Other forms, such as `rename(serialize = "...")`, have no one text.
+fn literal(option: &Meta) -> Option<String> {
+    let Meta::NameValue(pair) = option else {
+        return None;
+    };
+    match &pair.value {
+        Expr::Lit(value) => match &value.lit {
+            Lit::Str(text) => Some(text.value()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn used_variants(item: &ItemEnum) -> impl Iterator<Item = &syn::Variant> {
+    let variants = item.variants.iter();
+    variants.filter(|variant| !is_test(&variant.attrs))
+}
+
+/// The texts of an enum. `sqlx` and Diesel write to the database, so they decide. Without them,
+/// `as_str`, `strum` and `serde` must agree, and `serde` alone only shows what JSON gets.
 fn enum_rule(
     path: &FilePath,
     item: &ItemEnum,
     texts: Option<&BTreeMap<String, String>>,
 ) -> Result<Rule, Unreadable> {
-    let refuse = |span: Span, what: &str| Unreadable {
-        what: what.to_owned(),
+    let refuse = |(span, what): (Span, String)| Unreadable {
+        what,
         place: place(path, span),
     };
-    let variants = || {
-        item.variants
-            .iter()
-            .filter(|variant| !is_test(&variant.attrs))
-    };
-    let options = |attributes: &[Attribute], library: &str| -> Vec<Meta> {
-        attributes
-            .iter()
-            .filter(|attribute| attribute.path().is_ident(library))
-            .filter_map(|attribute| {
-                attribute
-                    .parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
-                    .ok()
-            })
-            .flatten()
-            .collect()
-    };
-    // The options with this name. Some forms, such as `rename(serialize = "...")`, have no one text.
-    let named = |attributes: &[Attribute], library: &str, name: &str| {
-        let found = options(attributes, library)
-            .into_iter()
-            .filter(|option| option.path().is_ident(name));
-        found
-            .map(|option| match &option {
-                Meta::NameValue(pair) => match &pair.value {
-                    Expr::Lit(value) => match &value.lit {
-                        Lit::Str(text) => Ok(text.value()),
-                        _ => Err(option.span()),
-                    },
-                    _ => Err(option.span()),
-                },
-                _ => Err(option.span()),
-            })
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|span| refuse(span, "cannot tell the text from this option"))
-    };
-    let library = |name: &str| match name {
-        "strum" => ("serialize_all", &["to_string", "serialize"][..]),
-        _ => ("rename_all", &["rename"][..]),
-    };
-    let is_used = |name: &&str| {
-        let (style, own) = library(name);
-        let has = |attributes: &[Attribute], wanted: &[&str]| {
-            let is_wanted = |option: &Meta| wanted.iter().any(|name| option.path().is_ident(name));
-            options(attributes, name).iter().any(is_wanted)
-        };
-        has(&item.attrs, &[style]) || variants().any(|variant| has(&variant.attrs, own))
-    };
-    let found = ["sqlx", "strum", "serde"].into_iter().find(is_used);
-    if let (Some(texts), false) = (texts, found == Some("sqlx")) {
-        let words = variants().map(|variant| {
-            texts
-                .get(&variant.ident.to_string())
-                .cloned()
-                .ok_or_else(|| refuse(variant.span(), "as_str has no text for this variant"))
-        });
-        return Ok(Rule::listed(words.collect::<Result<Vec<_>, _>>()?));
+    if let Some(variant) = used_variants(item).find(|variant| !variant.fields.is_empty()) {
+        let what = "a variant with fields is not one text".to_owned();
+        return Err(refuse((variant.span(), what)));
     }
-    let name = found.unwrap_or("serde");
-    let (style, own) = library(name);
-    let style = named(&item.attrs, name, style)?.pop();
-    let words = variants().map(|variant| {
-        if !variant.fields.is_empty() {
-            return Err(refuse(
-                variant.span(),
-                "a variant with fields is not one text",
-            ));
+    let named = |is_database: bool| {
+        NAMINGS
+            .iter()
+            .filter(|naming| naming.derive.is_some() == is_database && naming.is_used(item))
+            .map(|naming| Ok((naming.library, naming.words(item).map_err(refuse)?)))
+            .collect::<Result<Vec<_>, Unreadable>>()
+    };
+    let mut sources = named(true)?;
+    if sources.is_empty() {
+        if let Some(texts) = texts {
+            let words = used_variants(item).map(|variant| {
+                let what = "as_str has no text for this variant".to_owned();
+                let text = texts.get(&variant.ident.to_string()).cloned();
+                text.ok_or_else(|| refuse((variant.span(), what)))
+            });
+            sources.push(("as_str", words.collect::<Result<_, _>>()?));
         }
-        let own = own.iter().try_fold(None, |found: Option<String>, option| {
-            match (found, &named(&variant.attrs, name, option)?[..]) {
-                (Some(found), _) => Ok(Some(found)),
-                (None, []) => Ok(None),
-                (None, [one]) => Ok(Some(one.clone())),
-                (None, _) => Err(refuse(variant.span(), "this variant has several texts")),
-            }
-        })?;
-        let styled = || styled(&variant.ident.to_string(), style.as_deref()?);
-        own.or_else(styled).ok_or_else(|| {
-            refuse(
-                variant.span(),
-                "cannot tell the text of this variant, name it with rename",
-            )
-        })
-    });
-    Ok(Rule::listed(words.collect::<Result<Vec<_>, _>>()?))
+        sources.extend(named(false)?);
+    }
+    let (library, words) = match &sources[..] {
+        [] => {
+            let what = "cannot tell the texts of this enum, name them with sqlx, strum or as_str";
+            return Err(refuse((item.ident.span(), what.to_owned())));
+        }
+        [("serde", words)] => {
+            let example = words.first().map_or("", String::as_str);
+            let what = format!(
+                "only serde names this enum, such as `{example}`, and that is for JSON. Name it \
+                 with sqlx, strum or as_str"
+            );
+            return Err(refuse((item.ident.span(), what)));
+        }
+        [first, ..] => first,
+    };
+    for (other, others) in sources.iter().skip(1) {
+        let mut pairs = used_variants(item).zip(words.iter().zip(others));
+        if let Some((variant, (one, two))) = pairs.find(|(_, (one, two))| one != two) {
+            let what = format!("{library} gives `{one}`, {other} gives `{two}`");
+            return Err(refuse((variant.span(), what)));
+        }
+    }
+    Ok(Rule::listed(words.clone()))
 }
 
 /// The name of a variant in the style of `rename_all`.
 fn styled(name: &str, style: &str) -> Option<String> {
-    let capitals: Vec<bool> = name.chars().map(|c| c.is_ascii_uppercase()).collect();
-    // The libraries do not agree where the words of a name like `HTTPError` begin.
-    let is_clear = name.is_ascii() && !capitals.windows(2).any(|pair| pair == [true, true]);
+    let letters = name.chars().filter(|c| !c.is_ascii_digit());
+    let capitals: Vec<bool> = letters.map(|c| c.is_ascii_uppercase()).collect();
+    // The libraries do not agree where the words of a name like `HTTPError` or `A1B` begin.
+    let is_clear = name.is_ascii()
+        && !name.contains('_')
+        && !capitals.windows(2).any(|pair| pair == [true, true]);
     let split = |separator: char| {
         name.char_indices().fold(String::new(), |mut out, (at, c)| {
             if at > 0 && c.is_ascii_uppercase() {
@@ -782,7 +900,8 @@ fn styled(name: &str, style: &str) -> Option<String> {
     match style {
         "lowercase" => Some(name.to_lowercase()),
         "UPPERCASE" => Some(name.to_uppercase()),
-        "PascalCase" => Some(name.to_owned()),
+        "verbatim" | "verbatimcase" => Some(name.to_owned()),
+        "PascalCase" if is_clear => Some(name.to_owned()),
         "camelCase" if is_clear => Some(
             name.chars()
                 .take(1)

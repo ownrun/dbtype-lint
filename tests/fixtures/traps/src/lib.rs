@@ -71,7 +71,7 @@ pub enum SplitName {
     Off,
 }
 
-/// The text of `as_str`, not the one of `serde`.
+/// `as_str` and `serde` give different texts.
 #[serde(rename_all = "snake_case")]
 pub enum Dotted {
     SessionLogin,
@@ -128,3 +128,28 @@ impl From<String> for BackDoor {
 
 #[nutype(validate(not_empty))]
 pub struct BadDefault(String);
+
+/// JSON gets these texts. Nothing shows what the database gets.
+#[serde(rename_all = "lowercase")]
+pub enum JsonOnly {
+    On,
+    Off,
+}
+
+#[derive(sqlx::Type)]
+#[repr(i32)]
+pub enum AsNumber {
+    On,
+}
+
+#[cfg_attr(feature = "a", sqlx(rename_all = "lowercase"))]
+#[cfg_attr(not(feature = "a"), sqlx(rename_all = "UPPERCASE"))]
+pub enum TwoStyles {
+    On,
+}
+
+/// `strum` writes `a1b`, `serde` writes `a1_b`.
+#[strum(serialize_all = "snake_case")]
+pub enum Unclear {
+    A1B,
+}

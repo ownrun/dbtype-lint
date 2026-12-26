@@ -65,7 +65,10 @@ is checked elsewhere.
 - **SQL:** `CREATE DOMAIN`, also on top of other domains, `CREATE TYPE ... AS ENUM`, `varchar(n)`,
   whole numbers, `bytea` and the columns of tables. Rules can use lengths, limits, lists of values,
   `btrim`, `lower`, `LIKE`, patterns, `AND` and `OR`.
-- **Rust enums:** the texts come from `sqlx`, `as_str`, `strum` or `serde`, whichever is there first.
+- **Rust enums:** the texts come from `sqlx` or
+  [diesel-derive-enum](https://docs.rs/diesel-derive-enum), also inside of `cfg_attr`. Without them,
+  `as_str`, `strum` and `serde` have to agree. `serde` alone is `not checked`, because it shows what
+  JSON gets and not what the database gets.
 - **Rust newtypes:** [nutype](https://docs.rs/nutype), and types around a text, a whole number, bytes
   or another newtype. The linter reads every public function that makes the type. The checks have to
   be steps such as `if ... { return Err(...) }` or `ensure!(...)` over the length, the characters,
@@ -73,6 +76,17 @@ is checked elsewhere.
 
 A newtype with a public field, or with `Deserialize` and no `serde(try_from)`, can be filled without
 its check. The linter says so.
+
+## Which projects it suits
+
+It suits projects that give their SQL types names, and use the same names in Rust. In other projects:
+
+- **Plain `text` columns:** each one is reported as `unnamed`, so expect a long list at first.
+- **Only migrations:** the linter does not replay them. Give it the output of
+  `pg_dump --schema-only`.
+- **Different names:** `listing_type_enum` and `ListingType` are not seen as a pair.
+
+The linter compares types. It does not check that a query uses them.
 
 ## How it compares
 

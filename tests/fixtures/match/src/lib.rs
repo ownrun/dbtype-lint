@@ -186,3 +186,49 @@ impl Website {
         Ok(())
     }
 }
+
+/// Diesel writes to the database, `serde` only to JSON.
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "full", derive(DbEnum))]
+#[cfg_attr(feature = "full", DbValueStyle = "verbatim")]
+pub enum FollowState {
+    Accepted,
+    ApprovalRequired,
+}
+
+/// Without a style, `DbEnum` uses snake case.
+#[derive(Debug, diesel_derive_enum::DbEnum)]
+pub enum SortType {
+    MostRecent,
+    Top,
+}
+
+#[derive(DbEnum)]
+#[db_enum(value_style = "SCREAMING_SNAKE_CASE")]
+pub enum OldSort {
+    MostRecent,
+    #[db_enum(rename = "best")]
+    Top,
+}
+
+/// Without a style, `sqlx` keeps the name.
+#[derive(Debug, sqlx::Type)]
+pub enum PlainName {
+    ReadWrite,
+}
+
+/// Two libraries that agree.
+#[serde(rename_all = "snake_case")]
+pub enum Event {
+    LogIn,
+    LogOut,
+}
+
+impl Event {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::LogIn => "log_in",
+            Self::LogOut => "log_out",
+        }
+    }
+}

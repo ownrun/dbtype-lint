@@ -27,3 +27,7 @@ CREATE TABLE app.items (
   CHECK (NAMED <> '')
 );
 DROP DOMAIN app.gone;
+CREATE DOMAIN app.json_only AS text CHECK (VALUE IN ('on', 'off'));
+CREATE DOMAIN app.as_number AS text CHECK (VALUE IN ('On'));
+CREATE DOMAIN app.two_styles AS text CHECK (VALUE IN ('on'));
+CREATE DOMAIN app.unclear AS text CHECK (VALUE IN ('a1_b'));

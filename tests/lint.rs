@@ -17,25 +17,30 @@ fn run(fixture: &str, sql: &str) -> anyhow::Result<(bool, String)> {
 
 const MATCHES: &str = "\
 match: app.digest and Digest
+match: app.event and Event
 match: app.field_key and FieldKey
+match: app.follow_state and FollowState
 match: app.host and Host
 match: app.link and Link
 match: app.maybe_word and MaybeWord
 match: app.message_id and MessageId
 match: app.mood and Mood
+match: app.old_sort and OldSort
 match: app.order_code and OrderCode
 match: app.page_no and PageNo
 match: app.percent and Percent
+match: app.plain_name and PlainName
 match: app.positive and Positive
 match: app.role and Role
 match: app.sku and Sku
+match: app.sort_type and SortType
 match: app.store_name and StoreName
 match: app.title and Title
 partly: app.website accepts all that Website accepts, maybe more: cannot find one function parse (PLACE)
 left out: app.items: a rule over starts, ends (PLACE)
 left out: app.items.ends: a rule about this kind of value (PLACE)
 left out: app.items.roles: a rule about a list (PLACE)
-15 match, 1 partly, 0 differ, 0 missing, 0 unnamed, 0 not checked, 3 left out
+20 match, 1 partly, 0 differ, 0 missing, 0 unnamed, 0 not checked, 3 left out
 ";
 
 /// Both files describe the same tables, with other line numbers.
@@ -130,7 +135,11 @@ fn pairs_that_only_look_equal_are_found() -> anyhow::Result<()> {
         "this type does not hold one text, whole number or bytes",
         "= value: only Rust has `off`",
         "cannot tell the text from this option",
-        "match: app.dotted and Dotted",
+        "as_str gives `session.login`, serde gives `session_login`",
+        "only serde names this enum, such as `on`, and that is for JSON",
+        "sqlx stores an enum with repr as a number",
+        "this has several texts",
+        "cannot tell the text of this variant, name it with rename",
         "this public field takes any value, without the check",
         "Deserialize fills this type without the check",
         "differ: app.back_door and BackDoor accept different values",
@@ -144,7 +153,7 @@ fn pairs_that_only_look_equal_are_found() -> anyhow::Result<()> {
         "left out: app.items.tags: a list of any texts",
         "left out: app.items.place: no single type geometry is in these files",
         "left out: app.items.which: no single type kind is in these files",
-        "3 match, 0 partly, 7 differ, 1 missing, 4 unnamed, 7 not checked, 3 left out",
+        "2 match, 0 partly, 7 differ, 1 missing, 4 unnamed, 12 not checked, 3 left out",
     ];
     expected
         .iter()
