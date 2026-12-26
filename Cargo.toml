@@ -1,0 +1,26 @@
+[package]
+name = "dbtype-lint"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/ownrun/dbtype-lint"
+description = "Checks that PostgreSQL types and the Rust types of the same name accept the same values"
+publish = false
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+proc-macro2 = { version = "1", features = ["span-locations"] }
+quote = "1"
+regex-syntax = "0.8"
+sqlparser = { version = "0.64", default-features = false, features = ["std"] }
+syn = { version = "2", features = ["extra-traits", "full"] }
+thiserror = "2"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+expect_used = "deny"
+panic = "deny"
+unwrap_used = "deny"
