@@ -12,15 +12,11 @@ cargo test --locked
 
 ## Releasing
 
-1. In a pull request, change `version` in `Cargo.toml` and the version in `README.md`, then run
-   `cargo check` to update `Cargo.lock`. A test checks that the README matches.
-2. After merging, tag `main`:
+In a pull request, change `version` in `Cargo.toml` and the version in `README.md`, then run
+`cargo check` to update `Cargo.lock`. A test checks that the README matches.
 
-   ```sh
-   git switch main && git pull
-   git tag -s vX.Y.Z -m "dbtype-lint X.Y.Z" && git push origin vX.Y.Z
-   ```
+After merging, CI tests main, creates the tag and the release, and lists the merged pull requests.
+Without a new version, nothing is released. Never move a tag that is already published.
 
-CI then creates the release and lists the merged pull requests. To show it on the GitHub
-Marketplace, edit the release and tick the box, but keep its tag. Never move a tag that is
-already published.
+GitHub has no documented way to automate the Marketplace. To show a release there, edit it on the
+website and tick the box, but keep its tag.

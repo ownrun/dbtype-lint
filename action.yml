@@ -1,5 +1,5 @@
 name: dbtype-lint
-description: Check that PostgreSQL types and Rust types accept the same values
+description: Find PostgreSQL types and Rust types that accept different values, without a running database
 branding:
   icon: check-square
   color: blue
