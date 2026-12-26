@@ -34,19 +34,23 @@ fn main() -> anyhow::Result<ExitCode> {
             .iter()
             .for_each(|(name, ty)| println!("match: {name} and {ty}"));
     }
+    // They cannot fail, but nobody should think that they are checked.
+    report.left_out.iter().for_each(|(what, place)| {
+        println!("left out: {what} ({}:{})", place.path.display(), place.line);
+    });
     report
         .findings
         .iter()
         .for_each(|finding| println!("{}", printer.print(finding)));
     let count = |kind: Kind| report.findings.iter().filter(|f| f.kind == kind).count();
     println!(
-        "{} match, {} differ, {} missing, {} unnamed, {} not checked. {} rules over several columns are left out.",
+        "{} match, {} differ, {} missing, {} unnamed, {} not checked. {} rules are left out.",
         report.matches.len(),
         count(Kind::Differ),
         count(Kind::Missing),
         count(Kind::Unnamed),
         count(Kind::NotChecked),
-        report.shared_checks,
+        report.left_out.len(),
     );
     Ok(if report.findings.is_empty() {
         ExitCode::SUCCESS

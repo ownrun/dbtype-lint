@@ -12,7 +12,14 @@ CREATE DOMAIN app.role AS text CHECK (VALUE IN ('read', 'read_write'));
 CREATE TYPE app.mood AS ENUM ('very-happy', 'sad');
 -- Without a rule, a type says that the column takes any text. It needs no Rust type.
 CREATE DOMAIN app.free_text AS text;
+-- Spaces alone are not a key.
+CREATE DOMAIN app.field_key AS text
+  CHECK (VALUE ~ '[^ \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]')
+  CHECK (VALUE !~ '[[:cntrl:]]');
 CREATE DOMAIN app.positive AS bigint CHECK (VALUE > 0);
+CREATE DOMAIN app.page_no AS integer CHECK (VALUE BETWEEN -1 AND 100);
+CREATE DOMAIN app.message_id AS bigint CHECK (VALUE >= 1 AND VALUE <= 4294967295);
+CREATE DOMAIN app.digest AS bytea CHECK (octet_length(VALUE) = 32);
 
 CREATE TABLE app.items (
   code app.order_code NOT NULL,
@@ -21,6 +28,13 @@ CREATE TABLE app.items (
   roles app.role[] NOT NULL CHECK (cardinality(roles) < 5),
   mood app.mood,
   body app.free_text,
-  size bigint CHECK (size > 0),
+  size app.positive,
+  page app.page_no,
+  message app.message_id,
+  digest app.digest,
+  stock integer NOT NULL,
+  starts timestamptz,
+  ends timestamptz CHECK (ends > '-infinity'),
+  CHECK (starts < ends),
   parent text REFERENCES app.items (code)
 );

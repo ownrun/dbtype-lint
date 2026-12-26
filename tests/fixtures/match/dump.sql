@@ -1,5 +1,65 @@
 \restrict example
+
+SET statement_timeout = 0;
+SET lock_timeout = 0;
+SET idle_in_transaction_session_timeout = 0;
+SET transaction_timeout = 0;
+SET client_encoding = 'UTF8';
 SET standard_conforming_strings = on;
+SELECT pg_catalog.set_config('search_path', '', false);
+SET check_function_bodies = false;
+SET xmloption = content;
+SET client_min_messages = warning;
+SET row_security = off;
+
+CREATE SCHEMA app;
+
+ALTER SCHEMA app OWNER TO app;
+
+CREATE DOMAIN app.field_key AS text
+	CONSTRAINT field_key_check CHECK ((VALUE ~ '[^ \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]'::text))
+	CONSTRAINT field_key_check1 CHECK ((VALUE !~ '[[:cntrl:]]'::text));
+
+CREATE DOMAIN app.digest AS bytea
+	CONSTRAINT digest_check CHECK ((octet_length(VALUE) = 32));
+
+ALTER DOMAIN app.digest OWNER TO app;
+
+CREATE DOMAIN app.free_text AS text;
+
+ALTER DOMAIN app.free_text OWNER TO app;
+
+CREATE DOMAIN app.message_id AS bigint
+	CONSTRAINT message_id_check CHECK (((VALUE >= 1) AND (VALUE <= '4294967295'::bigint)));
+
+ALTER DOMAIN app.message_id OWNER TO app;
+
+CREATE TYPE app.mood AS ENUM (
+    'very-happy',
+    'sad'
+);
+
+ALTER TYPE app.mood OWNER TO app;
+
+CREATE DOMAIN app.order_code AS character varying(5)
+	CONSTRAINT order_code_check CHECK (((VALUE)::text ~ '^[A-Z][0-9]*$'::text));
+
+ALTER DOMAIN app.order_code OWNER TO app;
+
+CREATE DOMAIN app.page_no AS integer
+	CONSTRAINT page_no_check CHECK (((VALUE >= '-1'::integer) AND (VALUE <= 100)));
+
+ALTER DOMAIN app.page_no OWNER TO app;
+
+CREATE DOMAIN app.positive AS bigint
+	CONSTRAINT positive_check CHECK ((VALUE > 0));
+
+ALTER DOMAIN app.positive OWNER TO app;
+
+CREATE DOMAIN app.role AS text
+	CONSTRAINT role_check CHECK ((VALUE = ANY (ARRAY['read'::text, 'read_write'::text])));
+
+ALTER DOMAIN app.role OWNER TO app;
 
 CREATE DOMAIN app.word AS text
 	CONSTRAINT word_check CHECK ((VALUE ~ '^[a-z][a-z0-9_]*$'::text));
@@ -10,33 +70,39 @@ CREATE DOMAIN app.store_name AS app.word
 	CONSTRAINT store_name_check CHECK ((char_length((VALUE)::text) <= 32))
 	CONSTRAINT store_name_check1 CHECK (((VALUE)::text <> 'inline'::text));
 
+ALTER DOMAIN app.store_name OWNER TO app;
+
 CREATE DOMAIN app.title AS text
 	CONSTRAINT title_check CHECK (((char_length(VALUE) >= 1) AND (char_length(VALUE) <= 20)))
 	CONSTRAINT title_check1 CHECK ((VALUE !~ '[[:cntrl:]]'::text))
 	CONSTRAINT title_check2 CHECK ((VALUE !~ '^[ \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]'::text))
 	CONSTRAINT title_check3 CHECK ((VALUE !~ '[ \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]$'::text));
 
-CREATE DOMAIN app.order_code AS character varying(5)
-	CONSTRAINT order_code_check CHECK (((VALUE)::text ~ '^[A-Z][0-9]*$'::text));
+ALTER DOMAIN app.title OWNER TO app;
 
-CREATE DOMAIN app.role AS text
-	CONSTRAINT role_check CHECK ((VALUE = ANY (ARRAY['read'::text, 'read_write'::text])));
+SET default_tablespace = '';
 
-CREATE TYPE app.mood AS ENUM (
-    'very-happy',
-    'sad'
-);
-
-ALTER TYPE app.mood OWNER TO app;
+SET default_table_access_method = heap;
 
 CREATE TABLE app.items (
+    code app.order_code NOT NULL,
     store app.store_name NOT NULL,
-    roles app.role[] NOT NULL
+    title app.title NOT NULL,
+    roles app.role[] NOT NULL,
+    mood app.mood,
+    body app.free_text,
+    size app.positive,
+    page app.page_no,
+    message app.message_id,
+    digest app.digest,
+    stock integer NOT NULL,
+    starts timestamp with time zone,
+    ends timestamp with time zone,
+    CONSTRAINT items_check CHECK ((starts < ends)),
+    CONSTRAINT items_ends_check CHECK ((ends > '-infinity'::timestamp with time zone)),
+    CONSTRAINT items_roles_check CHECK ((cardinality(roles) < 5))
 );
 
 ALTER TABLE app.items OWNER TO app;
-ALTER TABLE ONLY app.items
-    ADD CONSTRAINT items_pkey PRIMARY KEY (store);
-ALTER TABLE app.items ENABLE ROW LEVEL SECURITY;
 
 \unrestrict example

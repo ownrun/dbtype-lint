@@ -1,4 +1,4 @@
-//! Read the rules of SQL types and text columns.
+//! Read the rules of SQL types and columns.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -15,6 +15,8 @@ use sqlparser::keywords::Keyword;
 use sqlparser::parser::Parser;
 use sqlparser::tokenizer::{Span, Token, TokenWithSpan, Tokenizer};
 
+use crate::Values;
+use crate::amount::Amounts;
 use crate::report::{Finding, Kind, Place, Unreadable};
 use crate::rule::{Rule, Set};
 
@@ -34,8 +36,8 @@ pub struct Item {
 
 #[derive(Debug)]
 enum ValueType {
-    /// A built-in text type, or an enum with its values.
-    Text(Rule),
+    /// A built-in type, or an enum with its values.
+    Known(Values),
     /// Another type by name. Types of extensions are not in the files.
     Named(String),
     Other,
@@ -44,8 +46,8 @@ enum ValueType {
 #[derive(Debug, Default)]
 pub struct Schema {
     pub items: BTreeMap<String, Item>,
-    /// Rules over several columns. They are not about one value.
-    pub shared_checks: usize,
+    /// Rules that no type can hold: over several columns, or about other kinds of values.
+    pub left_out: Vec<(String, Place)>,
     pub findings: Vec<Finding>,
 }
 
@@ -163,7 +165,7 @@ impl Schema {
                     let item = Item {
                         place: file.place(name.span()),
                         is_type: true,
-                        data_type: ValueType::Text(Rule::listed(words)),
+                        data_type: ValueType::Known(Values::Text(Rule::listed(words))),
                         is_array: false,
                         is_reference: false,
                         checks: Vec::new(),
@@ -264,7 +266,9 @@ impl Schema {
                     .iter()
                     .any(|column| self.items.contains_key(&column_key(table, column)))
                 {
-                    self.shared_checks += 1;
+                    let names: Vec<_> = used.iter().map(|column| column.value.as_str()).collect();
+                    let what = format!("{table}: a rule over {}", names.join(", "));
+                    self.left_out.push((what, checked(file, check).1));
                 }
             }
             _ => {}
@@ -291,38 +295,60 @@ impl Schema {
         }
     }
 
-    /// Whether the values are texts. Rules about numbers, for example, are not compared.
-    pub fn is_text(&self, item: &Item) -> bool {
+    /// Whether the values can be compared: texts, whole numbers and bytes.
+    pub fn is_known(&self, item: &Item) -> bool {
+        self.known(item).is_some()
+    }
+
+    /// Without the rules of the types in between.
+    fn known<'a>(&'a self, item: &'a Item) -> Option<&'a Values> {
         match &item.data_type {
-            ValueType::Text(_) => true,
-            ValueType::Named(name) => self
-                .find_type(name)
-                .and_then(|name| self.items.get(name))
-                .is_some_and(|item| self.is_text(item)),
-            ValueType::Other => false,
+            ValueType::Known(values) => Some(values),
+            ValueType::Named(name) => {
+                let base = self.items.get(self.find_type(name)?)?;
+                self.known(base)
+            }
+            ValueType::Other => None,
         }
     }
 
+    pub fn is_text(&self, item: &Item) -> bool {
+        matches!(self.known(item), Some(Values::Text(_)))
+    }
+
     /// The complete rule of a type, with the rules of the types it builds on.
-    pub fn rule(&self, item: &Item) -> Result<Rule, Unreadable> {
+    pub fn values(&self, item: &Item) -> Result<Values, Unreadable> {
         let refuse = |what: &str| Unreadable {
             what: what.to_owned(),
             place: item.place.clone(),
         };
         let base = match (&item.data_type, self.base(item)) {
-            (ValueType::Text(rule), _) => rule.clone(),
-            (_, Some(base)) => self
-                .items
-                .get(base)
-                .map_or_else(|| Ok(Rule::any()), |base| self.rule(base))?,
-            _ => return Err(refuse("only types for text can be compared")),
+            (ValueType::Known(values), _) => values.clone(),
+            (_, Some(base)) => match self.items.get(base) {
+                Some(base) => self.values(base)?,
+                None => return Err(refuse("cannot find the type below this one")),
+            },
+            _ => {
+                return Err(refuse(
+                    "only texts, whole numbers and bytes can be compared",
+                ));
+            }
         };
         if item.is_array {
-            return Err(refuse("this type holds a list, not one text"));
+            return Err(refuse("this type holds a list, not one value"));
         }
-        item.checks.iter().try_fold(base, |rule, (check, place)| {
+        item.checks.iter().try_fold(base, |values, (check, place)| {
             let reader = Reader { path: &place.path };
-            Ok(rule.and(reader.read(check)?))
+            Ok(match values {
+                Values::Text(rule) => Values::Text(rule.and(reader.read(check)?)),
+                Values::Number(amounts) => {
+                    Values::Number(amounts.and(&reader.amounts(check, &["value"])?))
+                }
+                Values::Bytes(amounts) => {
+                    let length = ["octet_length(value)", "length(value)"];
+                    Values::Bytes(amounts.and(&reader.amounts(check, &length)?))
+                }
+            })
         })
     }
 }
@@ -345,26 +371,36 @@ fn checked(file: &File<'_>, check: &CheckConstraint) -> (Expr, Place) {
 
 /// The type of the values, and whether there is a list of them.
 fn value_type(data_type: &DataType) -> (ValueType, bool) {
+    let number = |from: i64, to: i64| {
+        let range = (i128::from(from), i128::from(to));
+        ValueType::Known(Values::Number(Amounts::new([range])))
+    };
     let value = match data_type {
         DataType::Array(ArrayElemTypeDef::SquareBracket(element, _)) => {
             return (value_type(element).0, true);
         }
-        DataType::Text => ValueType::Text(Rule::any()),
+        DataType::Text => ValueType::Known(Values::Text(Rule::any())),
         DataType::Varchar(length)
         | DataType::CharVarying(length)
-        | DataType::CharacterVarying(length) => ValueType::Text(match length {
+        | DataType::CharacterVarying(length) => ValueType::Known(Values::Text(match length {
             Some(CharacterLength::IntegerLength { length, .. }) => {
                 Rule::length(0, usize::try_from(*length).ok())
             }
             _ => Rule::any(),
-        }),
+        })),
+        DataType::SmallInt(_) | DataType::Int2(_) => number(i16::MIN.into(), i16::MAX.into()),
+        DataType::Int(_) | DataType::Integer(_) | DataType::Int4(_) => {
+            number(i32::MIN.into(), i32::MAX.into())
+        }
+        DataType::BigInt(_) | DataType::Int8(_) => number(i64::MIN, i64::MAX),
+        DataType::Bytea => ValueType::Known(Values::Bytes(Amounts::from(0))),
         DataType::Custom(name, _) => ValueType::Named(key(name)),
         _ => ValueType::Other,
     };
     (value, false)
 }
 
-/// Reads the rules of a type, where the text is called `VALUE`.
+/// Reads the rules of a type, where the value is called `VALUE`.
 struct Reader<'a> {
     path: &'a Arc<Path>,
 }
@@ -409,6 +445,87 @@ impl Reader<'_> {
         expr.to_string()
             .parse()
             .or_else(|_not_a_number| self.refuse(expr, format!("expected a number, found {expr}")))
+    }
+
+    fn amount(&self, expr: &Expr) -> Result<i128, Unreadable> {
+        // pg_dump writes a large or negative number as '-5'::integer.
+        let plain = match expr {
+            Expr::Nested(inner) => return self.amount(inner),
+            Expr::Cast { expr: inner, .. } => return self.amount(inner),
+            _ => expr.to_string().replace(['\'', ' '], ""),
+        };
+        plain.parse().or_else(|_not_a_number| {
+            self.refuse(expr, format!("expected a whole number, found {expr}"))
+        })
+    }
+
+    /// Read a rule about a number, or about a length in bytes.
+    fn amounts(&self, expr: &Expr, subject: &[&str]) -> Result<Amounts, Unreadable> {
+        use BinaryOperator as Op;
+        let is_subject = |expr: &Expr| subject.iter().any(|form| self.is(expr, form));
+        let any_of = |values: &[Expr]| {
+            values.iter().try_fold(Amounts::new([]), |all, value| {
+                Ok(all.or(&Amounts::one(self.amount(value)?)))
+            })
+        };
+        match expr {
+            Expr::Nested(inner) => self.amounts(inner, subject),
+            Expr::BinaryOp {
+                left,
+                op: Op::And,
+                right,
+            } => Ok(self
+                .amounts(left, subject)?
+                .and(&self.amounts(right, subject)?)),
+            // A missing value is not a number. The rule is about the others.
+            Expr::BinaryOp {
+                left,
+                op: Op::Or,
+                right,
+            } if self.is(left, "valueisnull") => self.amounts(right, subject),
+            Expr::BinaryOp {
+                left,
+                op: Op::Or,
+                right,
+            } => Ok(self
+                .amounts(left, subject)?
+                .or(&self.amounts(right, subject)?)),
+            Expr::BinaryOp { left, op, right } if is_subject(left) => {
+                let limit = self.amount(right)?;
+                match op {
+                    Op::LtEq => Ok(Amounts::to(limit)),
+                    Op::Lt => Ok(Amounts::to(limit.saturating_sub(1))),
+                    Op::GtEq => Ok(Amounts::from(limit)),
+                    Op::Gt => Ok(Amounts::from(limit.saturating_add(1))),
+                    Op::Eq => Ok(Amounts::one(limit)),
+                    Op::NotEq => Ok(Amounts::except(limit)),
+                    _ => self.refuse(expr, "cannot read this rule"),
+                }
+            }
+            Expr::Between {
+                expr: inner,
+                negated: false,
+                low,
+                high,
+            } if is_subject(inner) => Ok(Amounts::new([(self.amount(low)?, self.amount(high)?)])),
+            Expr::In {
+                expr: inner,
+                target: InTarget::List(values),
+                negated: false,
+                ..
+            } if is_subject(inner) => any_of(values),
+            // pg_dump writes IN like this.
+            Expr::AnyOp {
+                left,
+                compare_op: Op::Eq,
+                right,
+                ..
+            } if is_subject(left) => match bare(right) {
+                Expr::Array(values) => any_of(&values.elem),
+                _ => self.refuse(expr, "cannot read this rule"),
+            },
+            _ => self.refuse(expr, "cannot read this rule"),
+        }
     }
 
     fn read(&self, expr: &Expr) -> Result<Rule, Unreadable> {
@@ -525,6 +642,8 @@ impl Reader<'_> {
             .filter(|part| !matches!(part.kind(), HirKind::Look(Look::Start | Look::End)))
             .collect();
         let rule = match (matches, from_start, to_end, &body[..]) {
+            // One such character anywhere.
+            (true, false, false, [one]) => character(one).map(|set| Rule::beyond(set.not())),
             (false, false, false, [one]) => character(one).map(|set| Rule::every(set.not())),
             (false, true, false, [one]) => character(one).map(|set| Rule::first(set.not())),
             (false, false, true, [one]) => character(one).map(|set| Rule::last(set.not())),

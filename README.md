@@ -43,7 +43,7 @@ not count.
 | --- | --- |
 | `differ` | The two types accept different values |
 | `missing` | An SQL type has a rule, but no Rust type has its name |
-| `unnamed` | A text column has a rule of its own, or none, instead of a type |
+| `unnamed` | A column has a rule of its own instead of a type, or it is a text without a type |
 | `not checked` | The linter cannot read a rule. It never guesses |
 
 For a column that takes any text, use a type without a rule: `CREATE DOMAIN shop.note AS text`.
@@ -53,20 +53,26 @@ is checked elsewhere.
 ## What it reads
 
 - **SQL:** `CREATE DOMAIN`, also on top of other domains, `CREATE TYPE ... AS ENUM`, `varchar(n)`
-  and the text columns of tables. Rules can use lengths, lists of values, `btrim`, and patterns of
-  one run of characters, such as `^[a-z][a-z0-9_]*$`.
+  and the columns of tables. Rules for text can use lengths, lists of values, `btrim`, and patterns
+  of one run of characters, such as `^[a-z][a-z0-9_]*$`. Rules for `smallint`, `integer` and
+  `bigint` can use comparisons, `BETWEEN`, `IN`, `AND` and `OR`, and so can `octet_length` of a
+  `bytea`.
 - **Rust:** enums with names from `strum`, `serde` or `sqlx`, [nutype](https://docs.rs/nutype)
   newtypes, and newtypes that check their text in `FromStr`, `TryFrom` or a constructor. The checks
   have to be plain `if ... { return Err(...) }` steps over the length and the characters.
+  Newtypes around a whole number, such as `NonZeroU32`, or around bytes, such as `[u8; 32]`, count
+  with the limits of that type and those of nutype.
 
-Rules over several columns are counted, not compared. Only types for text are compared.
+No type can hold a rule over several columns or about the length of a list. The linter does not
+compare such rules, or rules about other values such as dates and JSON. It prints each of them as
+`left out`, so that nobody takes them for checked. They do not change the exit code.
 
 ## How it compares
 
 Both rules become the same small form: the length, the first, middle and last characters, and lists
 of words. The linter then reads both side by side, one character at a time, through every state they
 can reach. The answer is complete, not a sample, and a difference comes with the shortest text that
-shows it.
+shows it. Numbers are compared as ranges.
 
 ## License
 

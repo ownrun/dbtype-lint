@@ -80,3 +80,31 @@ pub enum Mood {
 
 /// No SQL type has this name, so nothing is compared.
 pub struct Unrelated(u8);
+
+#[nutype(validate(greater = 0), derive(Debug))]
+pub struct Positive(i64);
+
+const LAST_PAGE: i32 = 100;
+
+#[nutype(validate(greater_or_equal = -1, less_or_equal = LAST_PAGE))]
+pub struct PageNo(i32);
+
+pub struct MessageId(std::num::NonZeroU32);
+
+pub struct Digest([u8; Digest::LENGTH]);
+
+impl Digest {
+    const LENGTH: usize = 32;
+}
+
+#[nutype(validate(with = FieldKey::validate, error = FieldKeyError))]
+pub struct FieldKey(String);
+
+impl FieldKey {
+    fn validate(key: &str) -> Result<(), FieldKeyError> {
+        if key.trim().is_empty() || key.chars().any(char::is_control) {
+            return Err(FieldKeyError);
+        }
+        Ok(())
+    }
+}

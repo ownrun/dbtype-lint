@@ -15,6 +15,8 @@ use syn::{
     ItemStruct, Lit, Meta, Pat, Path as SynPath, RangeLimits, Signature, Stmt, Token, Type, UnOp,
 };
 
+use crate::Values;
+use crate::amount::Amounts;
 use crate::report::{Finding, Kind, Place, Unreadable};
 use crate::rule::{Rule, Set};
 
@@ -202,12 +204,86 @@ impl Crate {
         });
     }
 
-    /// Which texts the type stores: what `validate` accepts, after the clean-up.
-    pub fn rule(&self, ty: &RustType) -> Result<Rule, Unreadable> {
+    /// Which values the type stores: what `validate` accepts, after the clean-up.
+    pub fn values(&self, ty: &RustType) -> Result<Values, Unreadable> {
         match &ty.definition {
-            Definition::Struct(item) => self.newtype_rule(ty, item),
-            Definition::Enum(item) => enum_rule(&ty.path, item),
+            Definition::Struct(item) => {
+                let reader = self.reader(&ty.name, &ty.path);
+                match reader.field(item)? {
+                    Some(values) => self.amounts(ty, item, values),
+                    None => self.newtype_rule(ty, item).map(Values::Text),
+                }
+            }
+            Definition::Enum(item) => enum_rule(&ty.path, item).map(Values::Text),
         }
+    }
+
+    fn reader<'a>(&'a self, ty: &'a str, path: &'a FilePath) -> Reader<'a> {
+        Reader {
+            source: self,
+            ty,
+            path,
+            names: BTreeMap::new(),
+            counts_bytes: None,
+        }
+    }
+
+    /// A newtype around a number or bytes: the limits of the field and those of `nutype`.
+    fn amounts(
+        &self,
+        ty: &RustType,
+        item: &ItemStruct,
+        field: Values,
+    ) -> Result<Values, Unreadable> {
+        let reader = self.reader(&ty.name, &ty.path);
+        let Some(nutype) = nutype(item) else {
+            // The limits of the field are the whole rule only if no function adds its own.
+            let is_checked = self.functions.iter().any(|((owner, _), function)| {
+                let makes = function.signature.output.to_token_stream().to_string();
+                let from_value = function.signature.receiver().is_none();
+                *owner == ty.name
+                    && from_value
+                    && (makes.contains("Self") || makes.contains(&ty.name))
+                    && (makes.contains("Result") || makes.contains("Option"))
+            });
+            if is_checked {
+                return reader.refuse(
+                    item.ident.span(),
+                    "cannot read how this type checks its value",
+                );
+            }
+            return Ok(field);
+        };
+        reader
+            .options(&nutype.meta)?
+            .iter()
+            .filter(|option| {
+                option.path().is_ident("sanitize") || option.path().is_ident("validate")
+            })
+            .try_fold(field, |values, option| {
+                reader
+                    .options(option)?
+                    .iter()
+                    .try_fold(values, |values, step| {
+                        let (name, limit) = match (step, &values) {
+                            (Meta::NameValue(pair), Values::Number(_)) => {
+                                (last_segment(&pair.path), reader.amount(&pair.value)?)
+                            }
+                            _ => return reader.refuse(step.span(), "cannot read this step"),
+                        };
+                        let more = match name.as_str() {
+                            "greater" => Amounts::from(limit.saturating_add(1)),
+                            "greater_or_equal" => Amounts::from(limit),
+                            "less" => Amounts::to(limit.saturating_sub(1)),
+                            "less_or_equal" => Amounts::to(limit),
+                            _ => return reader.refuse(step.span(), "cannot read this step"),
+                        };
+                        Ok(match values {
+                            Values::Number(amounts) => Values::Number(amounts.and(&more)),
+                            other => other,
+                        })
+                    })
+            })
     }
 
     fn newtype_rule(&self, ty: &RustType, item: &ItemStruct) -> Result<Rule, Unreadable> {
@@ -215,11 +291,7 @@ impl Crate {
             what: what.to_owned(),
             place: place(&ty.path, span),
         };
-        let Some(nutype) = item
-            .attrs
-            .iter()
-            .find(|attribute| last_segment(attribute.path()) == "nutype")
-        else {
+        let Some(nutype) = nutype(item) else {
             let found = CONSTRUCTORS.iter().find(|name| {
                 self.functions
                     .contains_key(&(ty.name.clone(), (**name).to_owned()))
@@ -236,20 +308,16 @@ impl Crate {
                 )),
             };
         };
-        let list = |attribute: &Meta| match attribute {
-            Meta::List(list) => list
-                .parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
-                .map_err(|err| refuse(err.span(), "cannot read these options")),
-            other => Err(refuse(other.span(), "cannot read these options")),
-        };
-        list(&nutype.meta)?
+        let reader = self.reader(&ty.name, &ty.path);
+        reader
+            .options(&nutype.meta)?
             .iter()
             .try_fold(Rule::any(), |rule, option| {
                 let is_clean_up = option.path().is_ident("sanitize");
                 if !is_clean_up && !option.path().is_ident("validate") {
                     return Ok(rule);
                 }
-                list(option)?.iter().try_fold(rule, |rule, step| {
+                reader.options(option)?.iter().try_fold(rule, |rule, step| {
                     let function = match step {
                         Meta::NameValue(pair) if pair.path.is_ident("with") => Some(&pair.value),
                         _ => None,
@@ -302,13 +370,7 @@ impl Crate {
                 place: place(used, path.span()),
             });
         };
-        let mut reader = Reader {
-            source: self,
-            ty: &key.0,
-            path: &function.path,
-            names: BTreeMap::new(),
-            counts_bytes: None,
-        };
+        let mut reader = self.reader(&key.0, &function.path);
         if let Some(FnArg::Typed(argument)) = function.signature.inputs.first()
             && let Pat::Ident(name) = &*argument.pat
         {
@@ -329,6 +391,32 @@ impl Crate {
             _ => Ok(rule),
         }
     }
+}
+
+fn nutype(item: &ItemStruct) -> Option<&Attribute> {
+    item.attrs
+        .iter()
+        .find(|attribute| last_segment(attribute.path()) == "nutype")
+}
+
+/// The limits of a built-in whole number.
+fn integer(name: &str) -> Option<Amounts> {
+    let (signed, bits) = match name.split_at_checked(1)? {
+        ("i", bits) => (true, bits),
+        ("u", bits) => (false, bits),
+        _ => return None,
+    };
+    let bits: u32 = match bits {
+        "size" => 64,
+        "8" | "16" | "32" | "64" => bits.parse().ok()?,
+        _ => return None,
+    };
+    let half = 1_i128 << (bits - 1);
+    Some(Amounts::new([if signed {
+        (-half, half - 1)
+    } else {
+        (0, half * 2 - 1)
+    }]))
 }
 
 /// Where a newtype can check its text, in the order of preference.
@@ -489,6 +577,40 @@ impl Reader<'_> {
             what: what.to_owned(),
             place: place(self.path, span),
         })
+    }
+
+    fn options(&self, attribute: &Meta) -> Result<Punctuated<Meta, Token![,]>, Unreadable> {
+        let Meta::List(list) = attribute else {
+            return self.refuse(attribute.span(), "cannot read these options");
+        };
+        list.parse_args_with(Punctuated::parse_terminated)
+            .or_else(|err| self.refuse(err.span(), "cannot read these options"))
+    }
+
+    /// The limits of a newtype around a number or bytes. Nothing for other types.
+    fn field(&self, item: &ItemStruct) -> Result<Option<Values>, Unreadable> {
+        let syn::Fields::Unnamed(fields) = &item.fields else {
+            return Ok(None);
+        };
+        let (Some(field), 1) = (fields.unnamed.first(), fields.unnamed.len()) else {
+            return Ok(None);
+        };
+        let name = field.ty.to_token_stream().to_string().replace(' ', "");
+        if let Type::Array(array) = &field.ty
+            && array.elem.to_token_stream().to_string() == "u8"
+        {
+            let length = Amounts::one(self.amount(&array.len)?);
+            return Ok(Some(Values::Bytes(length)));
+        }
+        if name == "Vec<u8>" {
+            return Ok(Some(Values::Bytes(Amounts::from(0))));
+        }
+        let name = name.rsplit("::").next().unwrap_or(&name).to_lowercase();
+        let Some(inner) = name.strip_prefix("nonzero") else {
+            return Ok(integer(&name).map(Values::Number));
+        };
+        let inner = inner.trim_matches(['<', '>']);
+        Ok(integer(inner).map(|all| Values::Number(all.and(&Amounts::except(0)))))
     }
 
     fn statement(&mut self, statement: &Stmt) -> Result<Rule, Unreadable> {
@@ -743,13 +865,21 @@ impl Reader<'_> {
     }
 
     fn number(&self, expr: &Expr) -> Result<usize, Unreadable> {
+        let amount = self.amount(expr)?;
+        usize::try_from(amount).or_else(|_negative| self.refuse(expr.span(), "expected a length"))
+    }
+
+    fn amount(&self, expr: &Expr) -> Result<i128, Unreadable> {
         let found = match expr {
+            Expr::Unary(minus) if matches!(minus.op, UnOp::Neg(_)) => {
+                return self.amount(&minus.expr).map(|amount| -amount);
+            }
             Expr::Lit(value) => match &value.lit {
                 Lit::Int(number) => number.base10_parse().ok(),
                 _ => None,
             },
             Expr::Path(path) => match self.constant(&path.path) {
-                Some(value) => return self.number(value),
+                Some(value) => return self.amount(value),
                 None => None,
             },
             _ => None,
