@@ -49,8 +49,41 @@ impl Amounts {
         Self::to(value.saturating_sub(1)).or(&Self::from(value.saturating_add(1)))
     }
 
+    pub fn not(&self) -> Self {
+        let mut ranges = Vec::new();
+        let mut next = Some(i128::MIN);
+        self.0.iter().for_each(|(from, to)| {
+            if let Some(start) = next {
+                ranges.push((start, from.saturating_sub(1)));
+            }
+            next = to.checked_add(1);
+        });
+        ranges.extend(next.map(|start| (start, i128::MAX)));
+        // Nothing is below the smallest number.
+        ranges.retain(|(from, to)| (*from, *to) != (i128::MIN, i128::MIN));
+        Self::new(ranges)
+    }
+
+    pub fn first(&self) -> Option<i128> {
+        self.0.first().map(|(from, _)| *from)
+    }
+
+    pub fn last(&self) -> Option<i128> {
+        self.0.last().map(|(_, to)| *to)
+    }
+
+    pub fn ranges(&self) -> impl Iterator<Item = (i128, i128)> {
+        self.0.iter().copied()
+    }
+
+    pub fn has(&self, value: i128) -> bool {
+        self.0
+            .iter()
+            .any(|(from, to)| (from..=to).contains(&&value))
+    }
+
     /// The first value that is here and not in the other.
-    fn beyond(&self, other: &Self) -> Option<i128> {
+    pub fn beyond(&self, other: &Self) -> Option<i128> {
         self.0.iter().find_map(|(from, to)| {
             // The ranges are sorted and never touch, so only one can hold `from`.
             let holder = other
@@ -133,6 +166,7 @@ mod tests {
                 };
                 assert_eq!(a.and(b), expect(|a, b| a && b));
                 assert_eq!(a.or(b), expect(|a, b| a || b));
+                assert_eq!(a.and(&b.not()), expect(|a, b| a && !b));
                 let only_a = in_a.iter().zip(in_b).position(|(a, b)| *a && !*b);
                 assert_eq!(
                     a.beyond(b),

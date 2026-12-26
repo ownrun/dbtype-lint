@@ -34,6 +34,14 @@ fn main() -> anyhow::Result<ExitCode> {
             .iter()
             .for_each(|(name, ty)| println!("match: {name} and {ty}"));
     }
+    report.partly.iter().for_each(|partly| {
+        let (sql, rust, unread) = (&partly.sql, &partly.rust, &partly.unread);
+        println!(
+            "partly: {sql} accepts all that {rust} accepts, maybe more: {unread} ({}:{})",
+            unread.place.path.display(),
+            unread.place.line
+        );
+    });
     // They cannot fail, but nobody should think that they are checked.
     report.left_out.iter().for_each(|(what, place)| {
         println!("left out: {what} ({}:{})", place.path.display(), place.line);
@@ -44,8 +52,9 @@ fn main() -> anyhow::Result<ExitCode> {
         .for_each(|finding| println!("{}", printer.print(finding)));
     let count = |kind: Kind| report.findings.iter().filter(|f| f.kind == kind).count();
     println!(
-        "{} match, {} differ, {} missing, {} unnamed, {} not checked. {} rules are left out.",
+        "{} match, {} partly, {} differ, {} missing, {} unnamed, {} not checked, {} left out",
         report.matches.len(),
+        report.partly.len(),
         count(Kind::Differ),
         count(Kind::Missing),
         count(Kind::Unnamed),

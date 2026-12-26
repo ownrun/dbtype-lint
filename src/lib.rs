@@ -2,6 +2,7 @@
 //! Reads only source files, both as syntax trees.
 
 pub mod amount;
+pub mod pattern;
 pub mod report;
 pub mod rule;
 pub mod rust;
@@ -34,6 +35,48 @@ impl Values {
         }
     }
 
+    /// Every value of this kind.
+    fn all(&self) -> Self {
+        match self {
+            Self::Text(_) => Self::Text(Rule::any()),
+            Self::Number(_) => Self::Number(Amounts::from(i128::MIN)),
+            Self::Bytes(_) => Self::Bytes(Amounts::from(0)),
+        }
+    }
+
+    fn is_limited(&self) -> bool {
+        self.beyond_missing(&self.all()).is_some()
+    }
+
+    /// Both have to be of the same kind.
+    fn and(&self, other: &Self) -> Self {
+        match (self, other) {
+            (Self::Text(a), Self::Text(b)) => Self::Text(a.and(b)),
+            (Self::Number(a), Self::Number(b)) => Self::Number(a.and(b)),
+            (Self::Bytes(a), Self::Bytes(b)) => Self::Bytes(a.and(b)),
+            _ => self.clone(),
+        }
+    }
+
+    fn or(&self, other: &Self) -> Self {
+        match (self, other) {
+            (Self::Text(a), Self::Text(b)) => Self::Text(a.or(b)),
+            (Self::Number(a), Self::Number(b)) => Self::Number(a.or(b)),
+            (Self::Bytes(a), Self::Bytes(b)) => Self::Bytes(a.or(b)),
+            _ => self.all(),
+        }
+    }
+
+    /// A value that the other accepts and this one does not, in words.
+    fn beyond_missing(&self, other: &Self) -> Option<String> {
+        match (self, other) {
+            (Self::Text(a), Self::Text(b)) => rule::beyond(b, a).map(|text| rule::quoted(&text)),
+            (Self::Number(a), Self::Number(b)) => b.beyond(a).map(|number| number.to_string()),
+            (Self::Bytes(a), Self::Bytes(b)) => b.beyond(a).map(|count| format!("{count} bytes")),
+            _ => Some(other.kind().to_owned()),
+        }
+    }
+
     /// Every difference in words. Empty if both accept the same values.
     fn differences(&self, rust: &Self) -> Vec<String> {
         match (self, rust) {
@@ -51,10 +94,20 @@ impl Values {
     }
 }
 
+/// Two types whose values fit, although a part of the Rust type cannot be read.
+#[derive(Debug)]
+pub struct Partly {
+    pub sql: String,
+    pub rust: String,
+    pub unread: Unreadable,
+}
+
 #[derive(Debug)]
 pub struct Report {
     /// Pairs of an SQL type and a Rust type with the same rule.
     pub matches: Vec<(String, String)>,
+    /// Pairs where SQL accepts all that Rust accepts. If SQL accepts more is not known.
+    pub partly: Vec<Partly>,
     pub findings: Vec<Finding>,
     /// Rules that no type can hold, with their places. They are not compared.
     pub left_out: Vec<(String, Place)>,
@@ -119,20 +172,19 @@ pub fn check(sql: &[PathBuf], rust: &[PathBuf]) -> anyhow::Result<Report> {
     source.expand_macros();
 
     let mut findings = [&schema.findings[..], &source.findings[..]].concat();
-    let mut matches = Vec::new();
+    let mut pairs = Pairs::default();
     schema
         .items
         .iter()
         .filter(|(_, item)| item.is_type)
-        .for_each(|(name, item)| {
-            let (pairs, found) = compare(&schema, &source, name, item);
-            matches.extend(pairs);
-            findings.extend(found);
-        });
+        .for_each(|(name, item)| pairs.compare(&schema, &source, name, item));
+    findings.append(&mut pairs.findings);
     findings.extend(unnamed(&schema));
+    findings.extend(refused_defaults(&schema));
     findings.sort_by_key(|finding| finding.kind);
     Ok(Report {
-        matches,
+        matches: pairs.matches,
+        partly: pairs.partly,
         findings,
         left_out: left_out(&schema),
         sources,
@@ -169,70 +221,80 @@ fn not_checked(title: String, err: Unreadable) -> Finding {
     }
 }
 
-/// Compare one SQL type with all Rust types of the same name.
-fn compare(
-    schema: &sql::Schema,
-    source: &rust::Crate,
-    name: &str,
-    item: &sql::Item,
-) -> (Vec<(String, String)>, Vec<Finding>) {
-    let partners: Vec<_> = source
-        .types
-        .iter()
-        .filter(|ty| plain(&ty.name) == plain(name))
-        .collect();
-    if partners.is_empty() && !schema.is_known(item) {
-        return Default::default();
-    }
-    let sql_values = match schema.values(item) {
-        Ok(values) => values,
-        Err(err) => {
-            let finding = not_checked(format!("cannot read the rule of the SQL type {name}"), err);
-            return (Vec::new(), vec![finding]);
-        }
-    };
-    if partners.is_empty() {
-        // A type without a rule is for free text. One that only others build on is not used itself.
-        let is_free = match &sql_values {
-            Values::Text(rule) => rule::differences(rule, &Rule::any()).is_empty(),
-            // The built-in type is the only limit.
-            _ => item.checks.is_empty() && schema.base(item).is_none(),
-        };
-        let is_base = schema
-            .items
-            .values()
-            .any(|other| other.is_type && schema.base(other) == Some(name));
-        if is_free || is_base {
-            return Default::default();
-        }
-        let finding = Finding {
-            kind: Kind::Missing,
-            title: format!("the SQL type {name} has no Rust type"),
-            places: vec![(
-                item.place.clone(),
-                format!("there is no Rust type {}", rust_name(name)),
-            )],
-            notes: Vec::new(),
-        };
-        return (Vec::new(), vec![finding]);
-    }
-    let mut matches = Vec::new();
-    let mut findings = Vec::new();
-    partners.into_iter().for_each(|ty| {
-        let rust_values = match source.values(ty) {
-            Ok(values) => values,
-            Err(err) => {
-                let title = format!("cannot read the rule of the Rust type {}", ty.name);
-                findings.push(not_checked(title, err));
-                return;
-            }
-        };
-        let notes = sql_values.differences(&rust_values);
-        if notes.is_empty() {
-            matches.push((name.to_owned(), ty.name.clone()));
+#[derive(Debug, Default)]
+struct Pairs {
+    matches: Vec<(String, String)>,
+    partly: Vec<Partly>,
+    findings: Vec<Finding>,
+}
+
+impl Pairs {
+    /// Compare one SQL type with all Rust types of the same name.
+    fn compare(
+        &mut self,
+        schema: &sql::Schema,
+        source: &rust::Crate,
+        name: &str,
+        item: &sql::Item,
+    ) {
+        let partners: Vec<_> = source
+            .types
+            .iter()
+            .filter(|ty| plain(&ty.name) == plain(name))
+            .collect();
+        if partners.is_empty() && !schema.is_known(item) {
             return;
         }
-        findings.push(Finding {
+        let sql_values = match schema.values(item) {
+            Ok(values) => values,
+            Err(err) => {
+                let title = format!("cannot read the rule of the SQL type {name}");
+                return self.findings.push(not_checked(title, err));
+            }
+        };
+        if partners.is_empty() {
+            self.findings
+                .extend(missing(schema, name, item, &sql_values));
+        }
+        partners.into_iter().for_each(|ty| {
+            let title = format!("cannot read the rule of the Rust type {}", ty.name);
+            match source.values(ty) {
+                Ok(reading) => self.compare_pair((name, item), &sql_values, ty, reading),
+                Err(err) => self.findings.push(not_checked(title, err)),
+            }
+        });
+    }
+
+    fn compare_pair(
+        &mut self,
+        (name, item): (&str, &sql::Item),
+        sql_values: &Values,
+        ty: &rust::RustType,
+        reading: rust::Reading,
+    ) {
+        if let Some(unread) = reading.unread {
+            let Some(example) = sql_values.beyond_missing(&reading.values) else {
+                return self.partly.push(Partly {
+                    sql: name.to_owned(),
+                    rust: ty.name.clone(),
+                    unread,
+                });
+            };
+            let title = format!("cannot read the rule of the Rust type {}", ty.name);
+            let mut finding = not_checked(title, unread);
+            finding
+                .places
+                .push((item.place.clone(), "the SQL type".to_owned()));
+            finding.notes.push(format!(
+                "SQL refuses {example}, and no step that can be read refuses it in Rust"
+            ));
+            return self.findings.push(finding);
+        }
+        let notes = sql_values.differences(&reading.values);
+        if notes.is_empty() {
+            return self.matches.push((name.to_owned(), ty.name.clone()));
+        }
+        self.findings.push(Finding {
             kind: Kind::Differ,
             title: format!("{name} and {} accept different values", ty.name),
             places: vec![
@@ -241,8 +303,47 @@ fn compare(
             ],
             notes,
         });
-    });
-    (matches, findings)
+    }
+}
+
+/// A finding for an SQL type without a Rust type, if it needs one.
+fn missing(schema: &sql::Schema, name: &str, item: &sql::Item, values: &Values) -> Option<Finding> {
+    // A type without a rule is for free text. One that only others build on is not used itself.
+    let is_free = match values {
+        Values::Text(_) => !values.is_limited(),
+        // The built-in type is the only limit.
+        _ => item.checks.is_empty() && schema.base(item).is_none(),
+    };
+    let is_base = schema
+        .items
+        .values()
+        .any(|other| other.is_type && schema.base(other) == Some(name));
+    (!is_free && !is_base).then(|| Finding {
+        kind: Kind::Missing,
+        title: format!("the SQL type {name} has no Rust type"),
+        places: vec![(
+            item.place.clone(),
+            format!("there is no Rust type {}", rust_name(name)),
+        )],
+        notes: Vec::new(),
+    })
+}
+
+/// Defaults that break the rule of their column or type. PostgreSQL only fails when a row needs one.
+fn refused_defaults(schema: &sql::Schema) -> Vec<Finding> {
+    schema
+        .items
+        .iter()
+        .filter_map(|(name, item)| {
+            let place = schema.refused_default(item)?;
+            Some(Finding {
+                kind: Kind::Differ,
+                title: format!("the default of {name} breaks its own rule"),
+                places: vec![(place.clone(), "the rule refuses this value".to_owned())],
+                notes: Vec::new(),
+            })
+        })
+        .collect()
 }
 
 /// Rules over several columns, and rules about values that cannot be compared, such as dates.
@@ -260,7 +361,31 @@ fn left_out(schema: &sql::Schema) -> Vec<(String, Place)> {
             let rules = item.checks.iter();
             rules.map(move |(_, place)| (format!("{name}: a rule about {what}"), place.clone()))
         });
-    schema.left_out.iter().cloned().chain(other).collect()
+    let without_type = schema.items.iter().filter_map(|(name, item)| {
+        let what = match schema.unknown_type(item) {
+            Some(ty) => format!("{name}: no single type {ty} is in these files"),
+            None if is_plain_list(schema, item) => format!("{name}: a list of any texts"),
+            None => return None,
+        };
+        Some((what, item.place.clone()))
+    });
+    schema
+        .left_out
+        .iter()
+        .cloned()
+        .chain(other)
+        .chain(without_type)
+        .collect()
+}
+
+/// A `text[]` column. PostgreSQL has no operators for a list of a type and a list of texts, so such
+/// a column can have good reasons to go without a type.
+fn is_plain_list(schema: &sql::Schema, item: &sql::Item) -> bool {
+    item.is_array
+        && !item.is_type
+        && item.checks.is_empty()
+        && schema.is_text(item)
+        && schema.base(item).is_none()
 }
 
 /// Columns that do not leave their rule to a type. A text always needs one, a number or bytes only
@@ -270,11 +395,11 @@ fn unnamed(schema: &sql::Schema) -> Vec<Finding> {
         .items
         .iter()
         .filter(|(_, item)| !item.is_type && !item.is_reference && schema.is_known(item))
-        .filter(|(_, item)| schema.is_text(item) || !(item.checks.is_empty() || item.is_array))
+        .filter(|(_, item)| !item.is_array)
+        .filter(|(_, item)| schema.is_text(item) || !item.checks.is_empty())
         .filter_map(|(name, item)| {
             let label = match (schema.base(item), &item.checks[..]) {
-                // For a list, the type is about its elements and the rule about their number.
-                (Some(_), checks) if checks.is_empty() || item.is_array => return None,
+                (Some(_), []) => return None,
                 (Some(base), _) => format!("this column adds a rule to {base}"),
                 (None, []) => "this column takes any text".to_owned(),
                 (None, _) => "this column has a rule of its own".to_owned(),

@@ -38,3 +38,11 @@ CREATE TABLE app.items (
   CHECK (starts < ends),
   parent text REFERENCES app.items (code)
 );
+CREATE DOMAIN app.sku AS text CHECK (VALUE ~ '^([A-Z]{2}|X)-[0-9]+$');
+CREATE DOMAIN app.maybe_word AS text CHECK (VALUE = '' OR VALUE ~ '^[a-z]+$');
+CREATE DOMAIN app.link AS text CHECK (VALUE LIKE 'https://%' AND VALUE NOT LIKE '% %');
+CREATE DOMAIN app.host AS text
+  CHECK (VALUE = lower(VALUE) AND octet_length(VALUE) <= 63) CHECK (VALUE ~ '^[A-Za-z0-9.-]+$');
+CREATE DOMAIN app.percent AS smallint CHECK (VALUE NOT IN (13) AND VALUE BETWEEN 0 AND 100);
+-- The Rust type parses a URL, which only refuses more.
+CREATE DOMAIN app.website AS text CHECK (char_length(VALUE) BETWEEN 1 AND 200);
