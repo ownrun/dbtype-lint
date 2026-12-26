@@ -6,17 +6,20 @@ use std::path::Path;
 use std::sync::Arc;
 
 use proc_macro2::{Delimiter, Group, Span, TokenStream, TokenTree};
-use quote::ToTokens as _;
+use quote::ToTokens;
+use regex_syntax::hir::{Hir, Look};
 use syn::parse::Parser as _;
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned as _;
 use syn::{
     Attribute, BinOp, Block, Expr, ExprCall, ExprMethodCall, FnArg, ImplItem, Item, ItemEnum,
     ItemStruct, Lit, Meta, Pat, Path as SynPath, RangeLimits, Signature, Stmt, Token, Type, UnOp,
+    Visibility,
 };
 
 use crate::Values;
 use crate::amount::Amounts;
+use crate::pattern::Pattern;
 use crate::report::{Finding, Kind, Place, Unreadable};
 use crate::rule::{Rule, Set};
 
@@ -41,6 +44,16 @@ struct Function {
     signature: Signature,
     block: Block,
     path: FilePath,
+    /// Code outside of the type can call it.
+    is_public: bool,
+}
+
+/// What a Rust type accepts.
+#[derive(Debug, Clone)]
+pub struct Reading {
+    pub values: Values,
+    /// A step that the linter cannot read. The type accepts no more than `values`, maybe less.
+    pub unread: Option<Unreadable>,
 }
 
 /// The source of a crate.
@@ -48,8 +61,8 @@ struct Function {
 pub struct Crate {
     pub types: Vec<RustType>,
     /// By type, or an empty name for free functions, and by name.
-    functions: BTreeMap<(String, String), Function>,
-    constants: BTreeMap<(String, String), Expr>,
+    functions: BTreeMap<(String, String), Vec<Function>>,
+    constants: BTreeMap<(String, String), Vec<(FilePath, Expr)>>,
     macros: BTreeMap<String, (Vec<String>, TokenStream)>,
     /// Macros can be used before the file that defines them is read.
     calls: Vec<(FilePath, SynPath, TokenStream)>,
@@ -80,13 +93,33 @@ fn last_segment(path: &SynPath) -> String {
 
 fn is_test(attributes: &[Attribute]) -> bool {
     attributes.iter().any(|attribute| {
+        let condition = attribute.meta.to_token_stream().to_string();
         attribute.path().is_ident("cfg")
-            && attribute
-                .meta
-                .to_token_stream()
-                .to_string()
-                .contains("test")
+            && condition
+                .split(|c: char| !c.is_alphanumeric())
+                .any(|word| word == "test")
+            && !condition.contains("not")
     })
+}
+
+/// The one in the same file, or the only one. Nothing if several could be meant.
+fn one<'a, T, S: ToTokens + 'a>(
+    found: &'a [T],
+    path: &FilePath,
+    parts: impl Fn(&'a T) -> (&'a FilePath, &'a S),
+) -> Option<&'a T> {
+    let near: Vec<_> = found.iter().filter(|one| parts(one).0 == path).collect();
+    let all: Vec<_> = if near.is_empty() {
+        found.iter().collect()
+    } else {
+        near
+    };
+    let text = |one: &'a T| parts(one).1.to_token_stream().to_string();
+    let first = *all.first()?;
+    all.iter()
+        .skip(1)
+        .all(|other| text(other) == text(first))
+        .then_some(first)
 }
 
 impl Crate {
@@ -115,7 +148,9 @@ impl Crate {
                     return;
                 }
                 let values: BTreeMap<_, _> = parameters.iter().cloned().zip(values).collect();
-                if let Ok(file) = syn::parse2::<syn::File>(substitute(body.clone(), &values)) {
+                // The macro can be in another file, so show the place where it is used.
+                let made = substitute(body.clone(), &values, name.span());
+                if let Ok(file) = syn::parse2::<syn::File>(made) {
                     self.read_items(&path, file.items);
                 }
             });
@@ -135,48 +170,57 @@ impl Crate {
                 let name = item.ident.clone();
                 self.read_type(path, &name, Definition::Enum(item));
             }
-            Item::Fn(item) => {
+            Item::Fn(item) if !is_test(&item.attrs) => {
                 let function = Function {
+                    is_public: false,
                     signature: item.sig,
                     block: *item.block,
                     path: Arc::clone(path),
                 };
                 let name = function.signature.ident.to_string();
-                self.functions.insert((String::new(), name), function);
+                self.add_function(String::new(), name, function);
             }
-            Item::Const(item) => {
-                let key = (String::new(), item.ident.to_string());
-                self.constants.insert(key, *item.expr);
+            Item::Const(item) if !is_test(&item.attrs) => {
+                self.add_constant(path, String::new(), &item.ident, *item.expr);
             }
-            Item::Impl(item) => {
+            // A pattern in a `LazyLock`.
+            Item::Static(item) if !is_test(&item.attrs) => {
+                self.add_constant(path, String::new(), &item.ident, *item.expr);
+            }
+            Item::Impl(item) if !is_test(&item.attrs) => {
                 let Type::Path(ty) = &*item.self_ty else {
                     return;
                 };
-                // Of the traits, only those that make the type from a text matter.
-                let made_from = match &item.trait_ {
-                    None => None,
-                    Some((_, path, _)) => match conversion(path) {
-                        Some(name) => Some(name),
-                        None => return,
-                    },
-                };
+                // Reading a stored value back makes no new one.
+                let trait_name = item.trait_.as_ref().map(|(_, path, _)| last_segment(path));
+                if matches!(
+                    trait_name.as_deref(),
+                    Some("Decode" | "FromRow" | "FromSql")
+                ) {
+                    return;
+                }
+                let made_from = item.trait_.as_ref().map(|(_, path, _)| conversion(path));
                 let ty = last_segment(&ty.path);
                 item.items.into_iter().for_each(|item| match item {
-                    ImplItem::Fn(item) => {
+                    ImplItem::Fn(item) if !is_test(&item.attrs) => {
                         let function = Function {
+                            is_public: made_from.is_some()
+                                || !matches!(item.vis, Visibility::Inherited),
                             signature: item.sig,
                             block: item.block,
                             path: Arc::clone(path),
                         };
-                        let name = made_from.map_or_else(
-                            || function.signature.ident.to_string(),
-                            ToOwned::to_owned,
-                        );
-                        self.functions.insert((ty.clone(), name), function);
+                        let own = function.signature.ident.to_string();
+                        let name = match &made_from {
+                            Some(Some(name)) => (*name).to_owned(),
+                            // Not a function that is called by this name alone.
+                            Some(None) => format!("{}::{own}", trait_name.as_deref().unwrap_or("")),
+                            None => own,
+                        };
+                        self.add_function(ty.clone(), name, function);
                     }
                     ImplItem::Const(item) => {
-                        let key = (ty.clone(), item.ident.to_string());
-                        self.constants.insert(key, item.expr);
+                        self.add_constant(path, ty.clone(), &item.ident, item.expr);
                     }
                     _ => {}
                 });
@@ -204,192 +248,361 @@ impl Crate {
         });
     }
 
+    fn add_function(&mut self, ty: String, name: String, function: Function) {
+        self.functions.entry((ty, name)).or_default().push(function);
+    }
+
+    fn add_constant(&mut self, path: &FilePath, ty: String, name: &syn::Ident, value: Expr) {
+        let key = (ty, name.to_string());
+        let found = self.constants.entry(key).or_default();
+        found.push((Arc::clone(path), value));
+    }
+
+    fn function(&self, key: &(String, String), path: &FilePath) -> Option<&Function> {
+        let found = self.functions.get(key)?;
+        one(found, path, |function| (&function.path, &function.block))
+    }
+
     /// Which values the type stores: what `validate` accepts, after the clean-up.
-    pub fn values(&self, ty: &RustType) -> Result<Values, Unreadable> {
-        match &ty.definition {
-            Definition::Struct(item) => {
-                let reader = self.reader(&ty.name, &ty.path);
-                match reader.field(item)? {
-                    Some(values) => self.amounts(ty, item, values),
-                    None => self.newtype_rule(ty, item).map(Values::Text),
-                }
+    pub fn values(&self, ty: &RustType) -> Result<Reading, Unreadable> {
+        self.read_values(ty, &[])
+    }
+
+    /// `outer` are the types that are being read already.
+    fn read_values(&self, ty: &RustType, outer: &[&str]) -> Result<Reading, Unreadable> {
+        let item = match &ty.definition {
+            Definition::Struct(item) => item,
+            Definition::Enum(item) => {
+                let texts = self
+                    .function(&(ty.name.clone(), "as_str".to_owned()), &ty.path)
+                    .and_then(texts_of_variants);
+                let rule = enum_rule(&ty.path, item, texts.as_ref())?;
+                return Ok(Reading {
+                    values: Values::Text(rule),
+                    unread: None,
+                });
             }
-            Definition::Enum(item) => enum_rule(&ty.path, item).map(Values::Text),
+        };
+        let outer = [outer, &[ty.name.as_str()]].concat();
+        let base = self.field(ty, item, &outer)?;
+        if let Some(nutype) = nutype(item) {
+            return self.nutype_values(ty, nutype, base);
+        }
+        let read = self.made_values(ty, item, &base, &outer)?;
+        let is_narrower = read.values.beyond_missing(&base.values).is_some();
+        match skipped_check(item) {
+            Some((span, what)) if is_narrower => Ok(Reading {
+                unread: Some(Unreadable {
+                    what: what.to_owned(),
+                    place: place(&ty.path, span),
+                }),
+                ..base
+            }),
+            _ => Ok(read),
         }
     }
 
-    fn reader<'a>(&'a self, ty: &'a str, path: &'a FilePath) -> Reader<'a> {
-        Reader {
-            source: self,
-            ty,
-            path,
-            names: BTreeMap::new(),
-            counts_bytes: None,
-        }
-    }
-
-    /// A newtype around a number or bytes: the limits of the field and those of `nutype`.
-    fn amounts(
+    /// What the field of a newtype can hold.
+    fn field(
         &self,
         ty: &RustType,
         item: &ItemStruct,
-        field: Values,
-    ) -> Result<Values, Unreadable> {
-        let reader = self.reader(&ty.name, &ty.path);
-        let Some(nutype) = nutype(item) else {
-            // The limits of the field are the whole rule only if no function adds its own.
-            let is_checked = self.functions.iter().any(|((owner, _), function)| {
-                let makes = function.signature.output.to_token_stream().to_string();
-                let from_value = function.signature.receiver().is_none();
-                *owner == ty.name
-                    && from_value
-                    && (makes.contains("Self") || makes.contains(&ty.name))
-                    && (makes.contains("Result") || makes.contains("Option"))
-            });
-            if is_checked {
-                return reader.refuse(
-                    item.ident.span(),
-                    "cannot read how this type checks its value",
-                );
-            }
-            return Ok(field);
-        };
-        reader
-            .options(&nutype.meta)?
-            .iter()
-            .filter(|option| {
-                option.path().is_ident("sanitize") || option.path().is_ident("validate")
-            })
-            .try_fold(field, |values, option| {
-                reader
-                    .options(option)?
-                    .iter()
-                    .try_fold(values, |values, step| {
-                        let (name, limit) = match (step, &values) {
-                            (Meta::NameValue(pair), Values::Number(_)) => {
-                                (last_segment(&pair.path), reader.amount(&pair.value)?)
-                            }
-                            _ => return reader.refuse(step.span(), "cannot read this step"),
-                        };
-                        let more = match name.as_str() {
-                            "greater" => Amounts::from(limit.saturating_add(1)),
-                            "greater_or_equal" => Amounts::from(limit),
-                            "less" => Amounts::to(limit.saturating_sub(1)),
-                            "less_or_equal" => Amounts::to(limit),
-                            _ => return reader.refuse(step.span(), "cannot read this step"),
-                        };
-                        Ok(match values {
-                            Values::Number(amounts) => Values::Number(amounts.and(&more)),
-                            other => other,
-                        })
-                    })
-            })
+        outer: &[&str],
+    ) -> Result<Reading, Unreadable> {
+        let field = item.fields.iter().next().filter(|_| item.fields.len() == 1);
+        let found = field.map(|field| self.held(&field.ty, &ty.name, &ty.path, outer));
+        found.unwrap_or(Ok(None))?.ok_or_else(|| Unreadable {
+            what: "this type does not hold one text, whole number or bytes".to_owned(),
+            place: place(&ty.path, item.ident.span()),
+        })
     }
 
-    fn newtype_rule(&self, ty: &RustType, item: &ItemStruct) -> Result<Rule, Unreadable> {
-        let refuse = |span: Span, what: &str| Unreadable {
-            what: what.to_owned(),
-            place: place(&ty.path, span),
+    /// What a Rust type in the source can hold. Nothing if the linter does not know the type.
+    fn held(
+        &self,
+        ty: &Type,
+        owner: &str,
+        path: &FilePath,
+        outer: &[&str],
+    ) -> Result<Option<Reading>, Unreadable> {
+        let all = |values: Values| {
+            Ok(Some(Reading {
+                values,
+                unread: None,
+            }))
         };
-        let Some(nutype) = nutype(item) else {
-            let found = CONSTRUCTORS.iter().find(|name| {
-                self.functions
-                    .contains_key(&(ty.name.clone(), (**name).to_owned()))
-            });
-            return match found {
-                Some(name) => self.validate(
-                    &ty.name,
-                    &syn::Ident::new(name, item.ident.span()).into(),
-                    &ty.path,
-                ),
-                None => Err(refuse(
-                    item.ident.span(),
-                    "cannot find where this type checks its text",
-                )),
-            };
+        let ty = match ty {
+            Type::Reference(inner) => &*inner.elem,
+            other => other,
         };
-        let reader = self.reader(&ty.name, &ty.path);
-        reader
-            .options(&nutype.meta)?
-            .iter()
-            .try_fold(Rule::any(), |rule, option| {
-                let is_clean_up = option.path().is_ident("sanitize");
-                if !is_clean_up && !option.path().is_ident("validate") {
-                    return Ok(rule);
-                }
-                reader.options(option)?.iter().try_fold(rule, |rule, step| {
-                    let function = match step {
-                        Meta::NameValue(pair) if pair.path.is_ident("with") => Some(&pair.value),
-                        _ => None,
-                    };
-                    let more = match (is_clean_up, function) {
-                        (true, None) if step.path().is_ident("trim") => {
-                            Rule::trimmed(&Set::of(char::is_whitespace))
-                        }
-                        (true, None) if step.path().is_ident("lowercase") => {
-                            Rule::every(Set::of(|c| c.to_lowercase().eq([c])))
-                        }
-                        (true, Some(Expr::Path(function))) => self.clean_up(ty, &function.path)?,
-                        (false, Some(Expr::Path(function))) => {
-                            self.validate(&ty.name, &function.path, &ty.path)?
-                        }
-                        (false, None) if step.path().is_ident("error") => Rule::any(),
-                        _ => return Err(refuse(step.span(), "cannot read this step")),
-                    };
-                    Ok(rule.and(more))
-                })
-            })
-    }
-
-    /// A clean-up function that only calls `to_ascii_lowercase`.
-    fn clean_up(&self, ty: &RustType, path: &SynPath) -> Result<Rule, Unreadable> {
-        let key = function_key(&ty.name, path);
-        let body = self
-            .functions
-            .get(&key)
-            .or_else(|| self.functions.get(&(String::new(), key.1.clone())))
-            .map(|function| &function.block.stmts[..]);
-        match body {
-            Some([Stmt::Expr(Expr::MethodCall(call), None)])
-                if call.method == "to_ascii_lowercase" =>
-            {
-                Ok(Rule::every(Set::of(|c| !c.is_ascii_uppercase())))
-            }
-            _ => Err(Unreadable {
-                what: "cannot tell what this function changes".to_owned(),
-                place: place(&ty.path, path.span()),
-            }),
-        }
-    }
-
-    fn validate(&self, ty: &str, path: &SynPath, used: &FilePath) -> Result<Rule, Unreadable> {
-        let key = function_key(ty, path);
-        let Some(function) = self.functions.get(&key) else {
-            return Err(Unreadable {
-                what: format!("cannot find {}::{}", key.0, key.1),
-                place: place(used, path.span()),
-            });
-        };
-        let mut reader = self.reader(&key.0, &function.path);
-        if let Some(FnArg::Typed(argument)) = function.signature.inputs.first()
-            && let Pat::Ident(name) = &*argument.pat
+        if let Type::Array(array) = ty
+            && array.elem.to_token_stream().to_string() == "u8"
         {
-            reader.names.insert(name.ident.to_string(), Name::Text);
+            let reader = Reader::new(self, owner, path, Values::Bytes(Amounts::from(0)));
+            return all(Values::Bytes(Amounts::one(reader.amount(&array.len)?)));
         }
-        let rule = function
-            .block
-            .stmts
-            .iter()
-            .try_fold(Rule::any(), |rule, statement| {
-                Ok(rule.and(reader.statement(statement)?))
-            })?;
-        // For other characters, a number of bytes is not a number of characters.
-        match reader.counts_bytes {
-            Some(span) if !(rule.first.is_ascii() && rule.rest.is_ascii()) => {
-                reader.refuse(span, "this counts bytes, SQL counts characters")
+        let name = ty.to_token_stream().to_string().replace(' ', "");
+        if name == "Vec<u8>" || name == "[u8]" {
+            return all(Values::Bytes(Amounts::from(0)));
+        }
+        const TEXTS: &[&str] = &[
+            "str",
+            "String",
+            "Box<str>",
+            "Arc<str>",
+            "Rc<str>",
+            "CompactString",
+            "SmolStr",
+            "implInto<String>",
+            "implAsRef<str>",
+            "implToString",
+        ];
+        let last = name.rsplit("::").next().unwrap_or(&name);
+        if TEXTS.contains(&last) || (last.starts_with("Cow<") && last.ends_with("str>")) {
+            return all(Values::Text(Rule::any()));
+        }
+        let lower = last.to_lowercase();
+        let number = match lower.strip_prefix("nonzero") {
+            None => integer(&lower),
+            Some(inner) => {
+                integer(inner.trim_matches(['<', '>'])).map(|all| all.and(&Amounts::except(0)))
             }
-            _ => Ok(rule),
+        };
+        if let Some(amounts) = number {
+            return all(Values::Number(amounts));
         }
+        // A newtype around another one. Two types of one name can hold each other.
+        let found: Vec<_> = self.types.iter().filter(|ty| ty.name == last).collect();
+        match found[..] {
+            [inner] if !outer.contains(&last) => self.read_values(inner, outer).map(Some),
+            _ => Ok(None),
+        }
+    }
+
+    /// What the functions accept that make a value of the type.
+    fn made_values(
+        &self,
+        ty: &RustType,
+        item: &ItemStruct,
+        base: &Reading,
+        outer: &[&str],
+    ) -> Result<Reading, Unreadable> {
+        let is_only = self
+            .types
+            .iter()
+            .filter(|other| other.name == ty.name)
+            .count()
+            == 1;
+        let own = || {
+            self.functions
+                .iter()
+                .filter(|((owner, _), _)| *owner == ty.name)
+                .flat_map(|((_, name), functions)| functions.iter().map(move |f| (name, f)))
+                .filter(|(_, function)| is_only || function.path == ty.path)
+                .filter(|(_, function)| function.signature.receiver().is_none())
+        };
+        let mut makers: Vec<&Function> = own()
+            .filter(|(_, function)| function.is_public && builds(function, &ty.name))
+            .map(|(_, function)| function)
+            .collect();
+        if makers.is_empty() {
+            makers = CONSTRUCTORS
+                .iter()
+                .find_map(|wanted| own().find(|(name, _)| *name == wanted))
+                .map(|(_, function)| function)
+                .into_iter()
+                .collect();
+        }
+        if makers.is_empty() {
+            // The limits of a number are a rule by themselves, a text has none.
+            let what = "cannot find where this type checks its text";
+            let is_text = matches!(base.values, Values::Text(_)) && !base.values.is_limited();
+            return Ok(Reading {
+                values: base.values.clone(),
+                unread: base.unread.clone().or_else(|| {
+                    is_text.then(|| Unreadable {
+                        what: what.to_owned(),
+                        place: place(&ty.path, item.ident.span()),
+                    })
+                }),
+            });
+        }
+        let readings = makers
+            .into_iter()
+            .filter_map(|function| self.made_by(ty, function, base, outer).transpose())
+            .collect::<Result<Vec<_>, _>>()?;
+        let all = readings.into_iter().reduce(|all, one| Reading {
+            values: all.values.or(&one.values),
+            unread: all.unread.or(one.unread),
+        });
+        Ok(all.unwrap_or_else(|| base.clone()))
+    }
+
+    /// What one function accepts. Nothing if it makes the type from one that is being read.
+    fn made_by(
+        &self,
+        ty: &RustType,
+        function: &Function,
+        base: &Reading,
+        outer: &[&str],
+    ) -> Result<Option<Reading>, Unreadable> {
+        let unknown = |what: &str| {
+            let place = place(&function.path, function.signature.ident.span());
+            Ok(Some(Reading {
+                values: base.values.clone(),
+                unread: Some(Unreadable {
+                    what: what.to_owned(),
+                    place,
+                }),
+            }))
+        };
+        let start = match function.signature.inputs.first() {
+            Some(FnArg::Typed(argument)) => {
+                let name = last_word(&argument.ty);
+                if outer.contains(&name.as_str()) {
+                    return Ok(None);
+                }
+                match self.held(&argument.ty, &ty.name, &function.path, outer)? {
+                    Some(start) if start.values.kind() == base.values.kind() => start,
+                    _ => return unknown("cannot tell what this function puts into the type"),
+                }
+            }
+            _ => base.clone(),
+        };
+        let mut reader = Reader::new(self, &ty.name, &function.path, start.values);
+        reader.unread = start.unread;
+        reader.is_maker = true;
+        match reader.follow(function) {
+            Ok(()) => reader.finish().map(Some),
+            Err(err) => unknown(&err.what),
+        }
+    }
+
+    /// What `nutype` lets through: the clean-up runs first, then every check.
+    fn nutype_values(
+        &self,
+        ty: &RustType,
+        nutype: &Attribute,
+        base: Reading,
+    ) -> Result<Reading, Unreadable> {
+        let mut reader = Reader::new(self, &ty.name, &ty.path, base.values);
+        reader.unread = base.unread;
+        let options = reader.options(&nutype.meta)?;
+        let steps = |name: &str| {
+            let steps = options.iter().filter(|option| option.path().is_ident(name));
+            steps
+                .map(|option| reader.options(option))
+                .collect::<Result<Vec<_>, _>>()
+        };
+        let (clean_ups, checks) = (steps("sanitize")?, steps("validate")?);
+        let start = reader.values.clone();
+        clean_ups.iter().flatten().for_each(|step| {
+            match reader.clean_up(step) {
+                Ok(rule) => reader.values = reader.values.and(&Values::Text(rule)),
+                // It can undo the steps before it, but not the checks after it.
+                Err(err) => {
+                    reader.values = start.clone();
+                    reader.skip(err);
+                }
+            }
+        });
+        checks.iter().flatten().for_each(|step| {
+            if let Err(err) = reader.check_step(step) {
+                reader.skip(err);
+            }
+        });
+        reader.finish()
+    }
+}
+
+/// `as_str` with one text for each variant.
+fn texts_of_variants(function: &Function) -> Option<BTreeMap<String, String>> {
+    let [Stmt::Expr(Expr::Match(test), None)] = &function.block.stmts[..] else {
+        return None;
+    };
+    if ident(&test.expr)? != "self" {
+        return None;
+    }
+    let texts = test.arms.iter().map(|arm| {
+        let name = match &arm.pat {
+            Pat::Path(path) if arm.guard.is_none() => last_segment(&path.path),
+            _ => return None,
+        };
+        match &*arm.body {
+            Expr::Lit(value) => match &value.lit {
+                Lit::Str(text) => Some((name, text.value())),
+                _ => None,
+            },
+            _ => None,
+        }
+    });
+    texts.collect()
+}
+
+/// Every token, also inside of brackets.
+fn flat(tokens: TokenStream) -> Vec<String> {
+    tokens
+        .into_iter()
+        .flat_map(|token| match token {
+            TokenTree::Group(group) => {
+                let (open, close) = match group.delimiter() {
+                    Delimiter::Parenthesis => ("(", ")"),
+                    Delimiter::Brace => ("{", "}"),
+                    Delimiter::Bracket => ("[", "]"),
+                    Delimiter::None => ("", ""),
+                };
+                let mut all = vec![open.to_owned()];
+                all.extend(flat(group.stream()));
+                all.push(close.to_owned());
+                all
+            }
+            other => vec![other.to_string()],
+        })
+        .collect()
+}
+
+/// Whether the function itself fills the type: `Self(...)`, `Self { ... }` or `map(Self)`.
+fn builds(function: &Function, ty: &str) -> bool {
+    let words = flat(function.block.to_token_stream());
+    words.windows(2).any(|pair| match pair {
+        [name, next] => {
+            (name == "Self" || name == ty) && matches!(next.as_str(), "(" | "{" | ")" | ",")
+        }
+        _ => false,
+    })
+}
+
+/// Whether the code can end the function with a value.
+fn returns_value(code: &impl ToTokens) -> bool {
+    let words = flat(code.to_token_stream());
+    words.windows(2).any(|pair| match pair {
+        [name, next] => name == "return" && !matches!(next.as_str(), "Err" | "None"),
+        _ => false,
+    })
+}
+
+/// A way to fill a newtype without the function that checks the value.
+fn skipped_check(item: &ItemStruct) -> Option<(Span, &'static str)> {
+    let field = item.fields.iter().next()?;
+    if matches!(field.vis, Visibility::Public(_)) {
+        let what = "this public field takes any value, without the check";
+        return Some((item.ident.span(), what));
+    }
+    let attributes = |name: &str| {
+        let own = item.attrs.iter();
+        let own = own.map(|attribute| flat(attribute.meta.to_token_stream()));
+        own.flatten().any(|word| word == name)
+    };
+    let is_open = attributes("Deserialize") && !attributes("try_from") && !attributes("from");
+    let what = "Deserialize fills this type without the check, use #[serde(try_from = \"...\")]";
+    is_open.then(|| (item.ident.span(), what))
+}
+
+fn last_word(ty: &Type) -> String {
+    match ty {
+        Type::Reference(inner) => last_word(&inner.elem),
+        Type::Path(path) => last_segment(&path.path),
+        _ => String::new(),
     }
 }
 
@@ -454,75 +667,227 @@ fn function_key(ty: &str, path: &SynPath) -> (String, String) {
     }
 }
 
-fn enum_rule(path: &FilePath, item: &ItemEnum) -> Result<Rule, Unreadable> {
-    let refuse = |span: Span, what: &str| Unreadable {
-        what: what.to_owned(),
+/// The attributes, also those inside of `cfg_attr`.
+fn metas(attributes: &[Attribute]) -> Vec<Meta> {
+    fn open(meta: &Meta) -> Vec<Meta> {
+        if !meta.path().is_ident("cfg_attr") {
+            return vec![meta.clone()];
+        }
+        let inner = options(meta);
+        let is_test = inner.first().is_some_and(|c| c.path().is_ident("test"));
+        let used = inner.iter().skip(1).filter(|_| !is_test);
+        used.flat_map(open).collect()
+    }
+    attributes.iter().flat_map(|one| open(&one.meta)).collect()
+}
+
+/// What is inside the brackets of an attribute.
+fn options(meta: &Meta) -> Vec<Meta> {
+    let Meta::List(list) = meta else {
+        return Vec::new();
+    };
+    let inner = list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated);
+    inner.into_iter().flatten().collect()
+}
+
+/// How a library names the variants of an enum.
+struct Naming {
+    library: &'static str,
+    /// The attribute and its option for the style of all names. Some attributes have no options.
+    style: &'static [(&'static str, &'static str)],
+    /// The same for the name of one variant, in the order of preference.
+    own: &'static [(&'static str, &'static str)],
+    default_style: &'static str,
+    /// Libraries that write to the database are used with this derive alone.
+    derive: Option<&'static str>,
+}
+
+const NAMINGS: &[Naming] = &[
+    Naming {
+        library: "sqlx",
+        style: &[("sqlx", "rename_all")],
+        own: &[("sqlx", "rename")],
+        default_style: "verbatim",
+        derive: Some("sqlx::Type"),
+    },
+    // Version 2 of diesel-derive-enum, and version 3 with `db_enum`.
+    Naming {
+        library: "diesel",
+        style: &[("DbValueStyle", ""), ("db_enum", "value_style")],
+        own: &[("db_rename", ""), ("db_enum", "rename")],
+        default_style: "snake_case",
+        derive: Some("DbEnum"),
+    },
+    Naming {
+        library: "strum",
+        style: &[("strum", "serialize_all")],
+        own: &[("strum", "to_string"), ("strum", "serialize")],
+        default_style: "verbatim",
+        derive: None,
+    },
+    Naming {
+        library: "serde",
+        style: &[("serde", "rename_all")],
+        own: &[("serde", "rename")],
+        default_style: "verbatim",
+        derive: None,
+    },
+];
+
+impl Naming {
+    fn is_used(&self, item: &ItemEnum) -> bool {
+        let has = |attributes: &[Attribute], wanted: &[(&str, &str)]| {
+            wanted.iter().any(|one| !found(attributes, *one).is_empty())
+        };
+        let is_derived = |wanted: &str| {
+            metas(&item.attrs).iter().any(|meta| {
+                let is_wanted = |one: &Meta| {
+                    let path = one.path().to_token_stream().to_string().replace(' ', "");
+                    path == wanted || path.ends_with(&format!("::{wanted}"))
+                };
+                meta.path().is_ident(self.library)
+                    || (meta.path().is_ident("derive") && options(meta).iter().any(is_wanted))
+            })
+        };
+        has(&item.attrs, self.style)
+            || item.variants.iter().any(|one| has(&one.attrs, self.own))
+            || self.derive.is_some_and(is_derived)
+    }
+
+    /// The text of each variant.
+    fn words(&self, item: &ItemEnum) -> Result<Vec<String>, (Span, String)> {
+        let text = |attributes: &[Attribute], wanted: &[(&str, &str)]| {
+            let options = wanted.iter().map(|one| found(attributes, *one));
+            let options = options.into_iter().find(|options| !options.is_empty());
+            let mut texts = options.iter().flatten().map(|option| {
+                let what = "cannot tell the text from this option".to_owned();
+                literal(option).ok_or((option.span(), what))
+            });
+            let Some(first) = texts.next().transpose()? else {
+                return Ok(None);
+            };
+            // Several names, or one for each `cfg_attr`.
+            match texts.find(|other| other.as_ref().ok() != Some(&first)) {
+                Some(_) => Err((item.ident.span(), "this has several texts".to_owned())),
+                None => Ok(Some(first)),
+            }
+        };
+        if self.library == "sqlx" && metas(&item.attrs).iter().any(|m| m.path().is_ident("repr")) {
+            let what = "sqlx stores an enum with repr as a number".to_owned();
+            return Err((item.ident.span(), what));
+        }
+        let style = text(&item.attrs, self.style)?;
+        let style = style.as_deref().unwrap_or(self.default_style);
+        let words = used_variants(item).map(|variant| {
+            let own = text(&variant.attrs, self.own)?;
+            own.or_else(|| styled(&variant.ident.to_string(), style))
+                .ok_or_else(|| {
+                    let what = "cannot tell the text of this variant, name it with rename";
+                    (variant.span(), what.to_owned())
+                })
+        });
+        words.collect()
+    }
+}
+
+/// The options with this name, such as `("sqlx", "rename_all")`.
+fn found(attributes: &[Attribute], (attribute, option): (&str, &str)) -> Vec<Meta> {
+    let outer = metas(attributes)
+        .into_iter()
+        .filter(|meta| meta.path().is_ident(attribute));
+    if option.is_empty() {
+        return outer.collect();
+    }
+    let inner = outer.flat_map(|meta| options(&meta));
+    inner.filter(|one| one.path().is_ident(option)).collect()
+}
+
+/// The text of `name = "text"`. Other forms, such as `rename(serialize = "...")`, have no one text.
+fn literal(option: &Meta) -> Option<String> {
+    let Meta::NameValue(pair) = option else {
+        return None;
+    };
+    match &pair.value {
+        Expr::Lit(value) => match &value.lit {
+            Lit::Str(text) => Some(text.value()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn used_variants(item: &ItemEnum) -> impl Iterator<Item = &syn::Variant> {
+    let variants = item.variants.iter();
+    variants.filter(|variant| !is_test(&variant.attrs))
+}
+
+/// The texts of an enum. `sqlx` and Diesel write to the database, so they decide. Without them,
+/// `as_str`, `strum` and `serde` must agree, and `serde` alone only shows what JSON gets.
+fn enum_rule(
+    path: &FilePath,
+    item: &ItemEnum,
+    texts: Option<&BTreeMap<String, String>>,
+) -> Result<Rule, Unreadable> {
+    let refuse = |(span, what): (Span, String)| Unreadable {
+        what,
         place: place(path, span),
     };
-    // The libraries that turn an enum into a text. For a database, sqlx decides first.
-    let option = |attributes: &[Attribute], names: &[(&str, &str)]| {
-        names.iter().find_map(|(library, name)| {
-            attributes
-                .iter()
-                .filter(|attribute| attribute.path().is_ident(library))
-                .filter_map(|attribute| {
-                    attribute
-                        .parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
-                        .ok()
-                })
-                .flatten()
-                .find_map(|option| match option {
-                    Meta::NameValue(pair) if pair.path.is_ident(name) => match pair.value {
-                        Expr::Lit(value) => match value.lit {
-                            Lit::Str(text) => Some(text.value()),
-                            _ => None,
-                        },
-                        _ => None,
-                    },
-                    _ => None,
-                })
-        })
+    if let Some(variant) = used_variants(item).find(|variant| !variant.fields.is_empty()) {
+        let what = "a variant with fields is not one text".to_owned();
+        return Err(refuse((variant.span(), what)));
+    }
+    let named = |is_database: bool| {
+        NAMINGS
+            .iter()
+            .filter(|naming| naming.derive.is_some() == is_database && naming.is_used(item))
+            .map(|naming| Ok((naming.library, naming.words(item).map_err(refuse)?)))
+            .collect::<Result<Vec<_>, Unreadable>>()
     };
-    let style = option(
-        &item.attrs,
-        &[
-            ("sqlx", "rename_all"),
-            ("strum", "serialize_all"),
-            ("serde", "rename_all"),
-        ],
-    );
-    let words = item.variants.iter().map(|variant| {
-        if !variant.fields.is_empty() {
-            return Err(refuse(
-                variant.span(),
-                "a variant with fields is not one text",
-            ));
+    let mut sources = named(true)?;
+    if sources.is_empty() {
+        if let Some(texts) = texts {
+            let words = used_variants(item).map(|variant| {
+                let what = "as_str has no text for this variant".to_owned();
+                let text = texts.get(&variant.ident.to_string()).cloned();
+                text.ok_or_else(|| refuse((variant.span(), what)))
+            });
+            sources.push(("as_str", words.collect::<Result<_, _>>()?));
         }
-        let own = option(
-            &variant.attrs,
-            &[
-                ("sqlx", "rename"),
-                ("strum", "to_string"),
-                ("strum", "serialize"),
-                ("serde", "rename"),
-            ],
-        );
-        let styled = || styled(&variant.ident.to_string(), style.as_deref()?);
-        own.or_else(styled).ok_or_else(|| {
-            refuse(
-                variant.span(),
-                "cannot tell the text of this variant, name it with rename",
-            )
-        })
-    });
-    Ok(Rule::listed(words.collect::<Result<Vec<_>, _>>()?))
+        sources.extend(named(false)?);
+    }
+    let (library, words) = match &sources[..] {
+        [] => {
+            let what = "cannot tell the texts of this enum, name them with sqlx, strum or as_str";
+            return Err(refuse((item.ident.span(), what.to_owned())));
+        }
+        [("serde", words)] => {
+            let example = words.first().map_or("", String::as_str);
+            let what = format!(
+                "only serde names this enum, such as `{example}`, and that is for JSON. Name it \
+                 with sqlx, strum or as_str"
+            );
+            return Err(refuse((item.ident.span(), what)));
+        }
+        [first, ..] => first,
+    };
+    for (other, others) in sources.iter().skip(1) {
+        let mut pairs = used_variants(item).zip(words.iter().zip(others));
+        if let Some((variant, (one, two))) = pairs.find(|(_, (one, two))| one != two) {
+            let what = format!("{library} gives `{one}`, {other} gives `{two}`");
+            return Err(refuse((variant.span(), what)));
+        }
+    }
+    Ok(Rule::listed(words.clone()))
 }
 
 /// The name of a variant in the style of `rename_all`.
 fn styled(name: &str, style: &str) -> Option<String> {
-    let capitals: Vec<bool> = name.chars().map(|c| c.is_ascii_uppercase()).collect();
-    // The libraries do not agree where the words of a name like `HTTPError` begin.
-    let is_clear = name.is_ascii() && !capitals.windows(2).any(|pair| pair == [true, true]);
+    let letters = name.chars().filter(|c| !c.is_ascii_digit());
+    let capitals: Vec<bool> = letters.map(|c| c.is_ascii_uppercase()).collect();
+    // The libraries do not agree where the words of a name like `HTTPError` or `A1B` begin.
+    let is_clear = name.is_ascii()
+        && !name.contains('_')
+        && !capitals.windows(2).any(|pair| pair == [true, true]);
     let split = |separator: char| {
         name.char_indices().fold(String::new(), |mut out, (at, c)| {
             if at > 0 && c.is_ascii_uppercase() {
@@ -535,7 +900,8 @@ fn styled(name: &str, style: &str) -> Option<String> {
     match style {
         "lowercase" => Some(name.to_lowercase()),
         "UPPERCASE" => Some(name.to_uppercase()),
-        "PascalCase" => Some(name.to_owned()),
+        "verbatim" | "verbatimcase" => Some(name.to_owned()),
+        "PascalCase" if is_clear => Some(name.to_owned()),
         "camelCase" if is_clear => Some(
             name.chars()
                 .take(1)
@@ -551,32 +917,67 @@ fn styled(name: &str, style: &str) -> Option<String> {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Name {
-    Text,
+    /// The value itself: a text, a number or bytes.
+    Value,
     /// The characters of the text. After `next()`, all but the first.
     Chars {
         rest: bool,
     },
+    /// The characters after a test that read all of them.
+    NoChars,
     First,
     Length,
+    ByteLength,
 }
 
-/// Follows a `validate` function: every way to `Err` is a condition that the value must not meet.
+/// Follows a function: every way to `Err` is a condition that the value must not meet.
+///
+/// A step that cannot be read is skipped. It can only refuse more values, so the type still accepts
+/// no more than `values`.
 struct Reader<'a> {
     source: &'a Crate,
     ty: &'a str,
     path: &'a FilePath,
     names: BTreeMap<String, Name>,
-    counts_bytes: Option<Span>,
+    values: Values,
+    unread: Option<Unreadable>,
+    /// Lengths in bytes. They are lengths in characters only if every character is ASCII.
+    byte_lengths: Vec<(Rule, Span)>,
+    /// The function returns the type and not only an answer.
+    is_maker: bool,
+    in_either: bool,
 }
 
-impl Reader<'_> {
+impl<'a> Reader<'a> {
+    fn new(source: &'a Crate, ty: &'a str, path: &'a FilePath, values: Values) -> Self {
+        Self {
+            source,
+            ty,
+            path,
+            names: BTreeMap::new(),
+            values,
+            unread: None,
+            byte_lengths: Vec::new(),
+            is_maker: false,
+            in_either: false,
+        }
+    }
+
     fn refuse<T>(&self, span: Span, what: &str) -> Result<T, Unreadable> {
         Err(Unreadable {
             what: what.to_owned(),
             place: place(self.path, span),
         })
+    }
+
+    fn skip(&mut self, err: Unreadable) {
+        self.unread.get_or_insert(err);
+    }
+
+    fn add(&mut self, more: &Values) {
+        self.values = self.values.and(more);
     }
 
     fn options(&self, attribute: &Meta) -> Result<Punctuated<Meta, Token![,]>, Unreadable> {
@@ -587,84 +988,312 @@ impl Reader<'_> {
             .or_else(|err| self.refuse(err.span(), "cannot read these options"))
     }
 
-    /// The limits of a newtype around a number or bytes. Nothing for other types.
-    fn field(&self, item: &ItemStruct) -> Result<Option<Values>, Unreadable> {
-        let syn::Fields::Unnamed(fields) = &item.fields else {
-            return Ok(None);
-        };
-        let (Some(field), 1) = (fields.unnamed.first(), fields.unnamed.len()) else {
-            return Ok(None);
-        };
-        let name = field.ty.to_token_stream().to_string().replace(' ', "");
-        if let Type::Array(array) = &field.ty
-            && array.elem.to_token_stream().to_string() == "u8"
-        {
-            let length = Amounts::one(self.amount(&array.len)?);
-            return Ok(Some(Values::Bytes(length)));
+    fn finish(mut self) -> Result<Reading, Unreadable> {
+        let lengths = std::mem::take(&mut self.byte_lengths);
+        if let Some((_, span)) = lengths.first() {
+            let span = *span;
+            let all = lengths.iter().fold(self.values.clone(), |all, (rule, _)| {
+                all.and(&Values::Text(rule.clone()))
+            });
+            if matches!(&all, Values::Text(rule) if rule.is_ascii()) {
+                self.values = all;
+            } else {
+                // A text never has more characters than bytes.
+                lengths.iter().for_each(|(rule, _)| {
+                    self.add(&Values::Text(rule.without_shortest()));
+                });
+                let what = "this counts bytes, SQL counts characters";
+                let place = place(self.path, span);
+                self.skip(Unreadable {
+                    what: what.to_owned(),
+                    place,
+                });
+            }
         }
-        if name == "Vec<u8>" {
-            return Ok(Some(Values::Bytes(Amounts::from(0))));
-        }
-        let name = name.rsplit("::").next().unwrap_or(&name).to_lowercase();
-        let Some(inner) = name.strip_prefix("nonzero") else {
-            return Ok(integer(&name).map(Values::Number));
-        };
-        let inner = inner.trim_matches(['<', '>']);
-        Ok(integer(inner).map(|all| Values::Number(all.and(&Amounts::except(0)))))
+        Ok(Reading {
+            values: self.values,
+            unread: self.unread,
+        })
     }
 
-    fn statement(&mut self, statement: &Stmt) -> Result<Rule, Unreadable> {
+    /// What a clean-up step of `nutype` leaves unchanged.
+    fn clean_up(&self, step: &Meta) -> Result<Rule, Unreadable> {
+        let name = step.path().to_token_stream().to_string();
+        if let Some(rule) = clean_method(&name) {
+            return Ok(rule);
+        }
+        let function = match step {
+            Meta::NameValue(pair) if name == "with" => match &pair.value {
+                Expr::Path(path) => self.called(&path.path),
+                _ => None,
+            },
+            _ => None,
+        };
+        // A clean-up function that only calls methods such as `to_ascii_lowercase`.
+        let rule = function.and_then(|function| match &function.block.stmts[..] {
+            [Stmt::Expr(body, None)] => {
+                let argument = parameter(function)?;
+                clean(body, &|expr| {
+                    ident(expr).is_some_and(|name| name == argument)
+                })
+            }
+            _ => None,
+        });
+        rule.map_or_else(
+            || self.refuse(step.span(), "cannot tell what this function changes"),
+            Ok,
+        )
+    }
+
+    /// A check of `nutype`.
+    fn check_step(&mut self, step: &Meta) -> Result<(), Unreadable> {
+        let name = step.path().to_token_stream().to_string();
+        let value = match step {
+            Meta::NameValue(pair) => Some(&pair.value),
+            _ => None,
+        };
+        let more = match (name.as_str(), value, &self.values) {
+            ("error", _, _) => return Ok(()),
+            ("not_empty", None, Values::Text(_)) => Values::Text(Rule::length(1, None)),
+            ("len_char_min", Some(value), Values::Text(_)) => {
+                Values::Text(Rule::length(self.number(value)?, None))
+            }
+            ("len_char_max", Some(value), Values::Text(_)) => {
+                Values::Text(Rule::length(0, Some(self.number(value)?)))
+            }
+            ("regex", Some(value), Values::Text(_)) => Values::Text(self.regex(value, true)?),
+            ("greater", Some(value), Values::Number(_)) => {
+                Values::Number(Amounts::from(self.amount(value)?.saturating_add(1)))
+            }
+            ("greater_or_equal", Some(value), Values::Number(_)) => {
+                Values::Number(Amounts::from(self.amount(value)?))
+            }
+            ("less", Some(value), Values::Number(_)) => {
+                Values::Number(Amounts::to(self.amount(value)?.saturating_sub(1)))
+            }
+            ("less_or_equal", Some(value), Values::Number(_)) => {
+                Values::Number(Amounts::to(self.amount(value)?))
+            }
+            ("predicate", Some(Expr::Closure(test)), _) => {
+                let argument = test.inputs.first().and_then(|pattern| match pattern {
+                    Pat::Ident(name) => Some(name.ident.to_string()),
+                    _ => None,
+                });
+                let Some(argument) = argument else {
+                    return self.refuse(step.span(), "cannot read this step");
+                };
+                self.names.insert(argument.clone(), Name::Value);
+                let more = self.condition(&test.body, true);
+                self.names.remove(&argument);
+                more
+            }
+            ("with", Some(Expr::Path(function)), _) => {
+                let reading = self.validate(&function.path)?;
+                self.take(reading);
+                return Ok(());
+            }
+            _ => return self.refuse(step.span(), "cannot read this step"),
+        };
+        self.add(&more);
+        Ok(())
+    }
+
+    fn take(&mut self, reading: Reading) {
+        self.add(&reading.values);
+        if let Some(err) = reading.unread {
+            self.skip(err);
+        }
+    }
+
+    /// The function behind a path: of this type, of another type, or a free one.
+    fn called(&self, path: &SynPath) -> Option<&'a Function> {
+        let key = function_key(self.ty, path);
+        let free = || {
+            let is_type = |name: &String| name.starts_with(|c: char| c.is_uppercase());
+            let is_free = path.segments.len() == 1 || !is_type(&key.0);
+            let key = (String::new(), key.1.clone());
+            is_free
+                .then(|| self.source.function(&key, self.path))
+                .flatten()
+        };
+        self.source.function(&key, self.path).or_else(free)
+    }
+
+    /// What a function accepts that answers with `Ok` or `Err`.
+    fn validate(&self, path: &SynPath) -> Result<Reading, Unreadable> {
+        let Some(function) = self.called(path) else {
+            let name = path.to_token_stream().to_string().replace(' ', "");
+            return self.refuse(path.span(), &format!("cannot find one function {name}"));
+        };
+        let owner = function_key(self.ty, path).0;
+        let mut reader = Reader::new(self.source, &owner, &function.path, self.values.all());
+        reader.follow(function)?;
+        reader.finish()
+    }
+
+    fn follow(&mut self, function: &Function) -> Result<(), Unreadable> {
+        if let Some(name) = parameter(function) {
+            self.names.insert(name, Name::Value);
+        }
+        let is_mutable = function.signature.inputs.iter().any(|argument| {
+            matches!(argument, FnArg::Typed(argument)
+                if matches!(&*argument.pat, Pat::Ident(name) if name.mutability.is_some()))
+        });
+        let Some((last, steps)) = function.block.stmts.split_last() else {
+            return self.refuse(function.signature.ident.span(), "cannot read this function");
+        };
+        for step in steps {
+            let Err(err) = self.step(step) else { continue };
+            if is_mutable || returns_value(step) {
+                // A check changes nothing, so what it refused before this step stays refused.
+                if self.is_maker || is_mutable {
+                    return Err(err);
+                }
+                self.skip(err);
+                return Ok(());
+            }
+            self.forget(step);
+            self.skip(err);
+        }
+        match last {
+            Stmt::Expr(value, _) => self.answer(value),
+            Stmt::Macro(_) | Stmt::Local(_) | Stmt::Item(_) => {
+                self.refuse(last.span(), "cannot read this line")
+            }
+        }
+    }
+
+    /// The names in the pattern get another meaning.
+    fn shadow(&mut self, pattern: &Pat) {
+        flat(pattern.to_token_stream()).iter().for_each(|name| {
+            self.names.remove(name);
+        });
+    }
+
+    /// Names that a skipped step can have changed.
+    fn forget(&mut self, step: &impl ToTokens) {
+        let words = flat(step.to_token_stream());
+        self.names
+            .retain(|name, kind| *kind == Name::Value || !words.contains(name));
+    }
+
+    fn step(&mut self, statement: &Stmt) -> Result<(), Unreadable> {
         match statement {
             Stmt::Local(local) => {
                 let Some(init) = &local.init else {
-                    return self.refuse(local.span(), "cannot read this line");
+                    return Ok(());
                 };
                 match (&local.pat, &init.diverge) {
-                    (Pat::Ident(name), None) => {
-                        let value = self.value(&init.expr)?;
-                        self.names.insert(name.ident.to_string(), value);
-                        Ok(Rule::any())
-                    }
                     // let Some(first) = chars.next() else { return Err(...) };
                     (Pat::TupleStruct(some), Some((_, otherwise)))
                         if last_segment(&some.path) == "Some" && is_error(otherwise) =>
                     {
                         self.take_first(some.elems.first(), &init.expr)
                     }
-                    _ => self.refuse(local.span(), "cannot read this line"),
+                    (_, None) => self.name_value(&local.pat, &init.expr),
+                    _ => {
+                        self.forget(&init.expr);
+                        self.shadow(&local.pat);
+                        self.refuse(local.span(), "cannot read this line")
+                    }
                 }
             }
             Stmt::Expr(Expr::If(test), _) => {
-                let returns_error = matches!(
-                    &test.then_branch.stmts[..],
-                    [Stmt::Expr(Expr::Return(value), _)]
-                        if value.expr.as_deref().is_some_and(is_err_call)
-                );
-                if !returns_error || test.else_branch.is_some() {
+                if test.else_branch.is_some() || !ends_with_error(&test.then_branch) {
                     return self
                         .refuse(test.span(), "only `if ... { return Err(...) }` can be read");
                 }
-                self.condition(&test.cond, false)
+                self.check(&test.cond, false);
+                Ok(())
             }
-            Stmt::Expr(value, _) => self.result(value),
+            Stmt::Expr(Expr::Try(call), _) => self.call(&call.expr),
+            Stmt::Macro(item) => self.assertion(&item.mac),
+            Stmt::Expr(Expr::Macro(item), _) => self.assertion(&item.mac),
+            Stmt::Item(_) => Ok(()),
             other => self.refuse(other.span(), "cannot read this line"),
         }
     }
 
-    /// `Ok(())`, or the answer of another `validate`.
-    fn result(&self, value: &Expr) -> Result<Rule, Unreadable> {
-        match value {
-            Expr::Try(inner) => self.result(&inner.expr),
-            Expr::MethodCall(call) if call.method == "map_err" => self.result(&call.receiver),
-            Expr::Call(ExprCall { func, args, .. }) => match &**func {
-                Expr::Path(function) if function.path.is_ident("Ok") => {
-                    if args.iter().all(|value| self.is_unchanged(value)) {
-                        return Ok(Rule::any());
-                    }
-                    self.refuse(value.span(), "cannot tell if this changes the text")
+    /// `ensure!(condition, ...)` and `assert!(condition)`.
+    fn assertion(&mut self, item: &syn::Macro) -> Result<(), Unreadable> {
+        let condition = split_commas(item.tokens.clone()).into_iter().next();
+        let condition = condition.and_then(|tokens| syn::parse2::<Expr>(tokens).ok());
+        match (last_segment(&item.path).as_str(), condition) {
+            ("ensure" | "assert", Some(condition)) => {
+                self.check(&condition, true);
+                Ok(())
+            }
+            _ => self.refuse(item.span(), "cannot read this line"),
+        }
+    }
+
+    /// `let name = ...;`
+    fn name_value(&mut self, name: &Pat, value: &Expr) -> Result<(), Unreadable> {
+        let name = match name {
+            Pat::Ident(name) => name.ident.to_string(),
+            Pat::Type(typed) => return self.name_value(&typed.pat, value),
+            other => {
+                self.shadow(other);
+                String::new()
+            }
+        };
+        let known = if self.is_text_method(value, "chars") {
+            Some(Name::Chars { rest: false })
+        } else if self.is_length(value) {
+            Some(Name::Length)
+        } else if self.is_byte_length(value) {
+            Some(Name::ByteLength)
+        } else if self.is_value(value) {
+            Some(Name::Value)
+        } else {
+            None
+        };
+        if known.is_none() {
+            let cleaned = clean(value, &|expr| self.is_value(expr));
+            if let (Some(rule), Values::Text(_), true) = (cleaned, &self.values, self.is_maker) {
+                // From here on, the function is about the cleaned text.
+                if self.values.is_limited()
+                    || self.unread.is_some()
+                    || !self.byte_lengths.is_empty()
+                {
+                    return self.refuse(value.span(), "this changes a text after a check");
                 }
-                Expr::Path(function) if args.len() == 1 && args.iter().all(|a| self.is_text(a)) => {
-                    self.source.validate(self.ty, &function.path, self.path)
+                self.values = Values::Text(rule);
+                self.names.clear();
+                self.names.insert(name, Name::Value);
+                return Ok(());
+            }
+            self.names.remove(&name);
+        }
+        if let Some(known) = known {
+            self.names.insert(name, known);
+            return Ok(());
+        }
+        if let Expr::Try(call) = value {
+            return self.call(&call.expr);
+        }
+        self.forget(value);
+        // Without a way out, a name alone refuses nothing. Its use can be refused later.
+        let words = flat(value.to_token_stream());
+        let is_exit =
+            |word: &String| matches!(word.as_str(), "?" | "return" | "unwrap" | "expect" | "!");
+        if words.iter().any(is_exit) && !matches!(value, Expr::Closure(_)) {
+            return self.refuse(value.span(), "cannot read this value");
+        }
+        Ok(())
+    }
+
+    /// Another function that checks the same value.
+    fn call(&mut self, value: &Expr) -> Result<(), Unreadable> {
+        match value {
+            Expr::MethodCall(call) if call.method == "map_err" => self.call(&call.receiver),
+            Expr::Call(ExprCall { func, args, .. }) => match &**func {
+                Expr::Path(function)
+                    if args.len() == 1 && args.iter().all(|a| self.is_value(a)) =>
+                {
+                    let reading = self.validate(&function.path)?;
+                    self.take(reading);
+                    Ok(())
                 }
                 _ => self.refuse(value.span(), "cannot read this result"),
             },
@@ -672,26 +1301,134 @@ impl Reader<'_> {
         }
     }
 
-    /// `()`, or the type around the text as it came in: `Self(s.to_owned())`.
-    fn is_unchanged(&self, value: &Expr) -> bool {
-        const COPIES: &[&str] = &["to_owned", "to_string", "into", "clone"];
+    /// The last line: `Ok(())`, the value in its type, or the answer of another function.
+    fn answer(&mut self, value: &Expr) -> Result<(), Unreadable> {
         match value {
-            Expr::Tuple(tuple) => tuple.elems.is_empty(),
-            Expr::MethodCall(call) => {
-                COPIES.contains(&call.method.to_string().as_str()) && self.is_text(&call.receiver)
+            Expr::Return(value) => match &value.expr {
+                Some(value) => self.answer(value),
+                None => self.refuse(value.span(), "cannot read this result"),
+            },
+            // if ... { Ok(...) } else { Err(...) }
+            Expr::If(test) => {
+                let otherwise = test.else_branch.as_ref().map(|(_, otherwise)| &**otherwise);
+                let (good, answer) = match otherwise {
+                    Some(Expr::Block(other)) if ends_with_error(&other.block) => {
+                        (last_expr(&test.then_branch), true)
+                    }
+                    Some(Expr::Block(other)) if ends_with_error(&test.then_branch) => {
+                        (last_expr(&other.block), false)
+                    }
+                    _ => (None, true),
+                };
+                let Some(good) = good else {
+                    return self.unknown_answer(value);
+                };
+                self.check(&test.cond, answer);
+                self.answer(good)
             }
-            Expr::Call(call) => {
-                let is_wrapper = matches!(&*call.func, Expr::Path(function)
-                    if function.path.is_ident("Self")
-                        || function.path.is_ident(self.ty)
-                        || function.path.to_token_stream().to_string() == "String :: from");
-                is_wrapper && call.args.iter().all(|value| self.is_unchanged(value))
-            }
-            _ => self.is_text(value),
+            // condition.then_some(Self(value)).ok_or(...)
+            Expr::MethodCall(call) => match (call.method.to_string().as_str(), call.args.first()) {
+                ("ok_or" | "ok_or_else", _) => self.answer(&call.receiver),
+                ("then_some", Some(good)) => {
+                    self.check(&call.receiver, true);
+                    self.wrapped(good)
+                }
+                ("then", Some(Expr::Closure(good))) => {
+                    self.check(&call.receiver, true);
+                    self.wrapped(&good.body)
+                }
+                ("map_err", _) => self.answer(&call.receiver),
+                _ => self.unknown_answer(value),
+            },
+            Expr::Call(call) => match (&*call.func, call.args.first()) {
+                (Expr::Path(function), Some(good))
+                    if function.path.is_ident("Ok") || function.path.is_ident("Some") =>
+                {
+                    self.wrapped(good)
+                }
+                _ if self.is_maker => self.wrapped(value),
+                _ => self.call(value).or_else(|_err| self.unknown_answer(value)),
+            },
+            _ if self.is_maker => self.wrapped(value),
+            _ => self.unknown_answer(value),
         }
     }
 
-    fn take_first(&mut self, name: Option<&Pat>, value: &Expr) -> Result<Rule, Unreadable> {
+    fn unknown_answer(&mut self, value: &Expr) -> Result<(), Unreadable> {
+        let refused = self.refuse(value.span(), "cannot read this result");
+        match refused {
+            // An answer refuses values, but it changes none.
+            Err(err) if !self.is_maker => {
+                self.skip(err);
+                Ok(())
+            }
+            other => other,
+        }
+    }
+
+    /// The value in its type, as it came in. What an answer holds does not matter.
+    fn wrapped(&mut self, value: &Expr) -> Result<(), Unreadable> {
+        if !self.is_maker || self.is_unchanged(value) {
+            return Ok(());
+        }
+        if let Some(only) = self.fixed(value) {
+            self.values = only;
+            return Ok(());
+        }
+        self.refuse(value.span(), "cannot tell if this changes the value")
+    }
+
+    /// The inside of `Self(...)` or `Self { field: ... }`.
+    fn inside<'e>(&self, value: &'e Expr) -> Option<&'e Expr> {
+        let is_type = |path: &SynPath| path.is_ident("Self") || path.is_ident(self.ty);
+        match value {
+            Expr::Call(call) if call.args.len() == 1 => match &*call.func {
+                Expr::Path(function) if is_type(&function.path) => call.args.first(),
+                _ => None,
+            },
+            Expr::Struct(item) if item.fields.len() == 1 && is_type(&item.path) => {
+                item.fields.first().map(|field| &field.expr)
+            }
+            _ => None,
+        }
+    }
+
+    /// The type around the value as it came in: `Self(s.to_owned())`.
+    fn is_unchanged(&self, value: &Expr) -> bool {
+        if let Some(inside) = self.inside(value) {
+            return self.is_unchanged(inside);
+        }
+        match value {
+            Expr::MethodCall(call) => {
+                COPIES.contains(&call.method.to_string().as_str()) && self.is_value(&call.receiver)
+            }
+            Expr::Call(call) => {
+                matches!(&*call.func, Expr::Path(function)
+                    if function.path.to_token_stream().to_string() == "String :: from")
+                    && call.args.iter().all(|value| self.is_value(value))
+            }
+            _ => self.is_value(value),
+        }
+    }
+
+    /// A value that is written in the code, for example in `default()`.
+    fn fixed(&self, value: &Expr) -> Option<Values> {
+        let inside = self.inside(value)?;
+        let inside = match inside {
+            Expr::MethodCall(call) if COPIES.contains(&call.method.to_string().as_str()) => {
+                &call.receiver
+            }
+            Expr::Call(call) => call.args.first()?,
+            other => other,
+        };
+        match &self.values {
+            Values::Text(_) => Some(Values::Text(Rule::listed([self.literal_text(inside)?]))),
+            Values::Number(_) => Some(Values::Number(Amounts::one(self.amount(inside).ok()?))),
+            Values::Bytes(_) => None,
+        }
+    }
+
+    fn take_first(&mut self, name: Option<&Pat>, value: &Expr) -> Result<(), Unreadable> {
         if let (Some(Pat::Ident(name)), Expr::MethodCall(call)) = (name, value)
             && call.method == "next"
             && let Some(chars) = ident(&call.receiver)
@@ -699,7 +1436,8 @@ impl Reader<'_> {
         {
             self.names.insert(chars, Name::Chars { rest: true });
             self.names.insert(name.ident.to_string(), Name::First);
-            return Ok(Rule::length(1, None));
+            self.add(&Values::Text(Rule::length(1, None)));
+            return Ok(());
         }
         self.refuse(value.span(), "cannot read this line")
     }
@@ -708,8 +1446,20 @@ impl Reader<'_> {
         self.names.get(&ident(expr)?).copied()
     }
 
+    fn is_value(&self, expr: &Expr) -> bool {
+        match strip(expr) {
+            Expr::MethodCall(call) if call.args.is_empty() => {
+                matches!(
+                    call.method.to_string().as_str(),
+                    "as_str" | "as_ref" | "borrow"
+                ) && self.is_value(&call.receiver)
+            }
+            _ => self.name(expr) == Some(Name::Value),
+        }
+    }
+
     fn is_text(&self, expr: &Expr) -> bool {
-        matches!(self.name(expr), Some(Name::Text))
+        matches!(self.values, Values::Text(_)) && self.is_value(expr)
     }
 
     /// Whether the expression is a method without arguments on the text itself.
@@ -718,64 +1468,192 @@ impl Reader<'_> {
             if call.method == method && call.args.is_empty() && self.is_text(&call.receiver))
     }
 
-    fn value(&mut self, expr: &Expr) -> Result<Name, Unreadable> {
-        if self.is_text_method(expr, "chars") {
-            return Ok(Name::Chars { rest: false });
-        }
-        if self.is_length(expr) {
-            return Ok(Name::Length);
-        }
-        self.refuse(expr.span(), "cannot read this value")
-    }
-
-    fn is_length(&mut self, expr: &Expr) -> bool {
-        if self.is_text_method(expr, "len") {
-            self.counts_bytes = Some(expr.span());
-            return true;
-        }
-        matches!(self.name(expr), Some(Name::Length))
+    fn is_length(&self, expr: &Expr) -> bool {
+        self.name(expr) == Some(Name::Length)
             || matches!(expr, Expr::MethodCall(call)
                 if call.method == "count" && self.is_text_method(&call.receiver, "chars"))
     }
 
-    /// The rule for texts where the condition has this answer.
-    fn condition(&mut self, expr: &Expr, answer: bool) -> Result<Rule, Unreadable> {
+    /// `len()`, which counts the bytes of a text.
+    fn is_byte_length(&self, expr: &Expr) -> bool {
+        self.name(expr) == Some(Name::ByteLength)
+            || matches!(expr, Expr::MethodCall(call)
+                if call.method == "len" && call.args.is_empty() && self.is_value(&call.receiver))
+    }
+
+    fn check(&mut self, condition: &Expr, answer: bool) {
+        let more = self.condition(condition, answer);
+        self.add(&more);
+    }
+
+    /// The values where the condition has this answer, or more if a part cannot be read.
+    fn condition(&mut self, expr: &Expr, answer: bool) -> Values {
+        self.read_condition(expr, answer).unwrap_or_else(|err| {
+            self.forget(expr);
+            self.skip(err);
+            self.values.all()
+        })
+    }
+
+    fn read_condition(&mut self, expr: &Expr, answer: bool) -> Result<Values, Unreadable> {
         match expr {
-            Expr::Paren(inner) => self.condition(&inner.expr, answer),
+            Expr::Paren(inner) => return Ok(self.condition(&inner.expr, answer)),
             Expr::Unary(unary) if matches!(unary.op, UnOp::Not(_)) => {
-                self.condition(&unary.expr, !answer)
+                return Ok(self.condition(&unary.expr, !answer));
             }
             Expr::Binary(binary) => {
-                let both = matches!(
-                    (&binary.op, answer),
-                    (BinOp::Or(_), false) | (BinOp::And(_), true)
-                );
-                if both {
-                    let left = self.condition(&binary.left, answer)?;
-                    return Ok(left.and(self.condition(&binary.right, answer)?));
+                let is_or = matches!(binary.op, BinOp::Or(_));
+                if is_or || matches!(binary.op, BinOp::And(_)) {
+                    if is_or == answer {
+                        let was = std::mem::replace(&mut self.in_either, true);
+                        let left = self.condition(&binary.left, answer);
+                        let right = self.condition(&binary.right, answer);
+                        self.in_either = was;
+                        return Ok(left.or(&right));
+                    }
+                    let left = self.condition(&binary.left, answer);
+                    return Ok(left.and(&self.condition(&binary.right, answer)));
                 }
-                if self.is_length(&binary.left) {
-                    let limit = self.number(&binary.right)?;
-                    return self.length(binary.span(), &binary.op, limit, answer);
+            }
+            _ => {}
+        }
+        if let Some(found) = self.measure(expr, answer) {
+            return found;
+        }
+        match self.values {
+            Values::Text(_) => self.text_condition(expr, answer).map(Values::Text),
+            _ => self.refuse(expr.span(), "cannot read this condition"),
+        }
+    }
+
+    /// A comparison of a number, or of the length of a text or of bytes.
+    fn measure(&mut self, expr: &Expr, answer: bool) -> Option<Result<Values, Unreadable>> {
+        let (subject, amounts) = match expr {
+            Expr::Binary(binary) => {
+                let left = self.is_measured(&binary.left);
+                if !left && !self.is_measured(&binary.right) {
+                    return None;
                 }
+                let (subject, limit) = if left {
+                    (&binary.left, &binary.right)
+                } else {
+                    (&binary.right, &binary.left)
+                };
+                let amounts = self.amount(limit).and_then(|limit| {
+                    let found = match (&binary.op, left) {
+                        (BinOp::Gt(_), true) | (BinOp::Lt(_), false) => Amounts::to(limit).not(),
+                        (BinOp::Lt(_), true) | (BinOp::Gt(_), false) => Amounts::from(limit).not(),
+                        (BinOp::Ge(_), true) | (BinOp::Le(_), false) => Amounts::from(limit),
+                        (BinOp::Le(_), true) | (BinOp::Ge(_), false) => Amounts::to(limit),
+                        (BinOp::Eq(_), _) => Amounts::one(limit),
+                        (BinOp::Ne(_), _) => Amounts::except(limit),
+                        _ => return self.refuse(expr.span(), "cannot read this comparison"),
+                    };
+                    Ok(found)
+                });
+                (&**subject, amounts)
+            }
+            // (MIN..=MAX).contains(&len)
+            Expr::MethodCall(call) if call.method == "contains" => {
+                let (Expr::Range(range), Some(subject)) =
+                    (strip(&call.receiver), call.args.first())
+                else {
+                    return None;
+                };
+                let subject = strip(subject);
+                if !self.is_measured(subject) {
+                    return None;
+                }
+                (subject, self.range(range))
+            }
+            _ => return None,
+        };
+        let amounts = match amounts {
+            Ok(amounts) if answer => amounts,
+            Ok(amounts) => amounts.not(),
+            Err(err) => return Some(Err(err)),
+        };
+        Some(match &self.values {
+            Values::Number(_) => Ok(Values::Number(amounts)),
+            Values::Bytes(_) => Ok(Values::Bytes(amounts)),
+            Values::Text(_) => {
+                let rule = Rule::lengths(&amounts);
+                if !self.is_byte_length(strip(subject)) {
+                    return Some(Ok(Values::Text(rule)));
+                }
+                if self.in_either {
+                    return Some(
+                        self.refuse(expr.span(), "this counts bytes, SQL counts characters"),
+                    );
+                }
+                self.byte_lengths.push((rule, subject.span()));
+                Ok(self.values.all())
+            }
+        })
+    }
+
+    fn range(&self, range: &syn::ExprRange) -> Result<Amounts, Unreadable> {
+        let from = match &range.start {
+            Some(start) => Amounts::from(self.amount(start)?),
+            None => Amounts::from(i128::MIN),
+        };
+        let to = match (&range.end, &range.limits) {
+            (Some(end), RangeLimits::Closed(_)) => Amounts::to(self.amount(end)?),
+            (Some(end), RangeLimits::HalfOpen(_)) => {
+                Amounts::to(self.amount(end)?.saturating_sub(1))
+            }
+            (None, _) => Amounts::from(i128::MIN),
+        };
+        Ok(from.and(&to))
+    }
+
+    fn is_measured(&self, expr: &Expr) -> bool {
+        let expr = strip(expr);
+        match self.values {
+            Values::Number(_) => self.is_value(expr),
+            Values::Bytes(_) => self.is_byte_length(expr),
+            Values::Text(_) => self.is_byte_length(expr) || self.is_length(expr),
+        }
+    }
+
+    fn text_condition(&mut self, expr: &Expr, answer: bool) -> Result<Rule, Unreadable> {
+        let words = |words: Vec<String>, answer: bool| {
+            if answer {
+                Rule::listed(words)
+            } else {
+                Rule::except(words)
+            }
+        };
+        match expr {
+            Expr::Binary(binary) if self.is_text(&binary.left) => {
+                let answer = match binary.op {
+                    BinOp::Eq(_) => answer,
+                    BinOp::Ne(_) => !answer,
+                    _ => return self.refuse(expr.span(), "cannot read this condition"),
+                };
                 // s != s.trim()
-                if matches!(
-                    (&binary.op, answer),
-                    (BinOp::Ne(_), false) | (BinOp::Eq(_), true)
-                ) && self.is_text(&binary.left)
-                    && self.is_text_method(&binary.right, "trim")
-                {
-                    return Ok(Rule::trimmed(&Set::of(char::is_whitespace)));
+                if let (Some(rule), true) = (clean(&binary.right, &|e| self.is_value(e)), answer) {
+                    return Ok(rule);
                 }
-                self.first_condition(expr, answer)
-                    .unwrap_or_else(|| self.refuse(expr.span(), "cannot read this condition"))
+                match self.literal_text(&binary.right) {
+                    Some(text) => Ok(words(vec![text], answer)),
+                    None => self.refuse(expr.span(), "cannot read this condition"),
+                }
             }
             Expr::MethodCall(call) => self.method_condition(call, answer),
-            Expr::Macro(_) => match self.first_condition(expr, answer) {
-                Some(rule) => rule,
-                None => self.refuse(expr.span(), "cannot read this condition"),
-            },
-            _ => self.refuse(expr.span(), "cannot read this condition"),
+            Expr::Macro(call) if call.mac.path.is_ident("matches") => {
+                let Some((value, pattern)) = matches_arguments(&call.mac) else {
+                    return self.refuse(expr.span(), "cannot read this condition");
+                };
+                if !self.is_text(&value) {
+                    return self.first_condition(expr, answer);
+                }
+                match texts_of(&pattern) {
+                    Some(found) => Ok(words(found, answer)),
+                    None => self.refuse(expr.span(), "cannot read this condition"),
+                }
+            }
+            _ => self.first_condition(expr, answer),
         }
     }
 
@@ -785,83 +1663,148 @@ impl Reader<'_> {
         answer: bool,
     ) -> Result<Rule, Unreadable> {
         let receiver = strip(&call.receiver);
-        let argument = call.args.first();
-        match (call.method.to_string().as_str(), argument) {
-            ("is_empty", None) if !answer && self.is_text(receiver) => Ok(Rule::length(1, None)),
-            ("is_empty", None) if !answer && self.is_text_method(receiver, "trim") => {
-                Ok(Rule::beyond(Set::of(char::is_whitespace)))
+        let method = call.method.to_string();
+        let blank = || Set::of(char::is_whitespace);
+        match (method.as_str(), call.args.first()) {
+            ("is_empty", None) if self.is_text(receiver) => Ok(if answer {
+                Rule::length(0, Some(0))
+            } else {
+                Rule::length(1, None)
+            }),
+            ("is_empty", None) if self.is_text_method(receiver, "trim") => Ok(if answer {
+                Rule::every(blank())
+            } else {
+                Rule::beyond(blank())
+            }),
+            ("starts_with" | "ends_with" | "contains", Some(part)) if self.is_text(receiver) => {
+                self.part_condition(&method, part, answer)
             }
-            // (MIN..=MAX).contains(&len)
-            ("contains", Some(value)) if answer && matches!(receiver, Expr::Range(_)) => {
-                if let Expr::Range(range) = receiver
-                    && let (Some(min), Some(max)) = (&range.start, &range.end)
-                    && matches!(range.limits, RangeLimits::Closed(_))
-                    && self.is_length(strip(value))
-                {
-                    return Ok(Rule::length(self.number(min)?, Some(self.number(max)?)));
-                }
-                self.refuse(call.span(), "cannot read this condition")
+            ("contains", Some(value)) if self.is_text(strip(value)) => {
+                let words = self.words(receiver)?;
+                Ok(if answer {
+                    Rule::listed(words)
+                } else {
+                    Rule::except(words)
+                })
             }
-            ("contains", Some(value)) if !answer && self.is_text(strip(value)) => {
-                Ok(Rule::except(self.words(receiver)?))
-            }
-            (name @ ("all" | "any"), Some(test)) if (name == "all") == answer => {
+            ("is_match", Some(value)) if self.is_text(strip(value)) => self.regex(receiver, answer),
+            ("all" | "any", Some(test)) => {
                 let bytes = self.is_text_method(receiver, "bytes");
-                let rest = match self.name(receiver) {
+                let name = self.name(receiver);
+                let rest = match name {
                     Some(Name::Chars { rest }) => rest,
                     _ if bytes || self.is_text_method(receiver, "chars") => false,
+                    Some(Name::NoChars) => {
+                        let what = "a test before this one has used the characters up";
+                        return self.refuse(receiver.span(), what);
+                    }
                     _ => return self.refuse(receiver.span(), "cannot read this list"),
                 };
                 let set = self.test(test)?;
                 if bytes && !set.is_ascii() {
                     return self.refuse(call.span(), "this checks bytes, SQL checks characters");
                 }
-                let set = if name == "all" { set } else { set.not() };
-                Ok(if rest {
-                    Rule::rest(set)
-                } else {
-                    Rule::every(set)
-                })
-            }
-            _ => {
-                let expr = Expr::MethodCall(call.clone());
-                match self.first_condition(&expr, answer) {
-                    Some(rule) => rule,
-                    None => self.refuse(call.span(), "cannot read this condition"),
+                // The test uses the characters up. A second one would see none of them.
+                if let (Some(_), Some(name)) = (name, ident(receiver)) {
+                    self.names.insert(name, Name::NoChars);
+                }
+                let set = if method == "all" { set } else { set.not() };
+                match ((method == "all") == answer, rest) {
+                    (true, true) => Ok(Rule::rest(set)),
+                    (true, false) => Ok(Rule::every(set)),
+                    (false, false) => Ok(Rule::beyond(set)),
+                    (false, true) => self.refuse(call.span(), "cannot read this condition"),
                 }
             }
+            _ => self.first_condition(&Expr::MethodCall(call.clone()), answer),
         }
+    }
+
+    /// `starts_with`, `ends_with` or `contains` with a text, a character or a test for one.
+    fn part_condition(&self, method: &str, part: &Expr, answer: bool) -> Result<Rule, Unreadable> {
+        if let Some(text) = self.literal_text(part) {
+            let look = |wanted: bool, look: Look| wanted.then(|| Hir::look(look));
+            let parts = look(method == "starts_with", Look::Start)
+                .into_iter()
+                .chain([Hir::literal(text.into_bytes())])
+                .chain(look(method == "ends_with", Look::End));
+            return match Pattern::new(&Hir::concat(parts.collect())) {
+                Some(pattern) => Ok(Rule::pattern(pattern, answer)),
+                None => self.refuse(part.span(), "this text is too long"),
+            };
+        }
+        let set = match strip(part) {
+            Expr::Array(chars) => chars.elems.iter().try_fold(Set::none(), |set, c| {
+                let one = self.literal(c)?;
+                Ok(set.or(&Set::new([(one, one)])))
+            })?,
+            Expr::Lit(_) => {
+                let one = self.literal(strip(part))?;
+                Set::new([(one, one)])
+            }
+            test => self.test(test)?,
+        };
+        Ok(match (method, answer) {
+            ("starts_with", true) => Rule::first(set).and(&Rule::length(1, None)),
+            ("starts_with", false) => Rule::first(set.not()),
+            ("ends_with", true) => Rule::last(set).and(&Rule::length(1, None)),
+            ("ends_with", false) => Rule::last(set.not()),
+            (_, true) => Rule::beyond(set.not()),
+            (_, false) => Rule::every(set.not()),
+        })
     }
 
     /// A test of the first character, such as `first.is_ascii_lowercase()`.
-    fn first_condition(&self, expr: &Expr, answer: bool) -> Option<Result<Rule, Unreadable>> {
-        let (name, _) = self
-            .names
-            .iter()
-            .find(|(_, name)| matches!(name, Name::First))?;
-        let set = self.characters(expr, name);
-        Some(set.map(|set| Rule::first(if answer { set } else { set.not() })))
+    fn first_condition(&self, expr: &Expr, answer: bool) -> Result<Rule, Unreadable> {
+        let mut names = self.names.iter();
+        let Some((name, _)) = names.find(|(_, name)| **name == Name::First) else {
+            return self.refuse(expr.span(), "cannot read this condition");
+        };
+        let set = self.characters(expr, name)?;
+        Ok(Rule::first(if answer { set } else { set.not() }))
     }
 
-    fn length(
-        &self,
-        span: Span,
-        op: &BinOp,
-        limit: usize,
-        answer: bool,
-    ) -> Result<Rule, Unreadable> {
-        match (op, answer) {
-            (BinOp::Gt(_), false) | (BinOp::Le(_), true) => Ok(Rule::length(0, Some(limit))),
-            (BinOp::Lt(_), false) | (BinOp::Ge(_), true) => Ok(Rule::length(limit, None)),
-            (BinOp::Ne(_), false) | (BinOp::Eq(_), true) => Ok(Rule::length(limit, Some(limit))),
-            _ => self.refuse(span, "cannot read this comparison"),
+    /// A pattern as a text, or a constant or `static` with a `Regex`.
+    fn regex(&self, expr: &Expr, answer: bool) -> Result<Rule, Unreadable> {
+        let text = self.literal_text(expr).or_else(|| match strip(expr) {
+            Expr::Path(path) => regex_text(self.constant(&path.path)?.to_token_stream()),
+            _ => None,
+        });
+        let Some(text) = text else {
+            return self.refuse(expr.span(), "cannot find this pattern");
+        };
+        let Ok(hir) = regex_syntax::parse(&text) else {
+            return self.refuse(expr.span(), "cannot read this pattern");
+        };
+        match Pattern::new(&hir) {
+            Some(pattern) => Ok(Rule::pattern(pattern, answer)),
+            None => self.refuse(
+                expr.span(),
+                "this pattern is too long, or has `^` or `$` in its middle",
+            ),
         }
     }
 
-    fn constant(&self, path: &SynPath) -> Option<&Expr> {
+    /// A text in the code, or in a constant.
+    fn literal_text(&self, expr: &Expr) -> Option<String> {
+        match strip(expr) {
+            Expr::Lit(value) => match &value.lit {
+                Lit::Str(text) => Some(text.value()),
+                _ => None,
+            },
+            Expr::Path(path) => self.literal_text(self.constant(&path.path)?),
+            _ => None,
+        }
+    }
+
+    fn constant(&self, path: &SynPath) -> Option<&'a Expr> {
         let key = function_key(self.ty, path);
-        let own = self.source.constants.get(&key);
-        own.or_else(|| self.source.constants.get(&(String::new(), key.1)))
+        let find = |key: &(String, String)| {
+            let found = self.source.constants.get(key)?;
+            let (_, value) = one(found, self.path, |(path, value)| (path, value))?;
+            Some(value)
+        };
+        find(&key).or_else(|| find(&(String::new(), key.1.clone())))
     }
 
     fn number(&self, expr: &Expr) -> Result<usize, Unreadable> {
@@ -878,9 +1821,32 @@ impl Reader<'_> {
                 Lit::Int(number) => number.base10_parse().ok(),
                 _ => None,
             },
+            Expr::Paren(inner) => return self.amount(&inner.expr),
+            Expr::Cast(inner) => return self.amount(&inner.expr),
+            Expr::Binary(sum) => {
+                let (left, right) = (self.amount(&sum.left)?, self.amount(&sum.right)?);
+                match sum.op {
+                    BinOp::Add(_) => left.checked_add(right),
+                    BinOp::Sub(_) => left.checked_sub(right),
+                    BinOp::Mul(_) => left.checked_mul(right),
+                    BinOp::Shl(_) => u32::try_from(right)
+                        .ok()
+                        .filter(|by| *by < 64)
+                        .and_then(|by| left.checked_mul(1 << by)),
+                    _ => None,
+                }
+            }
             Expr::Path(path) => match self.constant(&path.path) {
                 Some(value) => return self.amount(value),
-                None => None,
+                // u32::MAX
+                None => {
+                    let (ty, name) = function_key(self.ty, &path.path);
+                    integer(&ty).and_then(|all| match name.as_str() {
+                        "MAX" => all.last(),
+                        "MIN" => all.first(),
+                        _ => None,
+                    })
+                }
             },
             _ => None,
         };
@@ -956,6 +1922,20 @@ impl Reader<'_> {
                 }
                 _ => self.refuse(expr.span(), "cannot read this test"),
             },
+            // ('a'..='z').contains(&c)
+            Expr::MethodCall(call)
+                if call.method == "contains" && call.args.first().is_some_and(is_name) =>
+            {
+                match strip(&call.receiver) {
+                    Expr::Range(range) => match (&range.start, &range.end, &range.limits) {
+                        (Some(from), Some(to), RangeLimits::Closed(_)) => {
+                            Ok(Set::new([(self.literal(from)?, self.literal(to)?)]))
+                        }
+                        _ => self.refuse(expr.span(), "cannot read this range"),
+                    },
+                    _ => self.refuse(expr.span(), "cannot read this test"),
+                }
+            }
             Expr::MethodCall(call) if call.args.is_empty() && is_name(&call.receiver) => {
                 match known_set(&call.method.to_string()) {
                     Some(set) => Ok(set),
@@ -963,15 +1943,8 @@ impl Reader<'_> {
                 }
             }
             Expr::Macro(call) if call.mac.path.is_ident("matches") => {
-                let parts = |input: syn::parse::ParseStream<'_>| {
-                    let value: Expr = input.parse()?;
-                    input.parse::<Token![,]>()?;
-                    let pattern = Pat::parse_multi_with_leading_vert(input)?;
-                    input.parse::<Option<Token![,]>>()?;
-                    Ok((value, pattern))
-                };
-                match parts.parse2(call.mac.tokens.clone()) {
-                    Ok((value, pattern)) if is_name(&value) => self.pattern(&pattern),
+                match matches_arguments(&call.mac) {
+                    Some((value, pattern)) if is_name(&value) => self.pattern(&pattern),
                     _ => self.refuse(expr.span(), "cannot read this test"),
                 }
             }
@@ -1046,16 +2019,120 @@ fn ident(expr: &Expr) -> Option<String> {
     }
 }
 
-fn is_err_call(expr: &Expr) -> bool {
-    matches!(expr, Expr::Call(call)
-        if matches!(&*call.func, Expr::Path(path) if path.path.is_ident("Err")))
+/// Methods that copy a value as it is.
+const COPIES: &[&str] = &["to_owned", "to_string", "into", "clone", "into_owned"];
+
+/// What a method leaves unchanged that cleans a text up.
+fn clean_method(name: &str) -> Option<Rule> {
+    match name {
+        "trim" => Some(Rule::trimmed(&Set::of(char::is_whitespace))),
+        "lowercase" | "to_lowercase" => Some(Rule::every(Set::of(|c| c.to_lowercase().eq([c])))),
+        "uppercase" | "to_uppercase" => Some(Rule::every(Set::of(|c| c.to_uppercase().eq([c])))),
+        "to_ascii_lowercase" => Some(Rule::every(Set::of(|c| !c.is_ascii_uppercase()))),
+        "to_ascii_uppercase" => Some(Rule::every(Set::of(|c| !c.is_ascii_lowercase()))),
+        _ => None,
+    }
 }
 
-/// `{ return Err(...); }`
+/// The texts that a chain such as `s.trim().to_ascii_lowercase()` leaves unchanged. Nothing if the
+/// expression is not such a chain on the text.
+fn clean(expr: &Expr, is_text: &dyn Fn(&Expr) -> bool) -> Option<Rule> {
+    let Expr::MethodCall(call) = strip(expr) else {
+        return None;
+    };
+    let name = call.method.to_string();
+    if !call.args.is_empty() {
+        return None;
+    }
+    let before = clean(&call.receiver, is_text);
+    let is_start = is_text(&call.receiver);
+    if COPIES.contains(&name.as_str()) || name == "as_str" {
+        return before;
+    }
+    let own = clean_method(&name)?;
+    match before {
+        Some(before) => Some(before.and(&own)),
+        None => is_start.then_some(own),
+    }
+}
+
+fn parameter(function: &Function) -> Option<String> {
+    match function.signature.inputs.first()? {
+        FnArg::Typed(argument) => match &*argument.pat {
+            Pat::Ident(name) => Some(name.ident.to_string()),
+            _ => None,
+        },
+        FnArg::Receiver(_) => None,
+    }
+}
+
+/// The value and the pattern of `matches!(value, pattern)`.
+fn matches_arguments(call: &syn::Macro) -> Option<(Expr, Pat)> {
+    let parts = |input: syn::parse::ParseStream<'_>| {
+        let value: Expr = input.parse()?;
+        input.parse::<Token![,]>()?;
+        let pattern = Pat::parse_multi_with_leading_vert(input)?;
+        input.parse::<Option<Token![,]>>()?;
+        Ok((value, pattern))
+    };
+    parts.parse2(call.tokens.clone()).ok()
+}
+
+/// The texts of a pattern such as `"a" | "b"`.
+fn texts_of(pattern: &Pat) -> Option<Vec<String>> {
+    match pattern {
+        Pat::Or(cases) => {
+            let texts: Option<Vec<_>> = cases.cases.iter().map(texts_of).collect();
+            Some(texts?.concat())
+        }
+        Pat::Paren(inner) => texts_of(&inner.pat),
+        Pat::Lit(value) => match &value.lit {
+            Lit::Str(text) => Some(vec![text.value()]),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The text in `Regex::new("...")`.
+fn regex_text(tokens: TokenStream) -> Option<String> {
+    let mut after_new = false;
+    tokens.into_iter().find_map(|token| match token {
+        TokenTree::Group(group) => {
+            let text = syn::parse2::<syn::LitStr>(group.stream()).ok();
+            let found = text.filter(|_| after_new).map(|text| text.value());
+            found.or_else(|| regex_text(group.stream()))
+        }
+        other => {
+            after_new = matches!(&other, TokenTree::Ident(name) if name == "new");
+            None
+        }
+    })
+}
+
+fn last_expr(block: &Block) -> Option<&Expr> {
+    match &block.stmts[..] {
+        [Stmt::Expr(value, _)] => Some(value),
+        _ => None,
+    }
+}
+
+/// `{ return Err(...); }`, or `None` for `Err(...)`.
+fn ends_with_error(block: &Block) -> bool {
+    let is_none = |expr: &Expr| matches!(expr, Expr::Path(path) if path.path.is_ident("None"));
+    let is_err = |expr: &Expr| {
+        matches!(expr, Expr::Call(call)
+            if matches!(&*call.func, Expr::Path(path) if path.path.is_ident("Err")))
+    };
+    let value = match last_expr(block) {
+        Some(Expr::Return(value)) => value.expr.as_deref(),
+        other => other,
+    };
+    value.is_some_and(|value| is_none(value) || is_err(value))
+}
+
 fn is_error(expr: &Expr) -> bool {
-    matches!(expr, Expr::Block(block)
-        if matches!(&block.block.stmts[..], [Stmt::Expr(Expr::Return(value), _)]
-            if value.expr.as_deref().is_some_and(is_err_call)))
+    matches!(expr, Expr::Block(block) if ends_with_error(&block.block))
 }
 
 /// The parameters and the body of a macro with one arm and no repetition.
@@ -1091,7 +2168,11 @@ fn split_commas(tokens: TokenStream) -> Vec<TokenStream> {
         .collect()
 }
 
-fn substitute(tokens: TokenStream, values: &BTreeMap<String, TokenStream>) -> TokenStream {
+fn substitute(
+    tokens: TokenStream,
+    values: &BTreeMap<String, TokenStream>,
+    span: Span,
+) -> TokenStream {
     let mut tokens = tokens.into_iter().peekable();
     std::iter::from_fn(move || {
         let token = tokens.next()?;
@@ -1110,13 +2191,16 @@ fn substitute(tokens: TokenStream, values: &BTreeMap<String, TokenStream>) -> To
                 }
             }
             TokenTree::Group(group) => {
-                let inner = substitute(group.stream(), values);
+                let inner = substitute(group.stream(), values, span);
                 let mut new = Group::new(group.delimiter(), inner);
-                new.set_span(group.span());
+                new.set_span(span);
                 debug_assert_ne!(new.delimiter(), Delimiter::None);
                 TokenTree::Group(new).into()
             }
-            other => other.into(),
+            mut other => {
+                other.set_span(span);
+                other.into()
+            }
         })
     })
     .collect()

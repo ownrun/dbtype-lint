@@ -80,6 +80,49 @@ CREATE DOMAIN app.title AS text
 
 ALTER DOMAIN app.title OWNER TO app;
 
+CREATE DOMAIN app.host AS text
+	CONSTRAINT host_check CHECK (((VALUE = lower(VALUE)) AND (octet_length(VALUE) <= 63)))
+	CONSTRAINT host_check1 CHECK ((VALUE ~ '^[A-Za-z0-9.-]+$'::text));
+ALTER DOMAIN app.host OWNER TO app;
+CREATE DOMAIN app.link AS text
+	CONSTRAINT link_check CHECK (((VALUE ~~ 'https://%'::text) AND (VALUE !~~ '% %'::text)));
+ALTER DOMAIN app.link OWNER TO app;
+CREATE DOMAIN app.maybe_word AS text
+	CONSTRAINT maybe_word_check CHECK (((VALUE = ''::text) OR (VALUE ~ '^[a-z]+$'::text)));
+ALTER DOMAIN app.maybe_word OWNER TO app;
+CREATE DOMAIN app.percent AS smallint
+	CONSTRAINT percent_check CHECK (((VALUE <> 13) AND ((VALUE >= 0) AND (VALUE <= 100))));
+ALTER DOMAIN app.percent OWNER TO app;
+CREATE DOMAIN app.sku AS text
+	CONSTRAINT sku_check CHECK ((VALUE ~ '^([A-Z]{2}|X)-[0-9]+$'::text));
+ALTER DOMAIN app.sku OWNER TO app;
+CREATE DOMAIN app.website AS text
+	CONSTRAINT website_check CHECK (((char_length(VALUE) >= 1) AND (char_length(VALUE) <= 200)));
+ALTER DOMAIN app.website OWNER TO app;
+
+CREATE DOMAIN app.event AS text
+	CONSTRAINT event_check CHECK ((VALUE = ANY (ARRAY['log_in'::text, 'log_out'::text])));
+ALTER DOMAIN app.event OWNER TO app;
+CREATE TYPE app.follow_state AS ENUM (
+    'Accepted',
+    'ApprovalRequired'
+);
+ALTER TYPE app.follow_state OWNER TO app;
+CREATE TYPE app.old_sort AS ENUM (
+    'MOST_RECENT',
+    'best'
+);
+ALTER TYPE app.old_sort OWNER TO app;
+CREATE TYPE app.plain_name AS ENUM (
+    'ReadWrite'
+);
+ALTER TYPE app.plain_name OWNER TO app;
+CREATE TYPE app.sort_type AS ENUM (
+    'most_recent',
+    'top'
+);
+ALTER TYPE app.sort_type OWNER TO app;
+
 SET default_tablespace = '';
 
 SET default_table_access_method = heap;

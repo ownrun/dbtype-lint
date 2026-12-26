@@ -17,19 +17,30 @@ fn run(fixture: &str, sql: &str) -> anyhow::Result<(bool, String)> {
 
 const MATCHES: &str = "\
 match: app.digest and Digest
+match: app.event and Event
 match: app.field_key and FieldKey
+match: app.follow_state and FollowState
+match: app.host and Host
+match: app.link and Link
+match: app.maybe_word and MaybeWord
 match: app.message_id and MessageId
 match: app.mood and Mood
+match: app.old_sort and OldSort
 match: app.order_code and OrderCode
 match: app.page_no and PageNo
+match: app.percent and Percent
+match: app.plain_name and PlainName
 match: app.positive and Positive
 match: app.role and Role
+match: app.sku and Sku
+match: app.sort_type and SortType
 match: app.store_name and StoreName
 match: app.title and Title
+partly: app.website accepts all that Website accepts, maybe more: cannot find one function parse (PLACE)
 left out: app.items: a rule over starts, ends (PLACE)
 left out: app.items.ends: a rule about this kind of value (PLACE)
 left out: app.items.roles: a rule about a list (PLACE)
-10 match, 0 differ, 0 missing, 0 unnamed, 0 not checked. 3 rules are left out.
+20 match, 1 partly, 0 differ, 0 missing, 0 unnamed, 0 not checked, 3 left out
 ";
 
 /// Both files describe the same tables, with other line numbers.
@@ -85,7 +96,7 @@ fn every_kind_of_miss_is_shown_with_its_place() -> anyhow::Result<()> {
         "this column has a rule of its own",
         "not checked: cannot read the rule of the SQL type app.lower",
         "not checked: cannot read the rule of the Rust type Changing",
-        "cannot tell if this changes the text",
+        "cannot tell if this changes the value",
         "not checked: cannot read the rule of the Rust type Reader",
         "not checked: cannot read a change of a table",
         "differ: app.version and Version accept different values",
@@ -95,18 +106,57 @@ fn every_kind_of_miss_is_shown_with_its_place() -> anyhow::Result<()> {
         "= number of bytes: SQL allows 16, 32, Rust allows 32",
         "= SQL holds a number, Rust holds a text",
         "missing: the SQL type app.amount has no Rust type",
-        "cannot read how this type checks its value",
+        "cannot read this condition",
+        "= SQL refuses -2147483648, and no step that can be read refuses it in Rust",
         "unnamed: app.items.stock needs a type of its own",
-        "unnamed: app.items.tags needs a type of its own",
         "left out: app.items: a rule over starts, ends (tests/fixtures/miss/types.sql:",
         "left out: app.items.starts: a rule about this kind of value",
         "left out: app.items.tags: a rule about a list",
-        "0 match, 5 differ, 2 missing, 5 unnamed, 5 not checked. 3 rules are left out.",
+        "0 match, 0 partly, 5 differ, 2 missing, 4 unnamed, 5 not checked, 3 left out",
     ];
     expected
         .iter()
         .for_each(|text| assert!(output.contains(text), "{text}\n---\n{output}"));
     // A foreign key repeats a value that is checked elsewhere.
     assert!(!output.contains("app.items.owner"), "{output}");
+    Ok(())
+}
+
+/// Each of these was once reported as a match, or not at all.
+#[test]
+fn pairs_that_only_look_equal_are_found() -> anyhow::Result<()> {
+    let (success, output) = run("traps", "types.sql")?;
+    assert!(!success);
+    let expected = [
+        "= longest text: SQL allows 100, Rust allows 63",
+        "= longest text: SQL allows 9, Rust allows 63",
+        "a test before this one has used the characters up",
+        "= numbers: SQL allows 0 to 4294967295, Rust allows 1 to 4294967295",
+        "this type does not hold one text, whole number or bytes",
+        "= value: only Rust has `off`",
+        "cannot tell the text from this option",
+        "as_str gives `session.login`, serde gives `session_login`",
+        "only serde names this enum, such as `on`, and that is for JSON",
+        "sqlx stores an enum with repr as a number",
+        "this has several texts",
+        "cannot tell the text of this variant, name it with rename",
+        "this public field takes any value, without the check",
+        "Deserialize fills this type without the check",
+        "differ: app.back_door and BackDoor accept different values",
+        "differ: the default of app.items.code breaks its own rule",
+        "differ: the default of app.items.mime breaks its own rule",
+        "char(n) ignores spaces at the end",
+        "cannot read a change of a type or table",
+        "unnamed: app.fast.word needs a type of its own",
+        "unnamed: app.items.ignores_case needs a type of its own",
+        "unnamed: app.items.named needs a type of its own",
+        "left out: app.items.tags: a list of any texts",
+        "left out: app.items.place: no single type geometry is in these files",
+        "left out: app.items.which: no single type kind is in these files",
+        "2 match, 0 partly, 7 differ, 1 missing, 4 unnamed, 12 not checked, 3 left out",
+    ];
+    expected
+        .iter()
+        .for_each(|text| assert!(output.contains(text), "{text}\n---\n{output}"));
     Ok(())
 }

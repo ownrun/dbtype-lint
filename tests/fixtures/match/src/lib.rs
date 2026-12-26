@@ -108,3 +108,127 @@ impl FieldKey {
         Ok(())
     }
 }
+
+static SKU: LazyLock<Regex> = LazyLock::new(|| Regex::new("^([A-Z]{2}|X)-[0-9]+$").unwrap());
+
+pub struct Sku(String);
+
+impl FromStr for Sku {
+    type Err = Error;
+
+    fn from_str(s: &str) -> Result<Self, Error> {
+        ensure!(SKU.is_match(s), "not a sku");
+        Ok(Self(s.to_owned()))
+    }
+}
+
+#[nutype(validate(predicate = |s| s.is_empty() || s.chars().all(|c| c.is_ascii_lowercase())))]
+pub struct MaybeWord(String);
+
+/// A newtype around another one keeps its rule.
+pub struct Link(Url);
+
+impl From<Url> for Link {
+    fn from(url: Url) -> Self {
+        Self(url)
+    }
+}
+
+pub struct Url(String);
+
+impl Url {
+    pub fn new(s: &str) -> Option<Self> {
+        (s.starts_with("https://") && !s.contains(' ')).then(|| Self(s.to_owned()))
+    }
+}
+
+/// The clean-up runs before the checks.
+pub struct Host(String);
+
+impl Host {
+    pub fn new(raw: &str) -> Result<Self, Error> {
+        let host = raw.trim().to_ascii_lowercase();
+        if host.is_empty() || host.len() > 63 {
+            return Err(Error);
+        }
+        if !host.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-') {
+            return Err(Error);
+        }
+        Ok(Self(host))
+    }
+}
+
+pub struct Percent(i16);
+
+impl TryFrom<i16> for Percent {
+    type Error = Error;
+
+    fn try_from(value: i16) -> Result<Self, Error> {
+        if !(0..=100).contains(&value) || value == 13 {
+            return Err(Error);
+        }
+        Ok(Self(value))
+    }
+}
+
+#[nutype(validate(with = Website::validate, error = Error))]
+pub struct Website(String);
+
+impl Website {
+    fn validate(s: &str) -> Result<(), Error> {
+        if s.is_empty() || s.chars().count() > 200 {
+            return Err(Error);
+        }
+        let url = parse(s).map_err(|_| Error)?;
+        if url.scheme() == "ftp" {
+            return Err(Error);
+        }
+        Ok(())
+    }
+}
+
+/// Diesel writes to the database, `serde` only to JSON.
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "full", derive(DbEnum))]
+#[cfg_attr(feature = "full", DbValueStyle = "verbatim")]
+pub enum FollowState {
+    Accepted,
+    ApprovalRequired,
+}
+
+/// Without a style, `DbEnum` uses snake case.
+#[derive(Debug, diesel_derive_enum::DbEnum)]
+pub enum SortType {
+    MostRecent,
+    Top,
+}
+
+#[derive(DbEnum)]
+#[db_enum(value_style = "SCREAMING_SNAKE_CASE")]
+pub enum OldSort {
+    MostRecent,
+    #[db_enum(rename = "best")]
+    Top,
+}
+
+/// Without a style, `sqlx` keeps the name.
+#[derive(Debug, sqlx::Type)]
+pub enum PlainName {
+    ReadWrite,
+}
+
+/// Two libraries that agree.
+#[serde(rename_all = "snake_case")]
+pub enum Event {
+    LogIn,
+    LogOut,
+}
+
+impl Event {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::LogIn => "log_in",
+            Self::LogOut => "log_out",
+        }
+    }
+}
