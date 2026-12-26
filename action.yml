@@ -1,0 +1,42 @@
+name: dbtype-lint
+description: Check that PostgreSQL types and Rust types accept the same values
+branding:
+  icon: check-square
+  color: blue
+inputs:
+  sql:
+    description: SQL files or folders with the types and tables as they are now, with spaces between them
+    required: true
+  rust:
+    description: Rust crates, folders or files, with spaces between them
+    required: true
+  known:
+    description: A file with columns that may go without a type for now, one on each line
+runs:
+  using: composite
+  steps:
+    - id: version
+      shell: bash
+      # A binary only runs on the system that built it, or on a newer one.
+      run: |
+        cd "$GITHUB_ACTION_PATH"
+        hash=$(cat Cargo.toml Cargo.lock src/*.rs | sha256sum | cut -d ' ' -f 1)
+        echo "key=dbtype-lint-$RUNNER_OS-$RUNNER_ARCH-$ImageOS-$hash" >> "$GITHUB_OUTPUT"
+    - id: cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.dbtype-lint
+        key: ${{ steps.version.outputs.key }}
+    - if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      # Cargo would use the settings and toolchain of the project in its folder.
+      run: |
+        cd "$GITHUB_ACTION_PATH"
+        cargo install --locked --path . --root ~/.dbtype-lint
+    - shell: bash
+      env:
+        SQL: ${{ inputs.sql }}
+        RUST: ${{ inputs.rust }}
+        KNOWN: ${{ inputs.known }}
+      # shellcheck disable=SC2086 # The paths are split at spaces.
+      run: ~/.dbtype-lint/bin/dbtype-lint --sql $SQL --rust $RUST ${KNOWN:+--known "$KNOWN"}

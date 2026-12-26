@@ -19,6 +19,11 @@ struct Arguments {
     #[arg(long, required = true, num_args = 1..)]
     rust: Vec<PathBuf>,
 
+    /// A file with columns that may go without a type for now, one on each line, such as
+    /// `shop.orders.note`. Lines that are not needed anymore are errors.
+    #[arg(long)]
+    known: Option<PathBuf>,
+
     /// Also print the pairs that match.
     #[arg(long)]
     verbose: bool,
@@ -26,7 +31,7 @@ struct Arguments {
 
 fn main() -> anyhow::Result<ExitCode> {
     let arguments = Arguments::parse();
-    let report = check(&arguments.sql, &arguments.rust)?;
+    let report = check(&arguments.sql, &arguments.rust, arguments.known.as_deref())?;
     let printer = Printer::new(report.sources, std::io::stdout().is_terminal());
     if arguments.verbose {
         report
@@ -51,8 +56,14 @@ fn main() -> anyhow::Result<ExitCode> {
         .iter()
         .for_each(|finding| println!("{}", printer.print(finding)));
     let count = |kind: Kind| report.findings.iter().filter(|f| f.kind == kind).count();
+    let known = if arguments.known.is_some() {
+        let outdated = count(Kind::Outdated);
+        format!(", {} known, {outdated} outdated", report.known)
+    } else {
+        String::new()
+    };
     println!(
-        "{} match, {} partly, {} differ, {} missing, {} unnamed, {} not checked, {} left out",
+        "{} match, {} partly, {} differ, {} missing, {} unnamed, {} not checked, {} left out{known}",
         report.matches.len(),
         report.partly.len(),
         count(Kind::Differ),

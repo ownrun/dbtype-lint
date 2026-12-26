@@ -109,6 +109,8 @@ pub struct Report {
     /// Pairs where SQL accepts all that Rust accepts. If SQL accepts more is not known.
     pub partly: Vec<Partly>,
     pub findings: Vec<Finding>,
+    /// How many columns without a type are in the list of known ones.
+    pub known: usize,
     /// Rules that no type can hold, with their places. They are not compared.
     pub left_out: Vec<(String, Place)>,
     pub sources: BTreeMap<PathBuf, String>,
@@ -135,8 +137,9 @@ fn files(path: &Path, extension: &str) -> anyhow::Result<Vec<PathBuf>> {
     Ok(nested.concat())
 }
 
-/// Compare the types and tables below `sql` with the crates, folders or files in `rust`.
-pub fn check(sql: &[PathBuf], rust: &[PathBuf]) -> anyhow::Result<Report> {
+/// Compare the types and tables below `sql` with the crates, folders or files in `rust`. The file
+/// `known` lists columns that may go without a type for now.
+pub fn check(sql: &[PathBuf], rust: &[PathBuf], known: Option<&Path>) -> anyhow::Result<Report> {
     let mut sources = BTreeMap::new();
     let mut load = |paths: Vec<PathBuf>| {
         paths
@@ -179,13 +182,23 @@ pub fn check(sql: &[PathBuf], rust: &[PathBuf]) -> anyhow::Result<Report> {
         .filter(|(_, item)| item.is_type)
         .for_each(|(name, item)| pairs.compare(&schema, &source, name, item));
     findings.append(&mut pairs.findings);
-    findings.extend(unnamed(&schema));
+    let mut unnamed = unnamed(&schema);
+    let all = unnamed.len();
+    if let Some(path) = known {
+        let text =
+            std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        findings.extend(accept_known(&mut unnamed, path, &text));
+        sources.insert(path.to_owned(), text);
+    }
+    let known = all - unnamed.len();
+    findings.extend(unnamed.into_values());
     findings.extend(refused_defaults(&schema));
     findings.sort_by_key(|finding| finding.kind);
     Ok(Report {
         matches: pairs.matches,
         partly: pairs.partly,
         findings,
+        known,
         left_out: left_out(&schema),
         sources,
     })
@@ -388,9 +401,35 @@ fn is_plain_list(schema: &sql::Schema, item: &sql::Item) -> bool {
         && schema.base(item).is_none()
 }
 
+/// Take the columns out that the list names, one on each line. The findings are lines that name no
+/// such column, so that the list only gets shorter.
+fn accept_known(unnamed: &mut BTreeMap<String, Finding>, path: &Path, text: &str) -> Vec<Finding> {
+    let path: Arc<Path> = Arc::from(path);
+    text.lines()
+        .enumerate()
+        .map(|(at, line)| (at, line.trim()))
+        .filter(|(_, name)| !name.is_empty() && !name.starts_with('#'))
+        .filter(|(_, name)| unnamed.remove(*name).is_none())
+        .map(|(at, name)| Finding {
+            kind: Kind::Outdated,
+            title: format!("{name} is not a column that needs a type"),
+            places: vec![(
+                Place {
+                    path: Arc::clone(&path),
+                    line: at + 1,
+                    column: 1,
+                    width: name.chars().count(),
+                },
+                "delete this line".to_owned(),
+            )],
+            notes: Vec::new(),
+        })
+        .collect()
+}
+
 /// Columns that do not leave their rule to a type. A text always needs one, a number or bytes only
 /// if there is a rule.
-fn unnamed(schema: &sql::Schema) -> Vec<Finding> {
+fn unnamed(schema: &sql::Schema) -> BTreeMap<String, Finding> {
     schema
         .items
         .iter()
@@ -404,12 +443,13 @@ fn unnamed(schema: &sql::Schema) -> Vec<Finding> {
                 (None, []) => "this column takes any text".to_owned(),
                 (None, _) => "this column has a rule of its own".to_owned(),
             };
-            Some(Finding {
+            let finding = Finding {
                 kind: Kind::Unnamed,
                 title: format!("{name} needs a type of its own"),
                 places: vec![(item.place.clone(), label)],
                 notes: Vec::new(),
-            })
+            };
+            Some((name.clone(), finding))
         })
         .collect()
 }

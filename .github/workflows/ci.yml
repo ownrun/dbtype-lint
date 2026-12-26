@@ -27,3 +27,9 @@ jobs:
         run: cargo test --locked
       - name: Check dependencies
         run: cargo deny check
+      - name: Test the action
+        uses: ./
+        with:
+          sql: tests/fixtures/known/types.sql
+          rust: tests/fixtures/known
+          known: tests/fixtures/known/all.txt

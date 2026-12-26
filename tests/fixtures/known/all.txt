@@ -1,0 +1,4 @@
+# Delete a line when its column gets a type.
+app.items.code
+
+app.items.stock
