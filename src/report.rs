@@ -30,6 +30,8 @@ pub enum Kind {
     Missing,
     /// A text column does not say what it holds with a type.
     Unnamed,
+    /// The list of known columns names one that needs no type.
+    Outdated,
     /// The linter cannot read a rule, so the pair is not checked.
     NotChecked,
 }
@@ -66,6 +68,7 @@ impl Printer {
             Kind::Differ => self.paint("1;31", "differ"),
             Kind::Missing => self.paint("1;31", "missing"),
             Kind::Unnamed => self.paint("1;33", "unnamed"),
+            Kind::Outdated => self.paint("1;33", "outdated"),
             Kind::NotChecked => self.paint("1;33", "not checked"),
         };
         let mut out = format!("{label}: {}\n", self.paint("1", &finding.title));

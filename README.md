@@ -33,8 +33,32 @@ dbtype-lint --sql db/types.sql --rust shop
 `--sql` takes files or folders with the types and tables as they are now, not migrations. The
 output of `pg_dump --schema-only` works too. `--rust` takes crates, folders or files.
 
-The exit code is 1 if there is a finding, so it can run in CI. Add `--verbose` to see the pairs
-that match.
+The exit code is 1 if there is a finding. Add `--verbose` to see the pairs that match.
+
+### GitHub Actions
+
+After `actions/checkout`, on a runner with Rust, such as `ubuntu-latest`:
+
+```yaml
+- uses: ownrun/dbtype-lint@v0.2.0
+  with:
+    sql: db/types.sql
+    rust: shop
+```
+
+Both take several paths, with spaces between them.
+
+### Start with an old project
+
+An old project can have many columns without a type. Put them in a file, and only new ones fail:
+
+```sh
+dbtype-lint --sql db/types.sql --rust shop | sed -n 's/^unnamed: \([^ ]*\) .*/\1/p' > db/known.txt
+dbtype-lint --sql db/types.sql --rust shop --known db/known.txt
+```
+
+The action has the same option: `known: db/known.txt`. When a column gets its type, the linter asks
+you to delete its line. Lines that start with `#` are comments. Other findings cannot be listed.
 
 ## Types match by name
 
@@ -46,6 +70,7 @@ not count.
 | `differ` | The two types accept different values, or a `DEFAULT` breaks its own rule |
 | `missing` | An SQL type has a rule, but no Rust type has its name |
 | `unnamed` | A column has a rule of its own instead of a type, or it is a text without a type |
+| `outdated` | The file for `--known` has a line that is not needed anymore |
 | `not checked` | The linter cannot read a rule. It never guesses |
 
 Two more kinds of lines are not errors:
@@ -81,7 +106,8 @@ its check. The linter says so.
 
 It suits projects that give their SQL types names, and use the same names in Rust. In other projects:
 
-- **Plain `text` columns:** each one is reported as `unnamed`, so expect a long list at first.
+- **Plain `text` columns:** each one is reported as `unnamed`, so expect a long list at first. `--known`
+  accepts the old ones.
 - **Only migrations:** the linter does not replay them. Give it the output of
   `pg_dump --schema-only`.
 - **Different names:** `listing_type_enum` and `ListingType` are not seen as a pair.

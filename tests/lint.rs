@@ -160,3 +160,38 @@ fn pairs_that_only_look_equal_are_found() -> anyhow::Result<()> {
         .for_each(|text| assert!(output.contains(text), "{text}\n---\n{output}"));
     Ok(())
 }
+
+#[test]
+fn known_columns_are_accepted_until_they_have_a_type() -> anyhow::Result<()> {
+    let run = |known: &str| -> anyhow::Result<(bool, String)> {
+        let output = Command::new(env!("CARGO_BIN_EXE_dbtype-lint"))
+            .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/known"))
+            .args(["--sql", "types.sql", "--rust", "lib.rs", "--known", known])
+            .output()?;
+        Ok((output.status.success(), String::from_utf8(output.stdout)?))
+    };
+    let none = "0 match, 0 partly, 0 differ, 0 missing";
+    assert_eq!(
+        run("all.txt")?,
+        (
+            true,
+            format!("{none}, 0 unnamed, 0 not checked, 0 left out, 2 known, 0 outdated\n")
+        )
+    );
+
+    let (success, output) = run("old.txt")?;
+    assert!(!success);
+    let expected = [
+        "unnamed: app.items.stock needs a type of its own",
+        "outdated: app.items.gone is not a column that needs a type\n --> old.txt:2:1",
+        "^^^^^^^^^^^^^^ delete this line",
+        "1 unnamed, 0 not checked, 0 left out, 1 known, 1 outdated",
+    ];
+    expected
+        .iter()
+        .for_each(|text| assert!(output.contains(text), "{text}\n---\n{output}"));
+
+    // A missing list must not pass.
+    assert!(!run("nowhere.txt")?.0);
+    Ok(())
+}
