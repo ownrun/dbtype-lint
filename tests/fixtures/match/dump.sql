@@ -103,6 +103,18 @@ ALTER DOMAIN app.website OWNER TO app;
 CREATE DOMAIN app.event AS text
 	CONSTRAINT event_check CHECK ((VALUE = ANY (ARRAY['log_in'::text, 'log_out'::text])));
 ALTER DOMAIN app.event OWNER TO app;
+CREATE DOMAIN app.media_type AS text
+	CONSTRAINT media_type_check CHECK ((char_length(VALUE) <= 40))
+	CONSTRAINT media_type_check1 CHECK ((VALUE ~ '^[a-z][a-z.+-]*/[a-z0-9][a-z0-9.+-]*$'::text));
+CREATE DOMAIN app.address AS text
+	CONSTRAINT address_check CHECK ((VALUE ~ '^[^@]+@[^@]+$'::text))
+	CONSTRAINT address_check1 CHECK ((VALUE !~ '[ \u0001-\u001f\u007f-\u009f]'::text));
+CREATE DOMAIN app.folder AS text
+	CONSTRAINT folder_check CHECK ((VALUE ~ '^[^ \u0009-\u000d\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]'::text))
+	CONSTRAINT folder_check1 CHECK ((VALUE ~ '[^ \u0009-\u000d\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]$'::text))
+	CONSTRAINT folder_check2 CHECK (((VALUE = 'INBOX'::text) OR (VALUE !~ '^[Ii][Nn][Bb][Oo][Xx]$'::text)));
+CREATE DOMAIN app.key_version AS smallint
+	CONSTRAINT key_version_check CHECK ((VALUE = ANY (ARRAY[1, 2])));
 CREATE TYPE app.follow_state AS ENUM (
     'Accepted',
     'ApprovalRequired'

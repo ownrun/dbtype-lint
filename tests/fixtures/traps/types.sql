@@ -31,3 +31,7 @@ CREATE DOMAIN app.json_only AS text CHECK (VALUE IN ('on', 'off'));
 CREATE DOMAIN app.as_number AS text CHECK (VALUE IN ('On'));
 CREATE DOMAIN app.two_styles AS text CHECK (VALUE IN ('on'));
 CREATE DOMAIN app.unclear AS text CHECK (VALUE IN ('a1_b'));
+CREATE DOMAIN app.wrong_side AS text CHECK (VALUE ~ '^[a-z]+:[a-z0-9]+$');
+CREATE DOMAIN app.other_spelling AS text
+  CHECK (VALUE ~ '^[!-~]([ -~]*[!-~])?$') CHECK (VALUE = 'Inbox' OR VALUE !~ '^[Ii][Nn][Bb][Oo][Xx]$');
+CREATE DOMAIN app.more_numbers AS smallint CHECK (VALUE IN (1, 2));
