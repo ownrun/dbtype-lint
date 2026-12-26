@@ -40,7 +40,7 @@ The exit code is 1 if there is a finding. Add `--verbose` to see the pairs that 
 After `actions/checkout`, on a runner with Rust, such as `ubuntu-latest`:
 
 ```yaml
-- uses: ownrun/dbtype-lint@v0.2.0
+- uses: ownrun/dbtype-lint@v0.3.0
   with:
     sql: db/types.sql
     rust: shop

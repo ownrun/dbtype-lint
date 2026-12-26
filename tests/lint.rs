@@ -206,3 +206,13 @@ fn known_columns_are_accepted_until_they_have_a_type() -> anyhow::Result<()> {
     assert!(!run("nowhere.txt")?.0);
     Ok(())
 }
+
+#[test]
+fn readme_names_this_version() {
+    let step = concat!(
+        "- uses: ownrun/dbtype-lint@v",
+        env!("CARGO_PKG_VERSION"),
+        "\n"
+    );
+    assert!(include_str!("../README.md").contains(step));
+}

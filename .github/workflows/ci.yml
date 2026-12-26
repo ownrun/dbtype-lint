@@ -33,3 +33,22 @@ jobs:
           sql: tests/fixtures/known/types.sql
           rust: tests/fixtures/known
           known: tests/fixtures/known/all.txt
+
+  # A new version in Cargo.toml becomes a release as soon as it is on main and the tests pass.
+  release:
+    if: github.event_name == 'push'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Release a new version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(awk -F'"' '/^version = / { print $2 }' Cargo.toml)
+          gh release view "v$version" ||
+            gh release create "v$version" --target "$GITHUB_SHA" --generate-notes --title "dbtype-lint $version"
