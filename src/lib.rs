@@ -1,6 +1,7 @@
 //! Compare SQL types with the Rust types of the same name: `space_name` and `SpaceName`.
 //! Reads only source files, both as syntax trees.
 
+pub mod amount;
 pub mod report;
 pub mod rule;
 pub mod rust;
@@ -10,16 +11,53 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use amount::Amounts;
 use anyhow::Context as _;
-use report::{Finding, Kind, Unreadable};
-use rule::{Rule, differences};
+use report::{Finding, Kind, Place, Unreadable};
+use rule::Rule;
+
+/// Which values a type accepts.
+#[derive(Debug, Clone)]
+pub enum Values {
+    Text(Rule),
+    Number(Amounts),
+    /// How many bytes.
+    Bytes(Amounts),
+}
+
+impl Values {
+    const fn kind(&self) -> &'static str {
+        match self {
+            Self::Text(_) => "a text",
+            Self::Number(_) => "a number",
+            Self::Bytes(_) => "bytes",
+        }
+    }
+
+    /// Every difference in words. Empty if both accept the same values.
+    fn differences(&self, rust: &Self) -> Vec<String> {
+        match (self, rust) {
+            (Self::Text(sql), Self::Text(rust)) => rule::differences(sql, rust),
+            (Self::Number(sql), Self::Number(rust)) => amount::differences("numbers", sql, rust),
+            (Self::Bytes(sql), Self::Bytes(rust)) => {
+                amount::differences("number of bytes", sql, rust)
+            }
+            _ => vec![format!(
+                "SQL holds {}, Rust holds {}",
+                self.kind(),
+                rust.kind()
+            )],
+        }
+    }
+}
 
 #[derive(Debug)]
 pub struct Report {
     /// Pairs of an SQL type and a Rust type with the same rule.
     pub matches: Vec<(String, String)>,
     pub findings: Vec<Finding>,
-    pub shared_checks: usize,
+    /// Rules that no type can hold, with their places. They are not compared.
+    pub left_out: Vec<(String, Place)>,
     pub sources: BTreeMap<PathBuf, String>,
 }
 
@@ -96,7 +134,7 @@ pub fn check(sql: &[PathBuf], rust: &[PathBuf]) -> anyhow::Result<Report> {
     Ok(Report {
         matches,
         findings,
-        shared_checks: schema.shared_checks,
+        left_out: left_out(&schema),
         sources,
     })
 }
@@ -143,11 +181,11 @@ fn compare(
         .iter()
         .filter(|ty| plain(&ty.name) == plain(name))
         .collect();
-    if partners.is_empty() && !schema.is_text(item) {
+    if partners.is_empty() && !schema.is_known(item) {
         return Default::default();
     }
-    let sql_rule = match schema.rule(item) {
-        Ok(rule) => rule,
+    let sql_values = match schema.values(item) {
+        Ok(values) => values,
         Err(err) => {
             let finding = not_checked(format!("cannot read the rule of the SQL type {name}"), err);
             return (Vec::new(), vec![finding]);
@@ -155,7 +193,11 @@ fn compare(
     };
     if partners.is_empty() {
         // A type without a rule is for free text. One that only others build on is not used itself.
-        let is_free = differences(&sql_rule, &Rule::any()).is_empty();
+        let is_free = match &sql_values {
+            Values::Text(rule) => rule::differences(rule, &Rule::any()).is_empty(),
+            // The built-in type is the only limit.
+            _ => item.checks.is_empty() && schema.base(item).is_none(),
+        };
         let is_base = schema
             .items
             .values()
@@ -177,15 +219,15 @@ fn compare(
     let mut matches = Vec::new();
     let mut findings = Vec::new();
     partners.into_iter().for_each(|ty| {
-        let rust_rule = match source.rule(ty) {
-            Ok(rule) => rule,
+        let rust_values = match source.values(ty) {
+            Ok(values) => values,
             Err(err) => {
                 let title = format!("cannot read the rule of the Rust type {}", ty.name);
                 findings.push(not_checked(title, err));
                 return;
             }
         };
-        let notes = differences(&sql_rule, &rust_rule);
+        let notes = sql_values.differences(&rust_values);
         if notes.is_empty() {
             matches.push((name.to_owned(), ty.name.clone()));
             return;
@@ -203,12 +245,32 @@ fn compare(
     (matches, findings)
 }
 
-/// Text columns that do not leave their rule to a type.
+/// Rules over several columns, and rules about values that cannot be compared, such as dates.
+fn left_out(schema: &sql::Schema) -> Vec<(String, Place)> {
+    let other = schema
+        .items
+        .iter()
+        .filter(|(_, item)| item.is_array || !schema.is_known(item))
+        .flat_map(|(name, item)| {
+            let what = if item.is_array {
+                "a list"
+            } else {
+                "this kind of value"
+            };
+            let rules = item.checks.iter();
+            rules.map(move |(_, place)| (format!("{name}: a rule about {what}"), place.clone()))
+        });
+    schema.left_out.iter().cloned().chain(other).collect()
+}
+
+/// Columns that do not leave their rule to a type. A text always needs one, a number or bytes only
+/// if there is a rule.
 fn unnamed(schema: &sql::Schema) -> Vec<Finding> {
     schema
         .items
         .iter()
-        .filter(|(_, item)| !item.is_type && !item.is_reference && schema.is_text(item))
+        .filter(|(_, item)| !item.is_type && !item.is_reference && schema.is_known(item))
+        .filter(|(_, item)| schema.is_text(item) || !(item.checks.is_empty() || item.is_array))
         .filter_map(|(name, item)| {
             let label = match (schema.base(item), &item.checks[..]) {
                 // For a list, the type is about its elements and the rule about their number.

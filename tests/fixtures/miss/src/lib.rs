@@ -41,3 +41,24 @@ impl TryFrom<&str> for Changing {
 pub struct Reader {
     file: File,
 }
+
+pub struct Version(u32);
+
+pub struct KeyBytes([u8; 32]);
+
+pub struct Label(String);
+
+impl Label {
+    pub fn new(s: &str) -> Result<Self, LabelError> {
+        Ok(Self(s.to_owned()))
+    }
+}
+
+/// Adds a rule that the linter does not read.
+pub struct Checked(i32);
+
+impl Checked {
+    pub fn new(value: i32) -> Option<Self> {
+        (value % 2 == 1).then_some(Self(value))
+    }
+}

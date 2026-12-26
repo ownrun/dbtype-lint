@@ -16,23 +16,50 @@ fn run(fixture: &str, sql: &str) -> anyhow::Result<(bool, String)> {
 }
 
 const MATCHES: &str = "\
+match: app.digest and Digest
+match: app.field_key and FieldKey
+match: app.message_id and MessageId
 match: app.mood and Mood
 match: app.order_code and OrderCode
+match: app.page_no and PageNo
+match: app.positive and Positive
 match: app.role and Role
 match: app.store_name and StoreName
 match: app.title and Title
-5 match, 0 differ, 0 missing, 0 unnamed, 0 not checked. 0 rules over several columns are left out.
+left out: app.items: a rule over starts, ends (PLACE)
+left out: app.items.ends: a rule about this kind of value (PLACE)
+left out: app.items.roles: a rule about a list (PLACE)
+10 match, 0 differ, 0 missing, 0 unnamed, 0 not checked. 3 rules are left out.
 ";
+
+/// Both files describe the same tables, with other line numbers.
+fn without_lines(output: &str) -> String {
+    let lines = output
+        .lines()
+        .map(|line| match line.rsplit_once(" (tests/") {
+            Some((start, _)) => format!("{start} (PLACE)\n"),
+            None => format!("{line}\n"),
+        });
+    lines.collect()
+}
 
 #[test]
 fn types_with_the_same_name_and_rule_match() -> anyhow::Result<()> {
-    assert_eq!(run("match", "types.sql")?, (true, MATCHES.to_owned()));
+    let (success, output) = run("match", "types.sql")?;
+    assert_eq!(
+        (success, without_lines(&output)),
+        (true, MATCHES.to_owned())
+    );
     Ok(())
 }
 
 #[test]
 fn the_output_of_pg_dump_can_be_read() -> anyhow::Result<()> {
-    assert_eq!(run("match", "dump.sql")?, (true, MATCHES.to_owned()));
+    let (success, output) = run("match", "dump.sql")?;
+    assert_eq!(
+        (success, without_lines(&output)),
+        (true, MATCHES.to_owned())
+    );
     Ok(())
 }
 
@@ -61,7 +88,20 @@ fn every_kind_of_miss_is_shown_with_its_place() -> anyhow::Result<()> {
         "cannot tell if this changes the text",
         "not checked: cannot read the rule of the Rust type Reader",
         "not checked: cannot read a change of a table",
-        "0 match, 2 differ, 1 missing, 3 unnamed, 4 not checked.",
+        "differ: app.version and Version accept different values",
+        "= numbers: SQL allows -1, 1 to 2147483647, Rust allows 0 to 4294967295",
+        "= example: only SQL accepts -1",
+        "= example: only Rust accepts 0",
+        "= number of bytes: SQL allows 16, 32, Rust allows 32",
+        "= SQL holds a number, Rust holds a text",
+        "missing: the SQL type app.amount has no Rust type",
+        "cannot read how this type checks its value",
+        "unnamed: app.items.stock needs a type of its own",
+        "unnamed: app.items.tags needs a type of its own",
+        "left out: app.items: a rule over starts, ends (tests/fixtures/miss/types.sql:",
+        "left out: app.items.starts: a rule about this kind of value",
+        "left out: app.items.tags: a rule about a list",
+        "0 match, 5 differ, 2 missing, 5 unnamed, 5 not checked. 3 rules are left out.",
     ];
     expected
         .iter()
