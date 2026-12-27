@@ -18,6 +18,7 @@ use anyhow::Context as _;
 use bytes::Bytes;
 use report::{Finding, Kind, Place, Unreadable};
 use rule::Rule;
+use rust::{Field, Held};
 
 /// Which values a type accepts.
 #[derive(Debug, Clone)]
@@ -28,6 +29,11 @@ pub enum Values {
 }
 
 impl Values {
+    /// Every ASCII text. In those, each character is one byte.
+    fn ascii() -> Self {
+        Self::Text(Rule::every(rule::Set::new([(0, 0x7f)])))
+    }
+
     const fn kind(&self) -> &'static str {
         match self {
             Self::Text(_) => "a text",
@@ -182,6 +188,14 @@ pub fn check(sql: &[PathBuf], rust: &[PathBuf], known: Option<&Path>) -> anyhow:
         .for_each(|(name, item)| pairs.compare(&schema, &source, name, item));
     findings.append(&mut pairs.findings);
     let mut unnamed = unnamed(&schema);
+    unnamed = unnamed
+        .into_iter()
+        .filter_map(|(name, finding)| {
+            let finding = pairs.compare_column(&schema, &source, &name, finding)?;
+            Some((name, finding))
+        })
+        .collect();
+    findings.append(&mut pairs.findings);
     let all = unnamed.len();
     if let Some(path) = known {
         let text =
@@ -284,6 +298,28 @@ impl Pairs {
         ty: &rust::RustType,
         reading: rust::Reading,
     ) {
+        let label = if item.is_type {
+            "the SQL type"
+        } else {
+            "the SQL column"
+        };
+        let differ = |notes: Vec<String>| Finding {
+            kind: Kind::Differ,
+            title: format!("{name} and {} accept different values", ty.name),
+            places: vec![
+                (item.place.clone(), label.to_owned()),
+                (ty.place.clone(), "the Rust type".to_owned()),
+            ],
+            notes,
+        };
+        // Types keep the older answer, which is only that they are not checked.
+        if let Some(rust) = reading.ascii.filter(|_| !item.is_type) {
+            let mut notes = sql_values.and(&Values::ascii()).differences(&rust);
+            if !notes.is_empty() {
+                notes.push("Rust counts bytes, so this is only about ASCII texts".to_owned());
+                return self.findings.push(differ(notes));
+            }
+        }
         if let Some(unread) = reading.unread {
             let Some(example) = sql_values.beyond_missing(&reading.values) else {
                 return self.partly.push(Partly {
@@ -294,9 +330,7 @@ impl Pairs {
             };
             let title = format!("cannot read the rule of the Rust type {}", ty.name);
             let mut finding = not_checked(title, unread);
-            finding
-                .places
-                .push((item.place.clone(), "the SQL type".to_owned()));
+            finding.places.push((item.place.clone(), label.to_owned()));
             finding.notes.push(format!(
                 "SQL refuses {example}, and no step that can be read refuses it in Rust"
             ));
@@ -306,15 +340,110 @@ impl Pairs {
         if notes.is_empty() {
             return self.matches.push((name.to_owned(), ty.name.clone()));
         }
-        self.findings.push(Finding {
-            kind: Kind::Differ,
-            title: format!("{name} and {} accept different values", ty.name),
-            places: vec![
-                (item.place.clone(), "the SQL type".to_owned()),
-                (ty.place.clone(), "the Rust type".to_owned()),
-            ],
-            notes,
+        self.findings.push(differ(notes));
+    }
+
+    /// Compare a column that has a rule of its own with the type of the field that holds it. The
+    /// result is what is left to say about the column if there is nothing to compare.
+    fn compare_column(
+        &mut self,
+        schema: &sql::Schema,
+        source: &rust::Crate,
+        name: &str,
+        unnamed: Finding,
+    ) -> Option<Finding> {
+        let item = schema.items.get(name)?;
+        let (table, column) = name.rsplit_once('.')?;
+        let fields = source.fields(table, column);
+        let Some(first) = fields.first().filter(|_| !item.checks.is_empty()) else {
+            return Some(unnamed);
+        };
+        let places = || {
+            let labels = fields.iter().map(|field| match field.held {
+                Held::Type(ty) => format!("{} holds {}", field.name, ty.name),
+                Held::Plain => format!("{} has a type without a rule", field.name),
+                Held::Unclear(why) => why.to_owned(),
+            });
+            fields.iter().map(|field| field.place.clone()).zip(labels)
+        };
+        let refuse = |why: &str| {
+            let place = (item.place.clone(), "the SQL column".to_owned());
+            Some(Finding {
+                kind: Kind::NotChecked,
+                title: format!("cannot compare {name}: {why}"),
+                places: std::iter::once(place).chain(places()).collect(),
+                notes: Vec::new(),
+            })
+        };
+        let is_same = |field: &Field<'_>| match (field.held, first.held) {
+            (Held::Type(one), Held::Type(other)) => std::ptr::eq(one, other),
+            (Held::Plain, Held::Plain) => true,
+            _ => false,
+        };
+        if fields.len() > 1 && !fields.iter().all(is_same) {
+            return refuse("several structs could hold it, and they do not agree");
+        }
+        let ty = match first.held {
+            Held::Type(ty) => ty,
+            Held::Unclear(_) => return refuse("the type of its field is unclear"),
+            Held::Plain => {
+                return Some(Finding {
+                    places: unnamed.places.into_iter().chain(places()).collect(),
+                    ..unnamed
+                });
+            }
+        };
+        // Such as `old.users` next to `app.users`.
+        let is_shared = schema.items.keys().any(|other| {
+            other.rsplit_once('.').is_some_and(|(other, name)| {
+                let others = || source.fields(other, column);
+                name == column
+                    && other != table
+                    && others().iter().any(|other| other.place == first.place)
+            })
         });
+        if is_shared {
+            return refuse("its struct could belong to several tables");
+        }
+        let sql_values = match schema.values(item) {
+            Ok(values) => values,
+            Err(err) => {
+                let title = format!("cannot compare {name}: cannot read its rule");
+                return Some(not_checked(title, err));
+            }
+        };
+        let unread = format!("cannot compare {name}: cannot read the rule of {}", ty.name);
+        let reading = match source.values(ty) {
+            Ok(reading) => reading,
+            Err(err) => {
+                let mut finding = not_checked(unread, err);
+                finding
+                    .places
+                    .push((item.place.clone(), "the SQL column".to_owned()));
+                finding.places.extend(places());
+                return Some(finding);
+            }
+        };
+        if sql_values.kind() != reading.values.kind() {
+            // Other code turns one into the other.
+            return refuse(&sql_values.differences(&reading.values).join(", "));
+        }
+        let mut own = Self::default();
+        own.compare_pair((name, item), &sql_values, ty, reading);
+        own.findings
+            .iter_mut()
+            .for_each(|finding| finding.places.extend(places()));
+        self.matches.append(&mut own.matches);
+        self.partly.append(&mut own.partly);
+        let (refused, found) = own
+            .findings
+            .into_iter()
+            .partition::<Vec<_>, _>(|finding| finding.kind == Kind::NotChecked);
+        self.findings.extend(found);
+        refused.into_iter().next().map(|finding| Finding {
+            title: unread,
+            ..finding
+        })
     }
 }
 

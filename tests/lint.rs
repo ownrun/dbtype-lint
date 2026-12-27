@@ -205,8 +205,104 @@ fn known_columns_are_accepted_until_they_have_a_type() -> anyhow::Result<()> {
         .iter()
         .for_each(|text| assert!(output.contains(text), "{text}\n---\n{output}"));
 
+    // A column that cannot be compared has no type either.
+    let output = Command::new(env!("CARGO_BIN_EXE_dbtype-lint"))
+        .current_dir(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/unclear"
+        ))
+        .args([
+            "--sql",
+            "types.sql",
+            "--rust",
+            "src",
+            "--known",
+            "known.txt",
+        ])
+        .output()?;
+    let output = String::from_utf8(output.stdout)?;
+    assert!(output.contains("10 not checked, 0 left out, 1 known, 0 outdated"));
+
     // A missing list must not pass.
     assert!(!run("nowhere.txt")?.0);
+    Ok(())
+}
+
+/// The rule is on the column, and the type is the one of the field that holds it.
+#[test]
+fn a_column_is_compared_with_the_type_of_its_field() -> anyhow::Result<()> {
+    let (success, output) = run("columns", "types.sql")?;
+    assert!(!success);
+    let expected = [
+        "differ: users.username and Username accept different values",
+        "= longest text: SQL allows 20, Rust allows 30",
+        "differ: users.status and Status accept different values",
+        "= value: only Rust has `deleted`",
+        "= Rust counts bytes, so this is only about ASCII texts",
+        "0 match, 0 partly, 2 differ, 0 missing, 0 unnamed, 0 not checked, 0 left out",
+    ];
+    expected
+        .iter()
+        .for_each(|text| assert!(output.contains(text), "{text}\n---\n{output}"));
+    Ok(())
+}
+
+#[test]
+fn fields_are_found_by_the_names_that_sqlx_and_diesel_give() -> anyhow::Result<()> {
+    let (success, output) = run("shapes", "types.sql")?;
+    let expected = "\
+match: app.boxes.state and Switch
+match: app.categories.kind and Switch
+match: app.categories.state and Switch
+match: app.categories.type and Switch
+match: app.log_entries.level and Switch
+match: app.log_entries.state and Switch
+match: app.old_logs.state and Switch
+partly: app.categories.short_name accepts all that ShortName accepts, maybe more: this counts bytes, SQL counts characters (PLACE)
+partly: app.words.word accepts all that WordText accepts, maybe more: this counts bytes, SQL counts characters (PLACE)
+7 match, 2 partly, 0 differ, 0 missing, 0 unnamed, 0 not checked, 0 left out
+";
+    assert_eq!(
+        (success, without_lines(&output)),
+        (true, expected.to_owned())
+    );
+    Ok(())
+}
+
+/// Every rule in these files differs from a type that is easy to take for its partner.
+#[test]
+fn unclear_fields_are_not_compared() -> anyhow::Result<()> {
+    let (success, output) = run("unclear", "types.sql")?;
+    assert!(!success);
+    let agree = "several structs could hold it, and they do not agree";
+    let unclear = "the type of its field is unclear";
+    let shared = "its struct could belong to several tables";
+    let expected = [
+        ("app.accounts.state", agree),
+        ("app.badges.state", unclear),
+        ("app.cards.level", unclear),
+        ("app.drafts.other", unclear),
+        ("app.drafts.state", unclear),
+        ("app.events.state", shared),
+        ("app.files.state", unclear),
+        ("app.games.state", "SQL holds a number, Rust holds a text"),
+        ("old.events.state", shared),
+    ];
+    let compared = expected.map(|(name, why)| format!("not checked: cannot compare {name}: {why}"));
+    let others = [
+        "not checked: cannot compare app.keys.state: cannot read its rule",
+        "not checked: cannot compare app.links.state: cannot read its rule",
+        "Job.state has a type without a rule",
+        "the database gets another type than the one of this field",
+        "no single type of this name is in these files",
+        "the type of this field writes its texts with code of its own",
+        "0 match, 0 partly, 0 differ, 0 missing, 5 unnamed, 11 not checked, 0 left out",
+    ];
+    compared
+        .iter()
+        .map(String::as_str)
+        .chain(others)
+        .for_each(|text| assert!(output.contains(text), "{text}\n---\n{output}"));
     Ok(())
 }
 
