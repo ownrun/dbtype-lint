@@ -46,6 +46,26 @@ pub struct Version(u32);
 
 pub struct KeyBytes([u8; 32]);
 
+#[nutype(validate(with = check_marked, error = MarkedError))]
+pub struct Marked(Vec<u8>);
+
+fn check_marked(bytes: &[u8]) -> Result<(), MarkedError> {
+    if !(bytes.first() == Some(&3)) {
+        return Err(MarkedError);
+    }
+    Ok(())
+}
+
+#[nutype(validate(with = check_long_or_marked, error = MarkedError))]
+pub struct LongOrMarked(Vec<u8>);
+
+fn check_long_or_marked(bytes: &[u8]) -> Result<(), MarkedError> {
+    if bytes.first() != Some(&2) && bytes.len() < 9 {
+        return Err(MarkedError);
+    }
+    Ok(())
+}
+
 pub struct Label(String);
 
 impl Label {

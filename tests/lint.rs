@@ -35,6 +35,7 @@ match: app.percent and Percent
 match: app.plain_name and PlainName
 match: app.positive and Positive
 match: app.role and Role
+match: app.sealed and Sealed
 match: app.sku and Sku
 match: app.sort_type and SortType
 match: app.store_name and StoreName
@@ -44,7 +45,7 @@ partly: app.website accepts all that Website accepts, maybe more: cannot find on
 left out: app.items: a rule over starts, ends (PLACE)
 left out: app.items.ends: a rule about this kind of value (PLACE)
 left out: app.items.roles: a rule about a list (PLACE)
-23 match, 2 partly, 0 differ, 0 missing, 0 unnamed, 0 not checked, 3 left out
+24 match, 2 partly, 0 differ, 0 missing, 0 unnamed, 0 not checked, 3 left out
 ";
 
 /// Both files describe the same tables, with other line numbers.
@@ -108,6 +109,8 @@ fn every_kind_of_miss_is_shown_with_its_place() -> anyhow::Result<()> {
         "= example: only SQL accepts -1",
         "= example: only Rust accepts 0",
         "= number of bytes: SQL allows 16, 32, Rust allows 32",
+        "= first byte: SQL allows 2, Rust allows 3",
+        "= example: only Rust accepts 10 bytes, the first is 0",
         "= SQL holds a number, Rust holds a text",
         "missing: the SQL type app.amount has no Rust type",
         "cannot read this condition",
@@ -116,7 +119,7 @@ fn every_kind_of_miss_is_shown_with_its_place() -> anyhow::Result<()> {
         "left out: app.items: a rule over starts, ends (tests/fixtures/miss/types.sql:",
         "left out: app.items.starts: a rule about this kind of value",
         "left out: app.items.tags: a rule about a list",
-        "0 match, 0 partly, 5 differ, 2 missing, 4 unnamed, 5 not checked, 3 left out",
+        "0 match, 0 partly, 7 differ, 2 missing, 4 unnamed, 5 not checked, 3 left out",
     ];
     expected
         .iter()

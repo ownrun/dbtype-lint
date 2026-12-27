@@ -19,6 +19,7 @@ use syn::{
 
 use crate::Values;
 use crate::amount::Amounts;
+use crate::bytes::Bytes;
 use crate::pattern::Pattern;
 use crate::report::{Finding, Kind, Place, Unreadable};
 use crate::rule::{Rule, Set};
@@ -361,12 +362,14 @@ impl Crate {
         if let Type::Array(array) = ty
             && array.elem.to_token_stream().to_string() == "u8"
         {
-            let reader = Reader::new(self, owner, path, Values::Bytes(Amounts::from(0)));
-            return all(Values::Bytes(Amounts::one(reader.amount(&array.len)?)));
+            let reader = Reader::new(self, owner, path, Values::Bytes(Bytes::any()));
+            return all(Values::Bytes(Bytes::length(&Amounts::one(
+                reader.amount(&array.len)?,
+            ))));
         }
         let name = ty.to_token_stream().to_string().replace(' ', "");
         if name == "Vec<u8>" || name == "[u8]" {
-            return all(Values::Bytes(Amounts::from(0)));
+            return all(Values::Bytes(Bytes::any()));
         }
         const TEXTS: &[&str] = &[
             "str",
@@ -1757,8 +1760,30 @@ impl<'a> Reader<'a> {
         }
         match self.values {
             Values::Text(_) => self.text_condition(expr, answer).map(Values::Text),
-            _ => self.refuse(expr.span(), "cannot read this condition"),
+            Values::Bytes(_) => self.first_byte(expr, answer).map(Values::Bytes),
+            Values::Number(_) => self.refuse(expr.span(), "cannot read this condition"),
         }
+    }
+
+    /// `bytes.first() == Some(&2)`
+    fn first_byte(&self, expr: &Expr, answer: bool) -> Result<Bytes, Unreadable> {
+        let is_first = |expr: &Expr| {
+            matches!(expr, Expr::MethodCall(call)
+                if call.method == "first" && call.args.is_empty() && self.is_value(&call.receiver))
+        };
+        if let Expr::Binary(binary) = expr
+            && let BinOp::Eq(_) | BinOp::Ne(_) = binary.op
+            && is_first(&binary.left)
+            && let Expr::Call(some) = &*binary.right
+            && some.func.to_token_stream().to_string() == "Some"
+            && let Some(Expr::Reference(byte)) = some.args.first()
+        {
+            let byte = u8::try_from(self.amount(&byte.expr)?)
+                .or_else(|_large| self.refuse(expr.span(), "expected one byte"))?;
+            let is_equal = matches!(binary.op, BinOp::Eq(_));
+            return Ok(Bytes::starts_with(byte, is_equal == answer));
+        }
+        self.refuse(expr.span(), "cannot read this condition")
     }
 
     /// A comparison of a number, or of the length of a text or of bytes.
@@ -1810,7 +1835,7 @@ impl<'a> Reader<'a> {
         };
         Some(match &self.values {
             Values::Number(_) => Ok(Values::Number(amounts)),
-            Values::Bytes(_) => Ok(Values::Bytes(amounts)),
+            Values::Bytes(_) => Ok(Values::Bytes(Bytes::length(&amounts))),
             Values::Text(_) => {
                 let rule = Rule::lengths(&amounts);
                 if !self.is_byte_length(strip(subject)) {

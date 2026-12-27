@@ -2,6 +2,7 @@
 //! Reads only source files, both as syntax trees.
 
 pub mod amount;
+pub mod bytes;
 pub mod pattern;
 pub mod report;
 pub mod rule;
@@ -14,6 +15,7 @@ use std::sync::Arc;
 
 use amount::Amounts;
 use anyhow::Context as _;
+use bytes::Bytes;
 use report::{Finding, Kind, Place, Unreadable};
 use rule::Rule;
 
@@ -22,8 +24,7 @@ use rule::Rule;
 pub enum Values {
     Text(Rule),
     Number(Amounts),
-    /// How many bytes.
-    Bytes(Amounts),
+    Bytes(Bytes),
 }
 
 impl Values {
@@ -40,7 +41,7 @@ impl Values {
         match self {
             Self::Text(_) => Self::Text(Rule::any()),
             Self::Number(_) => Self::Number(Amounts::from(i128::MIN)),
-            Self::Bytes(_) => Self::Bytes(Amounts::from(0)),
+            Self::Bytes(_) => Self::Bytes(Bytes::any()),
         }
     }
 
@@ -72,7 +73,7 @@ impl Values {
         match (self, other) {
             (Self::Text(a), Self::Text(b)) => rule::beyond(b, a).map(|text| rule::quoted(&text)),
             (Self::Number(a), Self::Number(b)) => b.beyond(a).map(|number| number.to_string()),
-            (Self::Bytes(a), Self::Bytes(b)) => b.beyond(a).map(|count| format!("{count} bytes")),
+            (Self::Bytes(a), Self::Bytes(b)) => b.beyond(a),
             _ => Some(other.kind().to_owned()),
         }
     }
@@ -82,9 +83,7 @@ impl Values {
         match (self, rust) {
             (Self::Text(sql), Self::Text(rust)) => rule::differences(sql, rust),
             (Self::Number(sql), Self::Number(rust)) => amount::differences("numbers", sql, rust),
-            (Self::Bytes(sql), Self::Bytes(rust)) => {
-                amount::differences("number of bytes", sql, rust)
-            }
+            (Self::Bytes(sql), Self::Bytes(rust)) => bytes::differences(sql, rust),
             _ => vec![format!(
                 "SQL holds {}, Rust holds {}",
                 self.kind(),
