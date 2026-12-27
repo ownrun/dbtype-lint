@@ -221,7 +221,7 @@ fn known_columns_are_accepted_until_they_have_a_type() -> anyhow::Result<()> {
         ])
         .output()?;
     let output = String::from_utf8(output.stdout)?;
-    assert!(output.contains("10 not checked, 0 left out, 1 known, 0 outdated"));
+    assert!(output.contains("11 not checked, 0 left out, 1 known, 0 outdated"));
 
     // A missing list must not pass.
     assert!(!run("nowhere.txt")?.0);
@@ -286,6 +286,7 @@ fn unclear_fields_are_not_compared() -> anyhow::Result<()> {
         ("app.events.state", shared),
         ("app.files.state", unclear),
         ("app.games.state", "SQL holds a number, Rust holds a text"),
+        ("app.orders.phase", unclear),
         ("old.events.state", shared),
     ];
     let compared = expected.map(|(name, why)| format!("not checked: cannot compare {name}: {why}"));
@@ -296,7 +297,7 @@ fn unclear_fields_are_not_compared() -> anyhow::Result<()> {
         "the database gets another type than the one of this field",
         "no single type of this name is in these files",
         "the type of this field writes its texts with code of its own",
-        "0 match, 0 partly, 0 differ, 0 missing, 5 unnamed, 11 not checked, 0 left out",
+        "0 match, 0 partly, 0 differ, 0 missing, 5 unnamed, 12 not checked, 0 left out",
     ];
     compared
         .iter()

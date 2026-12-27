@@ -580,10 +580,21 @@ impl Crate {
             words.any(|words| !words.iter().any(|word| word == "as_str"))
         };
         let by_hand = ["ToSql::to_sql", "Encode::encode", "Encode::encode_by_ref"];
-        if matches!(ty.definition, Definition::Enum(_)) && by_hand.into_iter().any(writes) {
-            return Held::Unclear("the type of this field writes its texts with code of its own");
+        // `diesel(sql_type = Text)` names no texts, only `DbEnum` does.
+        let is_unnamed = |item: &ItemEnum| {
+            let attributes = metas(&item.attrs).into_iter();
+            let words: Vec<_> = attributes
+                .flat_map(|meta| flat(meta.to_token_stream()))
+                .collect();
+            let has = |wanted: &str| words.iter().any(|word| word == wanted);
+            has("sql_type") && !has("DbEnum")
+        };
+        match &ty.definition {
+            Definition::Enum(item) if is_unnamed(item) || by_hand.into_iter().any(writes) => {
+                Held::Unclear("the type of this field writes its texts with code of its own")
+            }
+            _ => Held::Type(ty),
         }
-        Held::Type(ty)
     }
 
     /// What the functions accept that make a value of the type.

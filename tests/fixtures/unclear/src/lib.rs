@@ -97,3 +97,33 @@ pub struct Map {
 pub struct Note {
     pub state: Switch,
 }
+
+/// `diesel(sql_type)` names no variant. The texts are those of `as_str`, which is hard to read here.
+#[derive(AsExpression, FromSqlRow)]
+#[diesel(sql_type = Text)]
+pub enum Phase {
+    Queued,
+    Done,
+    Unknown,
+}
+
+impl Phase {
+    pub fn as_str(&self) -> &str {
+        use Phase::*;
+        match self {
+            Queued => "queued",
+            Done => "done",
+            Unknown => "*unknown*",
+        }
+    }
+}
+
+impl ToSql<Text, Pg> for Phase {
+    fn to_sql<'b>(&'b self, out: &mut Output<'b, '_, Pg>) -> serialize::Result {
+        <str as ToSql<Text, Pg>>::to_sql(self.as_str(), &mut out.reborrow())
+    }
+}
+
+pub struct Order {
+    pub phase: Phase,
+}
