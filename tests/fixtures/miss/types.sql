@@ -6,6 +6,9 @@ CREATE DOMAIN app.changing AS text CHECK (VALUE <> '');
 CREATE DOMAIN app.reader AS text CHECK (VALUE <> '');
 CREATE DOMAIN app.version AS integer CHECK (VALUE = -1 OR VALUE >= 1);
 CREATE DOMAIN app.key_bytes AS bytea CHECK (octet_length(VALUE) IN (16, 32));
+CREATE DOMAIN app.marked AS bytea CHECK (substring(VALUE FROM 1 FOR 1) = '\x02');
+CREATE DOMAIN app.long_or_marked AS bytea
+  CHECK (substring(VALUE FROM 1 FOR 1) = '\x02' OR octet_length(VALUE) = 9);
 CREATE DOMAIN app.amount AS bigint CHECK (VALUE > 0);
 CREATE DOMAIN app.label AS integer CHECK (VALUE > 0);
 CREATE DOMAIN app.checked AS integer CHECK (VALUE > 0);

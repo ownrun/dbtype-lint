@@ -25,6 +25,10 @@ CREATE DOMAIN app.digest AS bytea
 
 ALTER DOMAIN app.digest OWNER TO app;
 
+CREATE DOMAIN app.sealed AS bytea
+	CONSTRAINT sealed_check CHECK ((octet_length(VALUE) >= 9))
+	CONSTRAINT sealed_check1 CHECK ((SUBSTRING(VALUE FROM 1 FOR 1) = '\x02'::bytea));
+
 CREATE DOMAIN app.free_text AS text;
 
 ALTER DOMAIN app.free_text OWNER TO app;

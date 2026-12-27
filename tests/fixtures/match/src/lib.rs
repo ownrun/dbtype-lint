@@ -97,6 +97,20 @@ impl Digest {
     const LENGTH: usize = 32;
 }
 
+#[nutype(validate(with = Sealed::validate, error = SealedError))]
+pub struct Sealed(Vec<u8>);
+
+impl Sealed {
+    const FORMAT: u8 = 2;
+
+    fn validate(bytes: &[u8]) -> Result<(), SealedError> {
+        if bytes.len() < 9 || bytes.first() != Some(&Self::FORMAT) {
+            return Err(SealedError);
+        }
+        Ok(())
+    }
+}
+
 #[nutype(validate(with = FieldKey::validate, error = FieldKeyError))]
 pub struct FieldKey(String);
 

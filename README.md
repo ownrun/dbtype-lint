@@ -40,7 +40,7 @@ The exit code is 1 if there is a finding. Add `--verbose` to see the pairs that 
 After `actions/checkout`, on a runner with Rust, such as `ubuntu-latest`:
 
 ```yaml
-- uses: ownrun/dbtype-lint@v0.3.0
+- uses: ownrun/dbtype-lint@v0.4.0
   with:
     sql: db/types.sql
     rust: shop
@@ -88,8 +88,8 @@ is checked elsewhere.
 ## What it reads
 
 - **SQL:** `CREATE DOMAIN`, also on top of other domains, `CREATE TYPE ... AS ENUM`, `varchar(n)`,
-  whole numbers, `bytea` and the columns of tables. Rules can use lengths, limits, lists of values,
-  `btrim`, `lower`, `LIKE`, patterns, `AND` and `OR`.
+  whole numbers, `bytea` and the columns of tables. Rules can use lengths, limits, lists of values, the
+  first byte, `btrim`, `lower`, `LIKE`, patterns, `AND` and `OR`.
 - **Rust enums:** the texts come from `sqlx` or
   [diesel-derive-enum](https://docs.rs/diesel-derive-enum), also inside of `cfg_attr`. Without them,
   `as_str`, `strum` and `serde` have to agree. `serde` alone is `not checked`, because it shows what

@@ -20,6 +20,7 @@ CREATE DOMAIN app.positive AS bigint CHECK (VALUE > 0);
 CREATE DOMAIN app.page_no AS integer CHECK (VALUE BETWEEN -1 AND 100);
 CREATE DOMAIN app.message_id AS bigint CHECK (VALUE >= 1 AND VALUE <= 4294967295);
 CREATE DOMAIN app.digest AS bytea CHECK (octet_length(VALUE) = 32);
+CREATE DOMAIN app.sealed AS bytea CHECK (octet_length(VALUE) >= 9) CHECK (substring(VALUE FROM 1 FOR 1) = '\x02');
 
 CREATE TABLE app.items (
   code app.order_code NOT NULL,

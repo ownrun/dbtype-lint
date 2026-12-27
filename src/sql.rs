@@ -18,6 +18,7 @@ use sqlparser::tokenizer::{Span, Token, TokenWithSpan, Tokenizer};
 
 use crate::Values;
 use crate::amount::Amounts;
+use crate::bytes::Bytes;
 use crate::pattern::{Pattern, character};
 use crate::report::{Finding, Kind, Place, Unreadable};
 use crate::rule::{Rule, Set};
@@ -440,10 +441,7 @@ impl Schema {
                     Values::Number(amounts) => {
                         Values::Number(amounts.and(&reader.amounts(check, &["value"])?))
                     }
-                    Values::Bytes(amounts) => {
-                        let length = ["octet_length(value)", "length(value)"];
-                        Values::Bytes(amounts.and(&reader.amounts(check, &length)?))
-                    }
+                    Values::Bytes(bytes) => Values::Bytes(bytes.and(&reader.bytes(check)?)),
                 })
             })?;
         match (ascii_only.into_inner(), &values) {
@@ -507,7 +505,7 @@ fn value_type(data_type: &DataType) -> (ValueType, bool) {
             number(i32::MIN.into(), i32::MAX.into())
         }
         DataType::BigInt(_) | DataType::Int8(_) => number(i64::MIN, i64::MAX),
-        DataType::Bytea => ValueType::Known(Values::Bytes(Amounts::from(0))),
+        DataType::Bytea => ValueType::Known(Values::Bytes(Bytes::any())),
         DataType::Char(_) | DataType::Character(_) => {
             ValueType::OddText("char(n) ignores spaces at the end, use text or varchar")
         }
@@ -595,6 +593,70 @@ impl Reader<'_> {
         plain.parse().or_else(|_not_a_number| {
             self.refuse(expr, format!("expected a whole number, found {expr}"))
         })
+    }
+
+    /// The byte in `'\x02'`.
+    fn byte(&self, expr: &Expr) -> Result<u8, Unreadable> {
+        let plain = match expr {
+            Expr::Nested(inner)
+            | Expr::Cast {
+                expr: inner,
+                data_type: DataType::Bytea,
+                ..
+            } => return self.byte(inner),
+            other => self.text(other)?,
+        };
+        match plain.strip_prefix("\\x").map(str::as_bytes) {
+            Some([_, _]) => u8::from_str_radix(&plain[2..], 16).ok(),
+            _ => None,
+        }
+        .map_or_else(
+            || self.refuse(expr, "expected one byte, such as '\\x02'"),
+            Ok,
+        )
+    }
+
+    /// Read a rule about the length or the first byte.
+    fn bytes(&self, expr: &Expr) -> Result<Bytes, Unreadable> {
+        use BinaryOperator as Op;
+        // The last two are the same function without the words of the standard.
+        let is_first = |expr: &Expr| {
+            [
+                "substring(value from 1 for 1)",
+                "substring(value, 1, 1)",
+                "substr(value, 1, 1)",
+            ]
+            .iter()
+            .any(|form| self.is(expr, form))
+        };
+        match expr {
+            Expr::Nested(inner) => self.bytes(inner),
+            Expr::BinaryOp {
+                left,
+                op: Op::And,
+                right,
+            } => Ok(self.bytes(left)?.and(&self.bytes(right)?)),
+            // A missing value has no bytes. The rule is about the others.
+            Expr::BinaryOp {
+                left,
+                op: Op::Or,
+                right,
+            } if self.is(left, "valueisnull") => self.bytes(right),
+            Expr::BinaryOp {
+                left,
+                op: Op::Or,
+                right,
+            } => Ok(self.bytes(left)?.or(&self.bytes(right)?)),
+            Expr::BinaryOp {
+                left,
+                op: op @ (Op::Eq | Op::NotEq),
+                right,
+            } if is_first(left) => Ok(Bytes::starts_with(self.byte(right)?, *op == Op::Eq)),
+            _ => {
+                let length = ["octet_length(value)", "length(value)"];
+                Ok(Bytes::length(&self.amounts(expr, &length)?))
+            }
+        }
     }
 
     /// Read a rule about a number, or about a length in bytes.
