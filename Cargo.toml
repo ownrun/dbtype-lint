@@ -4,7 +4,7 @@ version = "0.4.0"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/ownrun/dbtype-lint"
-description = "Checks that PostgreSQL types and the Rust types of the same name accept the same values"
+description = "Checks that PostgreSQL types and columns accept the same values as their Rust types"
 publish = false
 
 [dependencies]

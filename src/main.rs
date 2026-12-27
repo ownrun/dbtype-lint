@@ -6,7 +6,7 @@ use clap::Parser;
 use dbtype_lint::check;
 use dbtype_lint::report::{Kind, Printer};
 
-/// Check that SQL types and the Rust types of the same name accept the same values.
+/// Check that SQL types and columns accept the same values as their Rust types.
 #[derive(Debug, Parser)]
 #[command(version)]
 struct Arguments {
@@ -19,7 +19,7 @@ struct Arguments {
     #[arg(long, required = true, num_args = 1..)]
     rust: Vec<PathBuf>,
 
-    /// A file with columns that may go without a type for now, one on each line, such as
+    /// A file with columns that may go without a type or a comparison for now, one on each line, such as
     /// `shop.orders.note`. Lines that are not needed anymore are errors.
     #[arg(long)]
     known: Option<PathBuf>,

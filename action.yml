@@ -11,7 +11,7 @@ inputs:
     description: Rust crates, folders or files, with spaces between them
     required: true
   known:
-    description: A file with columns that may go without a type for now, one on each line
+    description: A file with columns that may go without a type or a comparison for now, one on each line
 runs:
   using: composite
   steps:

@@ -50,10 +50,12 @@ Both take several paths, with spaces between them.
 
 ### Start with an old project
 
-An old project can have many columns without a type. Put them in a file, and only new ones fail:
+An old project can have many columns without a type, or with one that cannot be compared. Put them in
+a file, and only new ones fail:
 
 ```sh
-dbtype-lint --sql db/types.sql --rust shop | sed -n 's/^unnamed: \([^ ]*\) .*/\1/p' > db/known.txt
+dbtype-lint --sql db/types.sql --rust shop |
+  sed -nE 's/^(unnamed:|not checked: cannot compare) ([^ :]*).*/\2/p' > db/known.txt
 dbtype-lint --sql db/types.sql --rust shop --known db/known.txt
 ```
 
@@ -67,11 +69,11 @@ not count.
 
 | Finding | Meaning |
 | --- | --- |
-| `differ` | The two types accept different values, or a `DEFAULT` breaks its own rule |
+| `differ` | The two sides accept different values, or a `DEFAULT` breaks its own rule |
 | `missing` | An SQL type has a rule, but no Rust type has its name |
-| `unnamed` | A column has a rule of its own instead of a type, or it is a text without a type |
+| `unnamed` | A column has a rule of its own that no Rust type repeats, or it is a text without a type |
 | `outdated` | The file for `--known` has a line that is not needed anymore |
-| `not checked` | The linter cannot read a rule. It never guesses |
+| `not checked` | The linter cannot read a rule, or cannot tell which field holds a column. It never guesses |
 
 Two more kinds of lines are not errors:
 
@@ -84,6 +86,48 @@ Two more kinds of lines are not errors:
 For a column that takes any text, use a type without a rule: `CREATE DOMAIN shop.note AS text`.
 It needs no Rust type. Columns with a foreign key are left out, because they repeat a value that
 is checked elsewhere.
+
+## Columns match by field
+
+A column with a `CHECK` of its own is compared with the type of the struct field that holds it:
+`users.username` with `User.username`, and so with `Username`.
+
+```
+differ: users.status and Status accept different values
+ --> db/schema.sql:4:3
+  |
+4 |   status text NOT NULL CHECK (status IN ('active', 'banned'))
+  |   ^^^^^^ the SQL column
+  --> shop/src/user.rs:12:10
+   |
+12 | pub enum Status {
+   |          ^^^^^^ the Rust type
+ --> shop/src/user.rs:6:9
+  |
+6 |     pub status: Status,
+  |         ^^^^^^ User.status holds Status
+  = value: only Rust has `deleted`
+  = example: only Rust accepts "deleted"
+```
+
+- **The struct** has the name of the table or its singular, such as `User` for `users`, or
+  `diesel(table_name = users)`. If Diesel names the table, other structs do not count.
+- **The field** has the name of the column, or gives it with `sqlx(rename)` or
+  `diesel(column_name)`. `Option` does not count.
+
+The column is `not checked`, with the reason, if it is unclear what to compare:
+
+- Several structs fit and their types are not the same, or one struct fits several tables.
+- The type of the field is not in the files, or several types have its name.
+- Diesel stores another type (`serialize_as`, `deserialize_as`), or an enum writes its texts with
+  code of its own, such as `ToSql`.
+
+If there is no such field, or its type has no rule, such as `String`, the column stays `unnamed`.
+`--known` accepts both `unnamed` and `not checked` columns, but not those that differ.
+
+A Rust check with `len()` counts bytes, and SQL counts characters. For ASCII texts that is the same,
+so a column is compared for those, and the finding says so. A length such as `varchar(20)` alone,
+without a `CHECK`, is not compared.
 
 ## What it reads
 
@@ -105,7 +149,8 @@ its check. The linter says so.
 
 ## Which projects it suits
 
-It suits projects that give their SQL types names, and use the same names in Rust. In other projects:
+It suits projects that give their SQL types names, and use the same names in Rust, and projects with
+a `CHECK` on the column and a Rust type in the field. In other projects:
 
 - **Plain `text` columns:** each one is reported as `unnamed`, so expect a long list at first. `--known`
   accepts the old ones.

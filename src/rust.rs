@@ -12,17 +12,17 @@ use syn::parse::Parser as _;
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned as _;
 use syn::{
-    Attribute, BinOp, Block, Expr, ExprCall, ExprMethodCall, FnArg, ImplItem, Item, ItemEnum,
-    ItemStruct, Lit, Meta, Pat, Path as SynPath, RangeLimits, Signature, Stmt, Token, Type, UnOp,
-    Visibility,
+    Attribute, BinOp, Block, Expr, ExprCall, ExprMethodCall, FnArg, GenericArgument, ImplItem,
+    Item, ItemEnum, ItemStruct, Lit, Meta, Pat, Path as SynPath, PathArguments, RangeLimits,
+    Signature, Stmt, Token, Type, UnOp, Visibility,
 };
 
-use crate::Values;
 use crate::amount::Amounts;
 use crate::bytes::Bytes;
 use crate::pattern::Pattern;
 use crate::report::{Finding, Kind, Place, Unreadable};
 use crate::rule::{Rule, Set};
+use crate::{Values, plain};
 
 type FilePath = Arc<Path>;
 
@@ -55,6 +55,141 @@ pub struct Reading {
     pub values: Values,
     /// A step that the linter cannot read. The type accepts no more than `values`, maybe less.
     pub unread: Option<Unreadable>,
+    /// Exactly the ASCII texts that the type accepts, if all that is unread is a length in bytes.
+    pub ascii: Option<Values>,
+}
+
+impl Reading {
+    const fn exact(values: Values) -> Self {
+        Self {
+            values,
+            unread: None,
+            ascii: None,
+        }
+    }
+
+    /// Exactly the ASCII texts that the type accepts, if they are known.
+    fn on_ascii(&self) -> Option<Values> {
+        match self.unread {
+            None => Some(self.values.and(&Values::ascii())),
+            Some(_) => self.ascii.clone(),
+        }
+    }
+
+    /// What a type accepts that can be made in both ways.
+    fn or(self, other: Self) -> Self {
+        let ascii = self.on_ascii().zip(other.on_ascii());
+        let unread = self.unread.or(other.unread);
+        Self {
+            values: self.values.or(&other.values),
+            ascii: ascii
+                .filter(|_| unread.is_some())
+                .map(|(one, two)| one.or(&two)),
+            unread,
+        }
+    }
+}
+
+/// What a struct field holds.
+#[derive(Debug, Clone, Copy)]
+pub enum Held<'a> {
+    Type(&'a RustType),
+    /// A text, a whole number or bytes, without a rule.
+    Plain,
+    /// Why the linter cannot tell.
+    Unclear(&'static str),
+}
+
+/// A field of a struct that can be a row of a table.
+#[derive(Debug)]
+pub struct Field<'a> {
+    pub name: String,
+    pub place: Place,
+    pub held: Held<'a>,
+    /// Diesel names the table, so the name of the struct does not matter.
+    is_certain: bool,
+}
+
+impl RustType {
+    /// The table that Diesel writes this struct to: `diesel(table_name = users)`.
+    fn table(&self) -> Option<String> {
+        let Definition::Struct(item) = &self.definition else {
+            return None;
+        };
+        let new = found(&item.attrs, ("diesel", "table_name"));
+        let old = found(&item.attrs, ("table_name", ""));
+        new.iter().chain(&old).find_map(identifier)
+    }
+
+    /// Whether the name is the one of the table, or its singular: `User` for `users`.
+    fn is_named_after(&self, table: &str) -> bool {
+        let (name, table) = (plain(&self.name), plain(table));
+        let is_plural = |ending: &str, plural: &str| {
+            let start = name.strip_suffix(ending);
+            start.is_some_and(|start| table.strip_prefix(start) == Some(plural))
+        };
+        name == table || is_plural("", "s") || is_plural("", "es") || is_plural("y", "ies")
+    }
+
+    /// The fields that hold the column. Several only if the code is wrong.
+    fn fields<'a>(&'a self, source: &'a Crate, table: &str, column: &str) -> Vec<Field<'a>> {
+        let Definition::Struct(item) = &self.definition else {
+            return Vec::new();
+        };
+        let explicit = self.table();
+        let is_row = match &explicit {
+            Some(name) => table.rsplit('.').next() == Some(&name.to_lowercase()),
+            None => self.is_named_after(table),
+        };
+        let fields = item.fields.iter().filter(|_| is_row);
+        let named = fields.filter_map(|field| {
+            let ident = field.ident.as_ref()?;
+            let (name, is_unread) = column_name(&field.attrs, ident)?;
+            (name.to_lowercase() == column).then(|| Field {
+                name: format!("{}.{}", self.name, ident),
+                place: place(&self.path, ident.span()),
+                held: if is_unread {
+                    Held::Unclear("the database gets another type than the one of this field")
+                } else {
+                    source.held_by(&field.ty, self)
+                },
+                is_certain: explicit.is_some(),
+            })
+        });
+        named.collect()
+    }
+}
+
+/// The column of a field, and whether Diesel stores another type. Nothing if it has no column.
+fn column_name(attributes: &[Attribute], ident: &syn::Ident) -> Option<(String, bool)> {
+    let has = |library, option| !found(attributes, (library, option)).is_empty();
+    if has("sqlx", "skip") || has("sqlx", "flatten") || has("diesel", "embed") {
+        return None;
+    }
+    let renames = [
+        ("sqlx", "rename"),
+        ("diesel", "column_name"),
+        ("column_name", ""),
+    ];
+    let mut renames = renames.iter().flat_map(|one| found(attributes, *one));
+    let name = match renames.next() {
+        Some(rename) => identifier(&rename)?,
+        None => ident.to_string().trim_start_matches("r#").to_owned(),
+    };
+    let is_converted = has("diesel", "serialize_as") || has("diesel", "deserialize_as");
+    Some((name, is_converted))
+}
+
+/// The name in `table_name = schema::users` or `table_name = "users"`.
+fn identifier(option: &Meta) -> Option<String> {
+    let name = match option {
+        Meta::NameValue(pair) => match &pair.value {
+            Expr::Path(path) => last_segment(&path.path),
+            _ => literal(option)?,
+        },
+        _ => return None,
+    };
+    Some(name.trim_start_matches("r#").to_owned())
 }
 
 /// The source of a crate.
@@ -279,10 +414,7 @@ impl Crate {
                     .function(&(ty.name.clone(), "as_str".to_owned()), &ty.path)
                     .and_then(texts_of_variants);
                 let rule = enum_rule(&ty.path, item, texts.as_ref())?;
-                return Ok(Reading {
-                    values: Values::Text(rule),
-                    unread: None,
-                });
+                return Ok(Reading::exact(Values::Text(rule)));
             }
         };
         let outer = [outer, &[ty.name.as_str()]].concat();
@@ -298,6 +430,7 @@ impl Crate {
                     what: what.to_owned(),
                     place: place(&ty.path, span),
                 }),
+                ascii: None,
                 ..base
             }),
             _ => Ok(read),
@@ -320,10 +453,8 @@ impl Crate {
         }
         let numbers = numbers.into_iter().map(Amounts::one);
         let all = numbers.reduce(|all, one| all.or(&one));
-        Ok(Reading {
-            values: Values::Number(all.unwrap_or_else(|| Amounts::one(0).and(&Amounts::one(1)))),
-            unread: None,
-        })
+        let none = || Amounts::one(0).and(&Amounts::one(1));
+        Ok(Reading::exact(Values::Number(all.unwrap_or_else(none))))
     }
 
     /// What the field of a newtype can hold.
@@ -349,12 +480,7 @@ impl Crate {
         path: &FilePath,
         outer: &[&str],
     ) -> Result<Option<Reading>, Unreadable> {
-        let all = |values: Values| {
-            Ok(Some(Reading {
-                values,
-                unread: None,
-            }))
-        };
+        let all = |values: Values| Ok(Some(Reading::exact(values)));
         let ty = match ty {
             Type::Reference(inner) => &*inner.elem,
             other => other,
@@ -405,6 +531,72 @@ impl Crate {
         }
     }
 
+    /// The fields that hold a column of a table. If Diesel names the table of some, only those.
+    pub fn fields(&self, table: &str, column: &str) -> Vec<Field<'_>> {
+        let types = self.types.iter();
+        let all: Vec<_> = types
+            .flat_map(|ty| ty.fields(self, table, column))
+            .collect();
+        let has_certain = all.iter().any(|field| field.is_certain);
+        all.into_iter()
+            .filter(|field| field.is_certain || !has_certain)
+            .collect()
+    }
+
+    /// The type of a field, without `Option`.
+    ///
+    /// shortcut: a type of another crate with the name of one in these files is taken for it. Read
+    /// the `use` lines if that ever happens.
+    fn held_by<'a>(&'a self, ty: &Type, owner: &RustType) -> Held<'a> {
+        let unknown = Held::Unclear("no single type of this name is in these files");
+        let ty = without_option(ty);
+        if let Type::Path(path) = ty
+            && let Some(last) = path.path.segments.last()
+            && last.arguments.is_none()
+        {
+            let types = self.types.iter().filter(|ty| last.ident == ty.name);
+            let all: Vec<_> = types.collect();
+            // A path such as `other::Status` can lead out of the file.
+            let is_near = |ty: &&RustType| path.path.segments.len() == 1 && ty.path == owner.path;
+            let near: Vec<_> = all.iter().copied().filter(is_near).collect();
+            match (&all[..], &near[..]) {
+                ([only], _) | (_, [only]) => return self.stored(only),
+                ([], _) => {}
+                _ => return unknown,
+            }
+        }
+        match self.held(ty, &owner.name, &owner.path, &[]) {
+            Ok(Some(_)) => Held::Plain,
+            _ => unknown,
+        }
+    }
+
+    /// An enum can write its texts by hand, and not those that its attributes name.
+    fn stored<'a>(&'a self, ty: &'a RustType) -> Held<'a> {
+        let writes = |name: &str| {
+            let key = (ty.name.clone(), name.to_owned());
+            let functions = self.functions.get(&key).into_iter().flatten();
+            let mut words = functions.map(|function| flat(function.block.to_token_stream()));
+            words.any(|words| !words.iter().any(|word| word == "as_str"))
+        };
+        let by_hand = ["ToSql::to_sql", "Encode::encode", "Encode::encode_by_ref"];
+        // `diesel(sql_type = Text)` names no texts, only `DbEnum` does.
+        let is_unnamed = |item: &ItemEnum| {
+            let attributes = metas(&item.attrs).into_iter();
+            let words: Vec<_> = attributes
+                .flat_map(|meta| flat(meta.to_token_stream()))
+                .collect();
+            let has = |wanted: &str| words.iter().any(|word| word == wanted);
+            has("sql_type") && !has("DbEnum")
+        };
+        match &ty.definition {
+            Definition::Enum(item) if is_unnamed(item) || by_hand.into_iter().any(writes) => {
+                Held::Unclear("the type of this field writes its texts with code of its own")
+            }
+            _ => Held::Type(ty),
+        }
+    }
+
     /// What the functions accept that make a value of the type.
     fn made_values(
         &self,
@@ -451,16 +643,14 @@ impl Crate {
                         place: place(&ty.path, item.ident.span()),
                     })
                 }),
+                ascii: base.ascii.clone(),
             });
         }
         let readings = makers
             .into_iter()
             .filter_map(|function| self.made_by(ty, function, base, outer).transpose())
             .collect::<Result<Vec<_>, _>>()?;
-        let all = readings.into_iter().reduce(|all, one| Reading {
-            values: all.values.or(&one.values),
-            unread: all.unread.or(one.unread),
-        });
+        let all = readings.into_iter().reduce(Reading::or);
         Ok(all.unwrap_or_else(|| base.clone()))
     }
 
@@ -480,6 +670,7 @@ impl Crate {
                     what: what.to_owned(),
                     place,
                 }),
+                ascii: None,
             }))
         };
         let start = match function.signature.inputs.first() {
@@ -666,6 +857,23 @@ fn skipped_check(item: &ItemStruct) -> Option<(Span, &'static str)> {
     let is_open = attributes("Deserialize") && !attributes("try_from") && !attributes("from");
     let what = "Deserialize fills this type without the check, use #[serde(try_from = \"...\")]";
     is_open.then(|| (item.ident.span(), what))
+}
+
+fn without_option(ty: &Type) -> &Type {
+    let inner = match ty {
+        Type::Reference(inner) => Some(&*inner.elem),
+        Type::Path(path) => path.path.segments.last().and_then(|last| {
+            let PathArguments::AngleBracketed(arguments) = &last.arguments else {
+                return None;
+            };
+            match arguments.args.first() {
+                Some(GenericArgument::Type(inner)) if last.ident == "Option" => Some(inner),
+                _ => None,
+            }
+        }),
+        _ => None,
+    };
+    inner.map_or(ty, without_option)
 }
 
 fn last_word(ty: &Type) -> String {
@@ -1065,6 +1273,7 @@ impl<'a> Reader<'a> {
 
     fn finish(mut self) -> Result<Reading, Unreadable> {
         let lengths = std::mem::take(&mut self.byte_lengths);
+        let mut ascii = None;
         if let Some((_, span)) = lengths.first() {
             let span = *span;
             let all = lengths.iter().fold(self.values.clone(), |all, (rule, _)| {
@@ -1073,6 +1282,7 @@ impl<'a> Reader<'a> {
             if matches!(&all, Values::Text(rule) if rule.is_ascii()) {
                 self.values = all;
             } else {
+                ascii = self.unread.is_none().then(|| all.and(&Values::ascii()));
                 // A text never has more characters than bytes.
                 lengths.iter().for_each(|(rule, _)| {
                     self.add(&Values::Text(rule.without_shortest()));
@@ -1088,6 +1298,7 @@ impl<'a> Reader<'a> {
         Ok(Reading {
             values: self.values,
             unread: self.unread,
+            ascii,
         })
     }
 
