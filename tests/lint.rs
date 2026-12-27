@@ -221,7 +221,7 @@ fn known_columns_are_accepted_until_they_have_a_type() -> anyhow::Result<()> {
         ])
         .output()?;
     let output = String::from_utf8(output.stdout)?;
-    assert!(output.contains("11 not checked, 0 left out, 1 known, 0 outdated"));
+    assert!(output.contains("13 not checked, 0 left out, 1 known, 0 outdated"));
 
     // A missing list must not pass.
     assert!(!run("nowhere.txt")?.0);
@@ -244,6 +244,35 @@ fn a_column_is_compared_with_the_type_of_its_field() -> anyhow::Result<()> {
     expected
         .iter()
         .for_each(|text| assert!(output.contains(text), "{text}\n---\n{output}"));
+    Ok(())
+}
+
+#[test]
+fn every_kind_of_value_is_compared_through_its_field() -> anyhow::Result<()> {
+    let (success, output) = run("columns", "kinds.sql")?;
+    assert!(!success);
+    let expected = [
+        "match: app.name and Name\n",
+        "match: app.parts.version and Version\n",
+        "differ: app.parts.stock and Stock accept different values",
+        "= numbers: SQL allows 1 to 2147483647, Rust allows 0 to 65535",
+        "differ: app.parts.digest and Digest accept different values",
+        "= number of bytes: SQL allows 16, Rust allows 32",
+        "differ: app.parts.code and Code accept different values",
+        "= longest text: SQL allows 5, Rust allows 9",
+        "differ: app.parts.name and Name accept different values",
+        "= example: only Rust accepts \"admin\"",
+        "differ: app.parts.level and Level accept different values",
+        "= value: only Rust has `high`",
+        "Part.level holds Level",
+        "left out: app.parts.tags: a rule about a list",
+        "2 match, 0 partly, 5 differ, 0 missing, 0 unnamed, 0 not checked, 1 left out",
+    ];
+    expected
+        .iter()
+        .for_each(|text| assert!(output.contains(text), "{text}\n---\n{output}"));
+    // A foreign key repeats a value that is checked elsewhere.
+    assert!(!output.contains("app.parts.owner"), "{output}");
     Ok(())
 }
 
@@ -287,6 +316,8 @@ fn unclear_fields_are_not_compared() -> anyhow::Result<()> {
         ("app.files.state", unclear),
         ("app.games.state", "SQL holds a number, Rust holds a text"),
         ("app.orders.phase", unclear),
+        ("app.pages.state", unclear),
+        ("app.queues.state", unclear),
         ("old.events.state", shared),
     ];
     let compared = expected.map(|(name, why)| format!("not checked: cannot compare {name}: {why}"));
@@ -297,7 +328,7 @@ fn unclear_fields_are_not_compared() -> anyhow::Result<()> {
         "the database gets another type than the one of this field",
         "no single type of this name is in these files",
         "the type of this field writes its texts with code of its own",
-        "0 match, 0 partly, 0 differ, 0 missing, 5 unnamed, 12 not checked, 0 left out",
+        "0 match, 0 partly, 0 differ, 0 missing, 7 unnamed, 14 not checked, 0 left out",
     ];
     compared
         .iter()

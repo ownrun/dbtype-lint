@@ -50,7 +50,8 @@ Both take several paths, with spaces between them.
 
 ### Start with an old project
 
-An old project can have many columns without a type, or with one that cannot be compared. Put them in a file, and only new ones fail:
+An old project can have many columns without a type, or with one that cannot be compared. Put them in
+a file, and only new ones fail:
 
 ```sh
 dbtype-lint --sql db/types.sql --rust shop |
@@ -91,15 +92,42 @@ is checked elsewhere.
 A column with a `CHECK` of its own is compared with the type of the struct field that holds it:
 `users.username` with `User.username`, and so with `Username`.
 
+```
+differ: users.status and Status accept different values
+ --> db/schema.sql:4:3
+  |
+4 |   status text NOT NULL CHECK (status IN ('active', 'banned'))
+  |   ^^^^^^ the SQL column
+  --> shop/src/user.rs:12:10
+   |
+12 | pub enum Status {
+   |          ^^^^^^ the Rust type
+ --> shop/src/user.rs:6:9
+  |
+6 |     pub status: Status,
+  |         ^^^^^^ User.status holds Status
+  = value: only Rust has `deleted`
+  = example: only Rust accepts "deleted"
+```
+
 - **The struct** has the name of the table or its singular, such as `User` for `users`, or
   `diesel(table_name = users)`. If Diesel names the table, other structs do not count.
 - **The field** has the name of the column, or gives it with `sqlx(rename)` or
   `diesel(column_name)`. `Option` does not count.
 
-If several structs fit and their types are not the same, or one struct fits several tables, the
-column is `not checked`, with the reason. If there is no such field, or its type has no rule, such
-as `String`, the column stays `unnamed`. `--known` accepts both. A length such as `varchar(20)`
-alone is not compared.
+The column is `not checked`, with the reason, if it is unclear what to compare:
+
+- Several structs fit and their types are not the same, or one struct fits several tables.
+- The type of the field is not in the files, or several types have its name.
+- Diesel stores another type (`serialize_as`, `deserialize_as`), or an enum writes its texts with
+  code of its own, such as `ToSql`.
+
+If there is no such field, or its type has no rule, such as `String`, the column stays `unnamed`.
+`--known` accepts both `unnamed` and `not checked` columns, but not those that differ.
+
+A Rust check with `len()` counts bytes, and SQL counts characters. For ASCII texts that is the same,
+so a column is compared for those, and the finding says so. A length such as `varchar(20)` alone,
+without a `CHECK`, is not compared.
 
 ## What it reads
 

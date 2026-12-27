@@ -1,4 +1,5 @@
-//! Compare SQL types with the Rust types of the same name: `space_name` and `SpaceName`.
+//! Compare SQL types with the Rust types of the same name: `space_name` and `SpaceName`. A column
+//! with a rule of its own is compared with the type of its field: `users.name` and `User.name`.
 //! Reads only source files, both as syntax trees.
 
 pub mod amount;
@@ -143,7 +144,7 @@ fn files(path: &Path, extension: &str) -> anyhow::Result<Vec<PathBuf>> {
 }
 
 /// Compare the types and tables below `sql` with the crates, folders or files in `rust`. The file
-/// `known` lists columns that may go without a type for now.
+/// `known` lists columns that may go without a type, or without a comparison, for now.
 pub fn check(sql: &[PathBuf], rust: &[PathBuf], known: Option<&Path>) -> anyhow::Result<Report> {
     let mut sources = BTreeMap::new();
     let mut load = |paths: Vec<PathBuf>| {

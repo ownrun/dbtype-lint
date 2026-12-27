@@ -127,3 +127,33 @@ impl ToSql<Text, Pg> for Phase {
 pub struct Order {
     pub phase: Phase,
 }
+
+#[derive(Insertable)]
+#[diesel(table_name = pages)]
+pub struct NewPage {
+    #[diesel(serialize_as = String)]
+    pub state: Switch,
+    /// These two hold several columns, and not the one of their name.
+    #[diesel(embed)]
+    pub parts: Switch,
+    #[sqlx(flatten)]
+    pub rest: Switch,
+}
+
+/// sqlx writes the texts below, and not those of strum.
+#[derive(strum::Display)]
+#[strum(serialize_all = "lowercase")]
+pub enum QueueState {
+    On,
+    Off,
+}
+
+impl sqlx::Encode<'_, Postgres> for QueueState {
+    fn encode_by_ref(&self, buf: &mut PgArgumentBuffer) -> Result<IsNull, BoxDynError> {
+        <&str as sqlx::Encode<Postgres>>::encode("on", buf)
+    }
+}
+
+pub struct Queue {
+    pub state: QueueState,
+}

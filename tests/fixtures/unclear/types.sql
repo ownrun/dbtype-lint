@@ -15,3 +15,5 @@ CREATE TABLE app.links (state citext CHECK (state IN ('on')));
 CREATE TABLE app.maps (state text CHECK (state IN ('on')));
 CREATE TABLE app.notes (state text);
 CREATE TABLE app.orders (phase text CHECK (phase IN ('queued', 'done')));
+CREATE TABLE app.pages (state text CHECK (state IN ('on')), parts text CHECK (parts <> ''), rest text CHECK (rest <> ''));
+CREATE TABLE app.queues (state text CHECK (state IN ('on')));
