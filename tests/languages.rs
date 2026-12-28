@@ -34,3 +34,38 @@ fn only_one_language_is_read_at_a_time() -> anyhow::Result<()> {
     assert!(run(&[])?.contains("required arguments were not provided"));
     Ok(())
 }
+
+/// Every way to give a column another name than its field.
+#[test]
+fn tags_and_decorators_name_the_column() -> anyhow::Result<()> {
+    let of = |language: &str, tables: &[&str]| -> anyhow::Result<()> {
+        let folder = format!("names/{language}");
+        let output = Command::new(env!("CARGO_BIN_EXE_dbtype-lint"))
+            .current_dir(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/languages"
+            ))
+            .args(["--sql", "names/schema.sql", "--verbose"])
+            .args([&format!("--{language}"), &folder])
+            .output()?;
+        let output = String::from_utf8(output.stdout)?;
+        let lines = output.lines().filter(|line| {
+            let is_own = tables
+                .iter()
+                .any(|table| line.contains(&format!(" {table}.")));
+            is_own || line.contains("cannot read this")
+        });
+        let lines: Vec<_> = lines.filter(|line| !line.starts_with(' ')).collect();
+        let expected = std::fs::read_to_string(format!(
+            "{}/tests/fixtures/languages/names/{language}.txt",
+            env!("CARGO_MANIFEST_DIR")
+        ))?;
+        assert_eq!(lines.join("\n") + "\n", expected, "{output}");
+        Ok(())
+    };
+    of("go", &["bun_rows", "gorm_rows", "boils"])?;
+    of(
+        "typescript",
+        &["typeorm_rows", "mikro_rows", "kysely_rows", "drizzle_rows"],
+    )
+}

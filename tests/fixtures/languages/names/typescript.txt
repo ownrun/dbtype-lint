@@ -1,0 +1,12 @@
+match: drizzle_rows.kind and things["kind"]
+match: drizzle_rows.mood and things["mood"]
+match: drizzle_rows.size and things["size"]
+match: drizzle_rows.state and things["status"]
+match: kysely_rows.kind and Kind
+match: kysely_rows.mood and Mood
+match: kysely_rows.state and State
+match: mikro_rows.state and State
+match: typeorm_rows.kind and Kind
+match: typeorm_rows.state and State
+unnamed: kysely_rows.amount needs a type of its own
+not checked: cannot read this TypeScript code

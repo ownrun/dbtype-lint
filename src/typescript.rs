@@ -115,6 +115,8 @@ struct Row {
     columns: Vec<(Column, Shape)>,
 }
 
+/// `z.enum([...]).options` and `pgEnum('state', [...]).enumValues`
+const LISTS: &[&str] = &["options", "enumValues"];
 /// A longer list is no list that somebody wrote down.
 const MOST_TEXTS: usize = 1000;
 const UNKNOWN: &str = "the linter does not know the type of this field";
@@ -328,8 +330,11 @@ impl<'a> TypeScript<'a> {
                 None => break,
             }
         }
+        let value = value_of(file, value);
+        // The lists of zod and Drizzle keep their texts without `as const`.
+        is_fixed |= matches!(&value, Value::Member(_, name) if LISTS.contains(&name.as_str()));
         let constant = Constant {
-            value: value_of(file, value),
+            value,
             is_fixed,
             is_exact: file.text(whole).starts_with("const") && part(node, "type").is_none(),
         };
@@ -710,7 +715,7 @@ impl<'a> TypeScript<'a> {
                 }
             },
             // `statusEnum.enumValues`
-            Value::Member(name, member) if member == "enumValues" || member == "options" => {
+            Value::Member(name, member) if LISTS.contains(&member.as_str()) => {
                 self.list(&Value::Name(name.clone()), path, depth + 1)
             }
             _ => None,

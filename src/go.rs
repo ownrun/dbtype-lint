@@ -436,12 +436,23 @@ impl<'a> Package<'a> {
                 return refuse("cannot read this constant");
             };
             // `StatusCount` at the end of a list is no status.
-            let name = constant.name.to_lowercase();
+            let name = &constant.name;
+            let is_end = |end: &str| {
+                let before = name.len().checked_sub(end.len());
+                let (before, last) = before
+                    .and_then(|at| name.split_at_checked(at))
+                    .unwrap_or(("", ""));
+                // `Weekend` has no such word.
+                last.eq_ignore_ascii_case(end)
+                    && (before.is_empty()
+                        || before.ends_with('_')
+                        || last.starts_with(char::is_uppercase))
+            };
+            let start = name.get(..3).unwrap_or_default().to_lowercase();
             let is_count = ["count", "max", "end", "limit", "sentinel"]
-                .iter()
-                .any(|end| name.ends_with(end))
-                || name.starts_with("num")
-                || name.starts_with("max");
+                .into_iter()
+                .any(is_end)
+                || ["num", "max"].contains(&start.as_str());
             if is_count && matches!(value, Literal::Number(_)) {
                 return refuse("cannot tell if this constant is a value or a limit");
             }
@@ -600,8 +611,13 @@ fn fields(
     let lists = children(node).into_iter();
     let all = lists.flat_map(children);
     for field in all.filter(|node| node.kind() == "field_declaration") {
-        let tag = field.child_by_field_name("tag");
-        let tag = tag.map_or("", |tag| file.text(tag).trim_matches(['`', '"']));
+        let tag = field.child_by_field_name("tag").map(|tag| file.text(tag));
+        // Go allows both `...` and "...".
+        let tag = tag.map_or_else(String::new, |tag| match tag.strip_prefix('"') {
+            Some(text) => unescaped(text.strip_suffix('"').unwrap_or(text)).unwrap_or_default(),
+            None => tag.trim_matches('`').to_owned(),
+        });
+        let tag = tag.as_str();
         if let Some(found) = option(tag, "bun").and_then(|tag| {
             let mut parts = tag.split(',');
             parts.find_map(|part| part.strip_prefix("table:"))

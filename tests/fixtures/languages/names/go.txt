@@ -1,0 +1,7 @@
+match: boils.days and Day
+match: boils.state and State
+match: bun_rows.state and State
+match: gorm_rows.kind and State
+match: gorm_rows.mood and State
+unnamed: boils.hidden needs a type of its own
+not checked: cannot read this Go code
