@@ -1,4 +1,5 @@
 match: tickets.priority and Priority
+partly: tickets.code accepts all that Code accepts, maybe more: in MySQL, `$` also accepts a line end after the text, and `\z` does not (schema.sql:8)
 differ: tickets.status and Status accept different values
  --> schema.sql:3:3
   |
@@ -8,11 +9,11 @@ differ: tickets.status and Status accept different values
   |
 3 | pub enum Status {
   |          ^^^^^^ the Rust type
-  --> src/lib.rs:21:9
+  --> src/lib.rs:32:9
    |
-21 |     pub status: Status,
+32 |     pub status: Status,
    |         ^^^^^^ Ticket.status holds Status
   = value: only Rust has `waiting`
   = example: only Rust accepts "waiting"
 
-1 match, 0 partly, 1 differ, 0 missing, 0 unnamed, 0 not checked, 0 left out
+1 match, 1 partly, 1 differ, 0 missing, 0 unnamed, 0 not checked, 0 left out

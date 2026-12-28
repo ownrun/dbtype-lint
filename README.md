@@ -214,13 +214,16 @@ The linter reads a rule the way the chosen database does:
 | `varchar(3)` | at most 3 characters | any length, because SQLite does not check it |
 | `integer` | 32 bits, `tinyint` to `bigint`, also `unsigned` | always 64 bits |
 | A Rust `bool` | fits a rule such as `IN (0, 1)` | the same |
-| Patterns | `LIKE` | `LIKE`, which ignores capitals, and `GLOB` |
+| Patterns | `LIKE`, `REGEXP` | `LIKE`, which ignores capitals, and `GLOB` |
 | Capitals | ignored, unless the collation ends with `_bin` or `_cs` | ignored with `COLLATE NOCASE` |
 | Migrations | also `MODIFY`, `CHANGE`, `RENAME TABLE` and prepared statements | also tables that are built again under another name |
 
 If the database ignores capitals, and only the capitals of two lists differ, the column is `not checked`.
-So is a rule such as `name <> 'admin'`, because it refuses `Admin` too. `REGEXP` is `not checked`, and
-so is `length(name) <= 20` in MySQL, where it counts bytes.
+So is a rule such as `name <> 'admin'`, because it refuses `Admin` too. `length(name) <= 20`
+is `not checked` in MySQL, where it counts bytes.
+
+In MySQL, `REGEXP '^[a-z]+$'` also accepts a line end after the text, which `^[a-z]+$` in other languages
+does not. If that is the only difference, the pair is `partly`. With `\\z` for `$` it is a `match`.
 
 A `CHECK` needs MySQL 8.0.16 or newer. Older ones read it and forget it, and the linter cannot know that.
 

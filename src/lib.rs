@@ -406,7 +406,10 @@ impl Pairs {
         partners.into_iter().for_each(|ty| {
             let title = format!("cannot read the rule of the {} type {}", self.code, ty.name);
             match source.values(ty) {
-                Ok(reading) => self.compare_pair((name, item), &sql_values, ty, reading),
+                Ok(reading) => {
+                    let reading = without_line_end(schema, item, reading, self.code);
+                    self.compare_pair((name, item), &sql_values, ty, reading);
+                }
                 Err(err) => self.findings.push(not_checked(title, err)),
             }
         });
@@ -622,6 +625,7 @@ impl Pairs {
             code: self.code,
             ..Self::default()
         };
+        let reading = without_line_end(schema, item, reading, self.code);
         own.compare_pair((name, item), &sql_values, ty, reading);
         own.findings
             .iter_mut()
@@ -638,6 +642,26 @@ impl Pairs {
             ..finding
         })
     }
+}
+
+/// If SQL only accepts more because of a line end after the text, the rules are partly the same.
+fn without_line_end(
+    schema: &sql::Schema,
+    item: &sql::Item,
+    mut reading: rust::Reading,
+    code: &str,
+) -> rust::Reading {
+    let Some((strict, why)) = schema.values_without_line_end(item) else {
+        return reading;
+    };
+    if reading.unread.is_none() && strict.differences(&reading.values, code).is_empty() {
+        reading.unread = Some(why);
+    }
+    let strict = strict.and(&Values::ascii());
+    reading.ascii = reading
+        .ascii
+        .filter(|ascii| !strict.differences(ascii, code).is_empty());
+    reading
 }
 
 const fn label(item: &sql::Item) -> &'static str {

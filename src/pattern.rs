@@ -26,6 +26,39 @@ struct Part {
     is_optional: bool,
 }
 
+/// The ways through an expression, so that `^` and `$` are not inside of a group. `^a$|^b$` comes
+/// from the parser as `^(a$|b$)`.
+fn branches(hir: &Hir) -> Option<Vec<Vec<&Hir>>> {
+    const MOST: usize = 100;
+    let mut found = Vec::new();
+    let mut open = vec![vec![hir]];
+    while let Some(parts) = open.pop() {
+        if found.len() + open.len() > MOST {
+            return None;
+        }
+        let inner = parts.iter().enumerate().find_map(|(at, part)| {
+            let ways: Vec<Vec<&Hir>> = match part.kind() {
+                _ if part.properties().look_set().is_empty() => return None,
+                HirKind::Alternation(ways) => ways.iter().map(|way| vec![way]).collect(),
+                HirKind::Concat(parts) => vec![parts.iter().collect()],
+                HirKind::Capture(group) => vec![vec![&*group.sub]],
+                _ => return None,
+            };
+            Some((at, ways))
+        });
+        match inner {
+            Some((at, ways)) => open.extend(
+                ways.into_iter()
+                    .rev()
+                    .map(|way| [&parts[..at], &way, &parts[at + 1..]].concat()),
+            ),
+            // A single `abc` or `a+` can hold more parts, which `part` reads.
+            None => found.push(parts),
+        }
+    }
+    Some(found)
+}
+
 impl Pattern {
     /// shortcut: long repetitions of a group make the machine slow, raise this if one is refused.
     const LARGEST: usize = 600;
@@ -38,12 +71,8 @@ impl Pattern {
             next: vec![Places::new()],
             last: Places::new(),
         };
-        let branches: Vec<&Hir> = match hir.kind() {
-            HirKind::Alternation(branches) => branches.iter().collect(),
-            _ => vec![hir],
-        };
-        let parts: Vec<Part> = branches
-            .into_iter()
+        let parts: Vec<Part> = branches(hir)?
+            .iter()
             .map(|branch| pattern.branch(branch))
             .collect::<Option<_>>()?;
         let whole = either(&parts);
@@ -56,11 +85,7 @@ impl Pattern {
     }
 
     /// Without `^` or `$`, there can be anything before or after the match.
-    fn branch(&mut self, branch: &Hir) -> Option<Part> {
-        let parts = match branch.kind() {
-            HirKind::Concat(parts) => &parts[..],
-            _ => std::slice::from_ref(branch),
-        };
+    fn branch(&mut self, parts: &[&Hir]) -> Option<Part> {
         let is_look =
             |part: &Hir, look: Look| matches!(part.kind(), HirKind::Look(found) if *found == look);
         let starts = parts

@@ -9,8 +9,9 @@ use std::sync::Arc;
 use regex_syntax::hir::{Class, ClassUnicode, ClassUnicodeRange, Hir, HirKind, Look, Repetition};
 use sqlparser::ast::{
     AlterTableOperation, ArrayElemTypeDef, BinaryOperator, CharacterLength, CheckConstraint,
-    ColumnOption, DataType, Expr, Ident, InTarget, ObjectName, Spanned as _, Statement,
-    TableConstraint, UserDefinedTypeRepresentation, Value, visit_expressions_mut,
+    ColumnOption, DataType, Expr, Function, FunctionArg, FunctionArgExpr, FunctionArguments, Ident,
+    InTarget, ObjectName, Spanned as _, Statement, TableConstraint, UnaryOperator,
+    UserDefinedTypeRepresentation, Value, visit_expressions_mut,
 };
 use sqlparser::dialect::PostgreSqlDialect;
 use sqlparser::keywords::Keyword;
@@ -19,7 +20,7 @@ use sqlparser::tokenizer::{Span, Token, TokenWithSpan, Tokenizer};
 use crate::Values;
 use crate::amount::Amounts;
 use crate::bytes::Bytes;
-use crate::database::{Collation, Database, table_collation};
+use crate::database::{Collation, Database, mysql_pattern, table_collation};
 use crate::pattern::{Pattern, character};
 use crate::report::{Finding, Kind, Place, Unreadable};
 use crate::rule::{Rule, Set};
@@ -455,6 +456,8 @@ impl Schema {
             path: &place.path,
             value: &item.value,
             ascii_only: &ascii_only,
+            line_end: &RefCell::new(None),
+            takes_line: true,
             database: item.database,
             collation: item.collation,
         };
@@ -510,6 +513,22 @@ impl Schema {
 
     /// The complete rule of a type, with the rules of the types it builds on.
     pub fn values(&self, item: &Item) -> Result<Values, Unreadable> {
+        self.values_with(item, &RefCell::new(None), true)
+    }
+
+    /// The rule as if `$` in MySQL did not accept a line end after the text, and where it does.
+    pub fn values_without_line_end(&self, item: &Item) -> Option<(Values, Unreadable)> {
+        let line_end = RefCell::new(None);
+        let values = self.values_with(item, &line_end, false).ok()?;
+        Some((values, line_end.into_inner()?))
+    }
+
+    fn values_with(
+        &self,
+        item: &Item,
+        line_end: &RefCell<Option<Unreadable>>,
+        takes_line: bool,
+    ) -> Result<Values, Unreadable> {
         let refuse = |what: &str| Unreadable {
             what: what.to_owned(),
             place: item.place.clone(),
@@ -523,7 +542,7 @@ impl Schema {
         let base = match (&item.data_type, self.base(item)) {
             (ValueType::Known(values), _) => values.clone(),
             (_, Some(base)) => match self.items.get(base) {
-                Some(base) => self.values(base)?,
+                Some(base) => self.values_with(base, line_end, takes_line)?,
                 None => return Err(refuse("cannot find the type below this one")),
             },
             _ => {
@@ -544,6 +563,8 @@ impl Schema {
                     path: &place.path,
                     value: &item.value,
                     ascii_only: &ascii_only,
+                    line_end,
+                    takes_line,
                     database: item.database,
                     collation: item.collation,
                 };
@@ -649,6 +670,9 @@ struct Reader<'a> {
     value: &'a str,
     /// Why the rule can be read only if every character is ASCII.
     ascii_only: &'a RefCell<Option<Unreadable>>,
+    /// Where `$` accepts a line end after the text.
+    line_end: &'a RefCell<Option<Unreadable>>,
+    takes_line: bool,
     database: Database,
     collation: Collation,
 }
@@ -752,8 +776,39 @@ impl Reader<'_> {
     fn array(&self, expr: &Expr) -> Result<Vec<String>, Unreadable> {
         match bare(expr) {
             Expr::Array(words) => words.elem.iter().map(|word| self.text(word)).collect(),
-            _ => self.refuse(expr, "expected a list of texts"),
+            _ => {
+                // `'{a,b}'::text[]`, as long as nothing in it has quotes.
+                let list = self.text(expr)?;
+                let inner = list
+                    .strip_prefix('{')
+                    .and_then(|list| list.strip_suffix('}'));
+                let words: Option<Vec<_>> = inner.map(|inner| {
+                    let words = inner.split(',').map(str::trim);
+                    words.map(str::to_owned).collect()
+                });
+                let is_plain = |word: &String| {
+                    let is_null = word.eq_ignore_ascii_case("null");
+                    !word.is_empty() && !is_null && !word.contains(['"', '\\', '{', '}'])
+                };
+                words
+                    .filter(|words| words.iter().all(is_plain))
+                    .map_or_else(|| self.refuse(expr, "expected a list of texts"), Ok)
+            }
         }
+    }
+
+    /// Every other text. Some collations also take `'a '` for `'a'`.
+    fn except(&self, words: Vec<String>) -> Rule {
+        if !self.collation.ignores_last_spaces {
+            return Rule::except(words);
+        }
+        let patterns = words.iter().filter_map(|word| {
+            let pattern = format!("^{} *$", regex_syntax::escape(word));
+            Pattern::new(&regex_syntax::parse(&pattern).ok()?)
+        });
+        patterns.fold(Rule::except(words.clone()), |rule, pattern| {
+            rule.and(&Rule::pattern(pattern, false))
+        })
     }
 
     fn number(&self, expr: &Expr) -> Result<usize, Unreadable> {
@@ -796,7 +851,25 @@ impl Reader<'_> {
     }
 
     /// Read a rule about the length or the first byte.
+    /// The rule without `value IS NULL OR`. It is about the values that are there.
+    fn without_null<'e>(&self, expr: &'e Expr) -> &'e Expr {
+        match expr {
+            Expr::BinaryOp {
+                left,
+                op: BinaryOperator::Or,
+                right,
+            } if self.is(left, "valueisnull") => right,
+            Expr::BinaryOp {
+                left,
+                op: BinaryOperator::Or,
+                right,
+            } if self.is(right, "valueisnull") => left,
+            _ => expr,
+        }
+    }
+
     fn bytes(&self, expr: &Expr) -> Result<Bytes, Unreadable> {
+        let expr = self.without_null(expr);
         use BinaryOperator as Op;
         // The last two are the same function without the words of the standard.
         let is_first = |expr: &Expr| {
@@ -816,12 +889,6 @@ impl Reader<'_> {
                 op: Op::And,
                 right,
             } => Ok(self.bytes(left)?.and(&self.bytes(right)?)),
-            // A missing value has no bytes. The rule is about the others.
-            Expr::BinaryOp {
-                left,
-                op: Op::Or,
-                right,
-            } if self.is(left, "valueisnull") => self.bytes(right),
             Expr::BinaryOp {
                 left,
                 op: Op::Or,
@@ -841,6 +908,7 @@ impl Reader<'_> {
 
     /// Read a rule about a number, or about a length in bytes.
     fn amounts(&self, expr: &Expr, subject: &[&str]) -> Result<Amounts, Unreadable> {
+        let expr = self.without_null(expr);
         use BinaryOperator as Op;
         let is_subject = |expr: &Expr| subject.iter().any(|form| self.is(expr, form));
         let any_of = |values: &[Expr]| {
@@ -858,12 +926,6 @@ impl Reader<'_> {
             } => Ok(self
                 .amounts(left, subject)?
                 .and(&self.amounts(right, subject)?)),
-            // A missing value is not a number. The rule is about the others.
-            Expr::BinaryOp {
-                left,
-                op: Op::Or,
-                right,
-            } if self.is(left, "valueisnull") => self.amounts(right, subject),
             Expr::BinaryOp {
                 left,
                 op: Op::Or,
@@ -928,6 +990,7 @@ impl Reader<'_> {
     }
 
     fn read(&self, expr: &Expr) -> Result<Rule, Unreadable> {
+        let expr = self.without_null(expr);
         use BinaryOperator as Op;
         match expr {
             Expr::Nested(inner) => self.read(inner),
@@ -944,12 +1007,6 @@ impl Reader<'_> {
                 op: Op::And,
                 right,
             } => Ok(self.read(left)?.and(&self.read(right)?)),
-            // A missing value is not a text. The rule is about the others.
-            Expr::BinaryOp {
-                left,
-                op: Op::Or,
-                right,
-            } if self.is(left, "valueisnull") => self.read(right),
             Expr::BinaryOp {
                 left,
                 op: Op::Or,
@@ -963,6 +1020,23 @@ impl Reader<'_> {
                 pattern,
                 escape_char: None,
             } if self.is(subject, "value") => self.like(pattern, !negated),
+            Expr::RLike {
+                negated,
+                expr: subject,
+                pattern,
+                ..
+            } if self.database == Database::Mysql && self.is(subject, "value") => {
+                self.regexp(pattern, !negated, false)
+            }
+            // MySQL writes `REGEXP` and `NOT REGEXP` like this.
+            Expr::Function(call) => self.regexp_like(expr, call, true),
+            Expr::UnaryOp {
+                op: UnaryOperator::Not,
+                expr: inner,
+            } => match bare(inner) {
+                Expr::Function(call) => self.regexp_like(expr, call, false),
+                _ => self.refuse(expr, "cannot read this rule"),
+            },
             // At least one character is the same in bytes.
             Expr::BinaryOp { left, op, right }
                 if self.is(left, "length(value)")
@@ -981,6 +1055,7 @@ impl Reader<'_> {
                     Op::GtEq => Ok(Rule::length(limit, None)),
                     Op::Gt => Ok(Rule::length(limit + 1, None)),
                     Op::Eq => Ok(Rule::length(limit, Some(limit))),
+                    Op::NotEq if limit == 0 => Ok(Rule::length(1, None)),
                     _ => self.refuse(expr, "cannot read this rule"),
                 }
             }
@@ -1004,7 +1079,7 @@ impl Reader<'_> {
                     .collect::<Result<_, _>>()?;
                 Ok(if *negated {
                     self.needs_capitals(expr, &words.concat())?;
-                    Rule::except(words)
+                    self.except(words)
                 } else {
                     Rule::listed(words)
                 })
@@ -1020,7 +1095,7 @@ impl Reader<'_> {
                 left,
                 compare_op: Op::NotEq,
                 right,
-            } if self.is(left, "value") => Ok(Rule::except(self.array(right)?)),
+            } if self.is(left, "value") => Ok(self.except(self.array(right)?)),
             Expr::BinaryOp { left, op, right } if self.is(left, "value") => match op {
                 Op::Glob => self.glob(right, true),
                 Op::PGRegexNotMatch if self.database == Database::Sqlite => self.glob(right, false),
@@ -1054,7 +1129,7 @@ impl Reader<'_> {
                     text if text.is_empty() => Rule::length(1, None),
                     text => {
                         self.needs_capitals(expr, &text)?;
-                        Rule::except([text])
+                        self.except(vec![text])
                     }
                 }),
                 _ => self.refuse(expr, "cannot read this rule"),
@@ -1114,6 +1189,55 @@ impl Reader<'_> {
         // PostgreSQL counts these as control characters in every language setting.
         let plain = pattern.replace("[:cntrl:]", r"\u0001-\u001f\u007f-\u009f");
         self.check_syntax(expr, &plain)?;
+        self.matching(expr, &plain, matches)
+    }
+
+    /// `regexp_like(value, 'a')`, and `regexp_like(value, 'a', 'c')`, which does not ignore capitals.
+    fn regexp_like(&self, expr: &Expr, call: &Function, matches: bool) -> Result<Rule, Unreadable> {
+        let arguments = match &call.args {
+            FunctionArguments::List(list) => &list.args[..],
+            _ => &[],
+        };
+        let arguments: Vec<_> = arguments
+            .iter()
+            .filter_map(|argument| match argument {
+                FunctionArg::Unnamed(FunctionArgExpr::Expr(expr)) => Some(expr),
+                _ => None,
+            })
+            .collect();
+        let is_it = self.database == Database::Mysql && key(&call.name) == "regexp_like";
+        match arguments[..] {
+            [subject, pattern] if is_it && self.is(subject, "value") => {
+                self.regexp(pattern, matches, false)
+            }
+            [subject, pattern, flags]
+                if is_it && self.is(subject, "value") && self.text(flags)? == "c" =>
+            {
+                self.regexp(pattern, matches, true)
+            }
+            _ => self.refuse(expr, "cannot read this rule"),
+        }
+    }
+
+    /// Read `REGEXP` of MySQL.
+    fn regexp(&self, expr: &Expr, matches: bool, has_capitals: bool) -> Result<Rule, Unreadable> {
+        let pattern = self.text(expr)?;
+        if pattern.is_empty() {
+            return self.refuse(expr, "MySQL gives an error for an empty pattern");
+        }
+        if !has_capitals {
+            self.needs_capitals(expr, &pattern)?;
+        }
+        let Some((plain, has_end)) = mysql_pattern(&pattern, self.takes_line) else {
+            return self.refuse(expr, "cannot read this pattern");
+        };
+        if has_end && matches {
+            *self.line_end.borrow_mut() = Some(Unreadable {
+                what: r"in MySQL, `$` also accepts a line end after the text, and `\z` does not"
+                    .to_owned(),
+                place: place(self.path, expr.span()),
+            });
+        }
         self.matching(expr, &plain, matches)
     }
 

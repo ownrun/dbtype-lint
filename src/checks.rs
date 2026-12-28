@@ -506,7 +506,9 @@ mod tests {
 
     use crate::amount::Amounts;
     use crate::code::Language;
+    use crate::database::Database;
     use crate::rule::Rule;
+    use crate::sql::Schema;
     use crate::{Values, read_code};
 
     /// A line of `probes.txt`: a number, or a text as JSON writes it.
@@ -597,6 +599,68 @@ mod tests {
                         wrong.push(format!("{file} {name}: {probe:?} is {answer} in ASCII"));
                     }
                 }
+            }
+        }
+        ensure!(wrong.is_empty(), "{}", wrong.join("\n"));
+        Ok(())
+    }
+
+    /// PostgreSQL 17, MySQL 8.4 and SQLite 3.53 took these values, see `run.sh` in `rules`.
+    #[test]
+    fn sql_rules_are_read_as_the_database_does() -> anyhow::Result<()> {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let read = |name: &str| std::fs::read_to_string(folder.join(name));
+        let probes = read("checks/probes.txt")?;
+        let probes: Vec<_> = probes.lines().map(probe).collect::<Result<_, _>>()?;
+        let mut wrong = Vec::new();
+        for (database, name) in [
+            (Database::Postgres, "postgres"),
+            (Database::Mysql, "mysql"),
+            (Database::Sqlite, "sqlite"),
+        ] {
+            let (rules, answers) = (
+                read(&format!("rules/{name}.txt"))?,
+                read(&format!("rules/{name}.answers"))?,
+            );
+            ensure!(rules.lines().count() == answers.lines().count(), "{name}");
+            for (rule, answers) in rules.lines().zip(answers.lines()) {
+                let mut schema = Schema {
+                    database,
+                    ..Schema::default()
+                };
+                let is_refused = rule.starts_with("! ");
+                let ignores_some = rule.starts_with("~ ");
+                let column = rule.trim_start_matches(['!', '~', ' ']);
+                let path = Arc::from(Path::new("t.sql"));
+                schema.read(&path, &format!("CREATE TABLE t (v {column})"));
+                let item = schema.items.get("t.v").with_context(|| rule.to_owned())?;
+                let values = match schema.values(item) {
+                    Ok(_) if is_refused => {
+                        wrong.push(format!("{name} {rule}: is judged"));
+                        continue;
+                    }
+                    Err(_) if is_refused => continue,
+                    Ok(values) => values,
+                    Err(err) => {
+                        wrong.push(format!("{name} {rule}: {}", err.what));
+                        continue;
+                    }
+                };
+                let is_text = matches!(values, Values::Text(_));
+                let mine: Vec<_> = probes.iter().filter(|one| one.is_ok() == is_text).collect();
+                ensure!(mine.len() == answers.len(), "{name} {rule}");
+                let is_odd = |probe: &Result<String, i128>| {
+                    let end = probe.as_ref().ok().and_then(|text| text.chars().last());
+                    let has = |c| probe.as_ref().is_ok_and(|text| text.contains(c));
+                    end == Some(' ') || has('\u{feff}') || has('\u{7f}')
+                };
+                let pairs = mine.into_iter().zip(answers.chars());
+                let pairs = pairs.filter(|(probe, _)| !ignores_some || !is_odd(probe));
+                wrong.extend(
+                    pairs
+                        .filter(|(probe, answer)| accepts(&values, probe) != (*answer == '1'))
+                        .map(|(probe, answer)| format!("{name} {rule}: {probe:?} is {answer}")),
+                );
             }
         }
         ensure!(wrong.is_empty(), "{}", wrong.join("\n"));

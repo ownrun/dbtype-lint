@@ -159,7 +159,7 @@ fn rules_that_ignore_capitals_or_need_more_are_not_guessed() -> anyhow::Result<(
         (Mysql, "v TEXT CHECK (v <> 'a')"),
         (Mysql, "v TEXT CHECK (v LIKE 'a%')"),
         (Mysql, "v TEXT CHECK (length(v) <= 2)"),
-        (Mysql, "v TEXT CHECK (v REGEXP '^[a-z]+$')"),
+        (Mysql, "v TEXT COLLATE utf8mb4_general_ci CHECK (v REGEXP '^[a-z]+$')"),
         (Mysql, "v CHAR(2)"),
         (Mysql, "v TINYTEXT"),
     ];

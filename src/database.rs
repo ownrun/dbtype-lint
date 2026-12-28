@@ -191,6 +191,80 @@ fn sqlite_type(data_type: &DataType) -> ValueType {
     }
 }
 
+/// Before one of these, `$` finds the end of the text. The last one of `\r\n` counts with the first.
+const LINE_ENDS: &str = r"\n\x0B\x0C\r\x{85}\x{2028}\x{2029}";
+
+/// A pattern of MySQL in the words of `regex_syntax`, and whether it has a `$`. That accepts a line end
+/// after the text, if `takes_line`. Nothing if the linter does not know a part.
+///
+/// shortcut: `^[^\n]+$` refuses `\r\n` and is read as if it did not. Look at the character before `$` if
+/// a rule about `\r` ever matters.
+pub fn mysql_pattern(text: &str, takes_line: bool) -> Option<(String, bool)> {
+    let mut found = String::new();
+    let mut has_end = false;
+    let mut is_in_set = false;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        let is_count = !is_in_set && matches!(c, '*' | '+' | '?' | '}');
+        match c {
+            '\\' => match chars.next()? {
+                'd' => found.push_str(r"\p{Nd}"),
+                'D' => found.push_str(r"\P{Nd}"),
+                c @ ('w' | 'W' | 's' | 'S' | 'n' | 'r' | 't' | 'f' | 'x' | 'u' | 'A' | 'z') => {
+                    found.extend(['\\', c]);
+                }
+                c if c.is_ascii_punctuation() => {
+                    found.push_str(&regex_syntax::escape(&c.to_string()));
+                }
+                _ => return None,
+            },
+            '[' if is_in_set => {
+                // `[[:alpha:]]`
+                let rest: String = chars.clone().collect();
+                let (name, _) = rest.strip_prefix(':')?.split_once(":]")?;
+                found.push_str(match name {
+                    "alpha" => r"\p{Alphabetic}",
+                    "digit" => r"\p{Nd}",
+                    "alnum" => r"\p{Alphabetic}\p{Nd}",
+                    "lower" => r"\p{Lowercase}",
+                    "upper" => r"\p{Uppercase}",
+                    _ => return None,
+                });
+                chars.nth(name.len() + 2);
+            }
+            '[' => {
+                is_in_set = true;
+                found.push('[');
+                found.extend(chars.next_if_eq(&'^'));
+            }
+            ']' if is_in_set => {
+                is_in_set = false;
+                found.push(']');
+            }
+            // Sets that are put together.
+            '-' | '&' if is_in_set && chars.peek() == Some(&c) => return None,
+            '&' | '~' if is_in_set => found.extend(['\\', c]),
+            '.' if !is_in_set => found.push_str(&format!("[^{LINE_ENDS}]")),
+            '$' if !is_in_set => {
+                has_end = true;
+                if takes_line {
+                    found.push_str(&format!(r"(?:\r\n|[{LINE_ENDS}])?"));
+                }
+                found.push('$');
+            }
+            '(' if !is_in_set && chars.peek() == Some(&'?') => {
+                chars.next();
+                chars.next_if_eq(&':')?;
+                found.push_str("(?:");
+            }
+            // `a++` takes all it can and gives nothing back.
+            _ if is_count && chars.peek() == Some(&'+') => return None,
+            c => found.push(c),
+        }
+    }
+    Some((found, has_end))
+}
+
 pub fn keyword(token: &TokenWithSpan) -> Option<Keyword> {
     match &token.token {
         Token::Word(word) if word.quote_style.is_none() => Some(word.keyword),

@@ -17,7 +17,19 @@ impl Priority {
     }
 }
 
+pub struct Code(String);
+
+impl Code {
+    pub fn new(value: String) -> Result<Self, String> {
+        if value.len() != 3 || !value.chars().all(|c| c.is_ascii_uppercase()) {
+            return Err("a code has three letters".to_owned());
+        }
+        Ok(Self(value))
+    }
+}
+
 pub struct Ticket {
     pub status: Status,
     pub priority: Priority,
+    pub code: Code,
 }
