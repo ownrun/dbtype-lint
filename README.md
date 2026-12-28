@@ -227,27 +227,37 @@ A `CHECK` needs MySQL 8.0.16 or newer. Older ones read it and forget it, and the
 ## Go and TypeScript
 
 Types and columns are paired [by name](#types-match-by-name) and [by field](#columns-match-by-field), as
-in Rust. The linter reads lists of values, and no functions that check a text.
+in Rust. The linter reads lists of values, and the functions that check one.
 
 **Go**
 
 - **Values:** the constants of a type, such as `const Paid Status = "paid"`, also with `iota`.
+- **Checks:** a function such as `func NewSlug(s string) (Slug, error)`, or a method `Validate`, `Valid`
+  or `IsValid`. The linter reads `if`, `switch`, loops over the characters, `regexp`, `len`,
+  `utf8.RuneCountInString`, and the common functions of `strings`, `slices` and `unicode`.
 - **Columns:** the fields of a struct such as `Order`, or of one with a `TableName` method. The tags
   `db`, `gorm`, `bun`, `boil` and `pg` name a column. Pointers, `sql.Null[Status]` and the
   `NullStatus` of sqlc work too.
 - **Free texts:** Go can turn any text into a `Status`. If the column has no list of values either, only
   the constants that the database refuses are reported.
 - **Not checked:** types with a `Value` method that writes other texts, and numbers with a constant such
-  as `StatusCount`, which can be a value or not.
+  as `StatusCount`, which can be a value or not. Tags such as `validate:"max=20"` are not read.
 
 **TypeScript**
 
-- **Values:** unions such as `'new' | 'paid'`, enums, lists and objects with `as const`, `z.enum`, and
-  the enums of Drizzle.
+- **Values:** unions such as `'new' | 'paid'`, enums, lists and objects with `as const`, `z.enum`, the
+  enums of Drizzle, `Exclude`, `Extract`, and texts such as `` `${Scope}:read` ``.
+- **Checks:** zod schemas such as `z.string().min(3).regex(/^[a-z]+$/)`, functions such as
+  `parseSlug(value: string): Slug`, `value is Slug` and `asserts value is Slug`, and classes with one
+  value and a check in the constructor or in a static method.
 - **Columns:** the properties of an interface, type or class such as `Order`, `OrderRow` or
   `OrdersTable`, the tables of Drizzle, `@Entity('orders')` of TypeORM, and the `Database` interface of
   Kysely. `roleName` fits the column `role_name`.
-- **Not checked:** types that are calculated, such as `Exclude<Status, 'new'>`.
+- **Not checked:** other calculated types, such as `Uppercase<Status>`. The fields of a `z.object` are no
+  columns, because it often describes a request.
+
+`len(s)` in Go counts bytes, and `value.length` in TypeScript counts an emoji twice. SQL counts
+characters. Such a check is `partly` read, unless the texts can only be ASCII.
 
 Test files, `vendor` and `node_modules` are skipped. Prisma generates its types in `node_modules`, so
 the linter does not see them there.
