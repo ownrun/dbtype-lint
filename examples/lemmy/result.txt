@@ -1,0 +1,4 @@
+differ: sort_type_enum and SortType accept different values
+  = value: only Rust has `Controversial`
+  = example: only Rust accepts "Controversial"
+0 match, 0 partly, 1 differ, 0 missing, 0 unnamed, 0 not checked, 0 left out, 0 known, 0 outdated

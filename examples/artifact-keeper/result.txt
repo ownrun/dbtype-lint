@@ -1,0 +1,8 @@
+match: source_connections.auth_type and AuthType
+match: migration_jobs.job_type and MigrationJobType
+match: migration_items.item_type and MigrationItemType
+match: migration_items.status and MigrationItemStatus
+differ: migration_jobs.status and MigrationJobStatus accept different values
+  = value: only Rust has `completed_with_errors`
+  = example: only Rust accepts "completed_with_errors"
+4 match, 0 partly, 1 differ, 0 missing, 0 unnamed, 0 not checked, 0 left out, 8 known, 0 outdated

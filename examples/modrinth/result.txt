@@ -1,0 +1,5 @@
+match: instance_server_projection_entries.owner and ProjectionOwner
+differ: instance_servers.source and ServerSource accept different values
+  = value: only Rust has `linked_server_project`, `user_synced`
+  = example: only Rust accepts "user_synced"
+1 match, 0 partly, 1 differ, 0 missing, 0 unnamed, 0 not checked, 0 left out, 21 known, 0 outdated

@@ -47,7 +47,7 @@ jobs:
         run: |
           cargo build --locked
           export PATH="$PWD/target/debug:$PATH"
-          for name in nautilus_trader scryer; do
+          for name in ai-memory artifact-keeper lemmy modrinth nautilus_trader scryer windmill; do
             (examples/$name/run.sh || true) | grep -E '^([a-z ]+: |  = |[0-9]+ match)' |
               diff examples/$name/result.txt -
           done

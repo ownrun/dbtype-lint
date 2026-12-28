@@ -1,0 +1,4 @@
+differ: sessions_new.agent_kind and AgentKind accept different values
+  = value: only Rust has `claude-desktop`, `cursor`, `gemini-cli`, `openclaw`
+  = example: only Rust accepts "cursor"
+0 match, 0 partly, 1 differ, 0 missing, 0 unnamed, 0 not checked, 0 left out, 1 known, 0 outdated

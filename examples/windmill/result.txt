@@ -1,0 +1,5 @@
+differ: asset_kind and AssetKind accept different values
+  = value: only Rust has `variable`
+  = example: only Rust accepts "variable"
+not checked: cannot read a change of a table
+0 match, 0 partly, 1 differ, 0 missing, 0 unnamed, 1 not checked, 0 left out
