@@ -1,0 +1,7 @@
+match: river_job_state and RiverJobState
+match: river_job_state and RiverJobState
+left out: river_job: a rule over state, finalized_at (code/riverdriver/riverpgxv5/migration/main/004_pending_and_more.up.sql:19)
+left out: a script that changes tables or types only in some cases (code/riverdriver/riverpgxv5/migration/main/005_migration_unique_client.up.sql:5)
+left out: river_job.attempted_by: a list of any texts (code/riverdriver/riverpgxv5/migration/main/002_initial_schema.up.sql:36)
+left out: river_job.tags: a list of any texts (code/riverdriver/riverpgxv5/migration/main/002_initial_schema.up.sql:41)
+2 match, 0 partly, 0 differ, 0 missing, 11 unnamed, 0 not checked, 4 left out

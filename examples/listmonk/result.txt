@@ -1,0 +1,33 @@
+left out: bounces.id: no single type serial is in these files (code/schema.sql:306)
+left out: campaign_lists.id: no single type bigserial is in these files (code/schema.sql:145)
+left out: campaign_views.id: no single type bigserial is in these files (code/schema.sql:159)
+left out: campaigns.id: no single type serial is in these files (code/schema.sql:98)
+left out: campaigns.tags: a list of any texts (code/schema.sql:111)
+left out: link_clicks.id: no single type bigserial is in these files (code/schema.sql:212)
+left out: links.id: no single type serial is in these files (code/schema.sql:204)
+left out: lists.id: no single type serial is in these files (code/schema.sql:40)
+left out: lists.tags: a list of any texts (code/schema.sql:46)
+left out: media.id: no single type serial is in these files (code/schema.sql:173)
+left out: media.tags: a list of any texts (code/schema.sql:179)
+left out: roles.id: no single type serial is in these files (code/schema.sql:322)
+left out: roles.permissions: a list of any texts (code/schema.sql:326)
+left out: subscribers.id: no single type serial is in these files (code/schema.sql:21)
+left out: templates.id: no single type serial is in these files (code/schema.sql:81)
+left out: user_log.id: no single type bigserial is in these files (code/schema.sql:370)
+left out: user_passkeys.id: no single type serial is in these files (code/schema.sql:358)
+left out: users.id: no single type serial is in these files (code/schema.sql:337)
+missing: the SQL type bounce_type has no Go type
+missing: the SQL type campaign_status has no Go type
+missing: the SQL type campaign_type has no Go type
+missing: the SQL type content_type has no Go type
+missing: the SQL type list_optin has no Go type
+missing: the SQL type list_status has no Go type
+missing: the SQL type list_type has no Go type
+missing: the SQL type role_type has no Go type
+missing: the SQL type subscriber_status has no Go type
+missing: the SQL type subscription_status has no Go type
+missing: the SQL type template_type has no Go type
+missing: the SQL type twofa_type has no Go type
+missing: the SQL type user_status has no Go type
+missing: the SQL type user_type has no Go type
+0 match, 0 partly, 0 differ, 14 missing, 38 unnamed, 0 not checked, 18 left out

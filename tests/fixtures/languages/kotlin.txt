@@ -53,6 +53,12 @@ differ: public.user_accounts.tier and Tier by number accept different values
   = example: only SQL accepts 2
   = example: only Kotlin accepts 0
 
+missing: the SQL type public.paint has no Kotlin type
+  --> schema.sql:35:13
+   |
+35 | CREATE TYPE public.paint AS ENUM ('red', 'blue');
+   |             ^^^^^^^^^^^^ there is no Kotlin type Paint
+
 unnamed: public.orders.code needs a type of its own
   --> schema.sql:14:5
    |
@@ -161,4 +167,4 @@ not checked: cannot compare public.orders.unit: the type of its field is unclear
 16 |     val unit = text("unit").transform({ it }, { it })
    |         ^^^^ a function changes the values of this field
 
-6 match, 0 partly, 3 differ, 0 missing, 15 unnamed, 1 not checked, 0 left out
+6 match, 0 partly, 3 differ, 1 missing, 15 unnamed, 1 not checked, 0 left out

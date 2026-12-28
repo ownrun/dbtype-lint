@@ -1,0 +1,63 @@
+match: app and App
+match: object_type and ObjectType
+match: legacy_kit.variant and LegacyKitVariant
+match: legacy_kit_recovery_session.status and LegacyKitRecoveryStatus
+match: memory_shares.type and MemoryShareType
+left out: authenticator_entity: a rule over encrypted_data, is_deleted (code/server/migrations/52_authenticator.up.sql:29)
+left out: collection_actions: a rule over file_id, action (code/server/migrations/113_create_collection_actions.up.sql:13)
+left out: collection_share_auto_accept: a rule over recipient_user_id, inviter_user_id (code/server/migrations/180_collection_share_acceptance.up.sql:11)
+left out: collection_shares: a rule over encrypted_key, pq_encrypted_key (code/server/migrations/175_pq.up.sql:13)
+left out: comments: a rule over cipher, nonce, is_deleted (code/server/migrations/114_comments_reactions.up.sql:93)
+left out: comments: a rule over user_id, anon_user_id (code/server/migrations/114_comments_reactions.up.sql:97)
+left out: contact_entity: a rule over profile_picture_attachment_id, encrypted_data, is_deleted (code/server/migrations/120_contacts.up.sql:14)
+left out: emergency_contact: a rule over user_id, emergency_contact_id (code/server/migrations/93_emergency_contact.up.sql:18)
+left out: emergency_contact: a rule over state, encrypted_key, pq_encrypted_key (code/server/migrations/175_pq.up.sql:24)
+left out: entity_data: a rule over encrypted_data, is_deleted (code/server/migrations/62_entity_store.up.sql:31)
+left out: families: a rule over admin_id, member_id, status (code/server/migrations/43_family_plan.up.sql:33)
+left out: key_attributes: a rule over pq_public_key, pq_encrypted_secret_key, pq_secret_key_decryption_nonce (code/server/migrations/175_pq.up.sql:6)
+left out: legacy_kit: a rule over auth_public_key, pq_auth_public_key (code/server/migrations/175_pq.up.sql:36)
+left out: public_collection_tokens: a rule over pw_hash, pw_nonce (code/server/migrations/40_advance_url_settings.up.sql:19)
+left out: reactions: a rule over file_id, comment_id (code/server/migrations/114_comments_reactions.up.sql:165)
+left out: reactions: a rule over cipher, nonce, is_deleted (code/server/migrations/114_comments_reactions.up.sql:171)
+left out: reactions: a rule over user_id, anon_user_id (code/server/migrations/114_comments_reactions.up.sql:185)
+left out: space_friend_requests: a rule over requester_space_id, target_space_id (code/server/migrations/126_space.up.sql:181)
+left out: space_friend_shares: a rule over space_id, friend_space_id (code/server/migrations/126_space.up.sql:162)
+left out: space_messages: a rule over sender_space_id, recipient_space_id (code/server/migrations/126_space.up.sql:236)
+left out: space_messages: a rule over kind, reply_post_id (code/server/migrations/126_space.up.sql:238)
+left out: space_messages: a rule over kind, reply_post_id, reply_message_id (code/server/migrations/126_space.up.sql:239)
+left out: space_messages: a rule over kind, reply_post_id, reply_message_id, recipient_liked_at (code/server/migrations/126_space.up.sql:240)
+left out: space_messages: a rule over kind, reply_post_id, reply_message_id, recipient_liked_at (code/server/migrations/126_space.up.sql:241)
+left out: space_messages: a rule over recipient_liked_at, is_deleted (code/server/migrations/126_space.up.sql:243)
+left out: space_messages: a rule over reply_post_id, reply_message_id (code/server/migrations/126_space.up.sql:245)
+left out: space_messages: a rule over kind, message_cipher, sender_encrypted_message_key, recipient_encrypted_message_key, is_deleted (code/server/migrations/126_space.up.sql:248)
+left out: space_messages: a rule over kind, recipient_liked_at, is_deleted, sender_encrypted_reaction, recipient_encrypted_reaction (code/server/migrations/178_space_pq_keys.up.sql:8)
+left out: space_notification_read_markers: a rule over viewer_space_id, friend_space_id (code/server/migrations/126_space.up.sql:51)
+left out: space_notifications: a rule over recipient_space_id, actor_space_id (code/server/migrations/150_space_notifications.up.sql:34)
+left out: space_notifications: a rule over kind, post_like_id, friend_request_id, poke_id, comment_id (code/server/migrations/153_space_comments.up.sql:24)
+left out: space_pokes: a rule over sender_space_id, recipient_space_id (code/server/migrations/150_space_notifications.up.sql:17)
+left out: space_web_push_subscriptions: a rule over session_token_hash, link_id (code/server/migrations/130_space_web_push.up.sql:13)
+left out: spaces: a rule over space_id, referred_by_space_id (code/server/migrations/126_space.up.sql:14)
+left out: trash: a rule over is_deleted, is_restored (code/server/migrations/32_add_trash_table.up.sql:23)
+left out: usage: a rule over photos_file_count, locker_file_count (code/server/migrations/133_file_counts.up.sql:6)
+left out: a script that changes tables or types only in some cases (code/server/migrations/168_queue_id_bigint.up.sql:1)
+left out: events.data: a rule about this kind of value (code/server/migrations/124_events.up.sql:6)
+differ: model and Model accept different values
+  = value: only SQL has `derived`
+  = example: only SQL accepts "derived"
+differ: emergency_contact.state and ContactState accept different values
+  = value: only SQL has `DELETED`
+  = example: only SQL accepts "DELETED"
+differ: storage_bonus.type and BonusType accept different values
+  = value: only SQL has `ANNIVERSARY`
+  = example: only SQL accepts "ANNIVERSARY"
+differ: space_messages.kind can never hold `post_like`
+differ: space_messages.kind can never hold `post_like`
+differ: space_messages.kind can never hold `friend_added`
+differ: space_messages.kind can never hold `post_like`
+differ: space_messages.kind can never hold `friend_added`
+missing: the SQL type collection_file_moderation has no Go type
+missing: the SQL type role_enum has no Go type
+missing: the SQL type s3region has no Go type
+missing: the SQL type share_acceptance_status has no Go type
+missing: the SQL type stage_enum has no Go type
+5 match, 0 partly, 8 differ, 5 missing, 237 unnamed, 0 not checked, 38 left out

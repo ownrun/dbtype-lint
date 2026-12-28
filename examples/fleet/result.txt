@@ -1,0 +1,56 @@
+match: host_bitlocker_pin_requests.status and BitLockerPINRequestStatus
+match: host_certificates.origin and HostCertificateOrigin
+match: host_mdm_apple_profiles.scope and PayloadScope
+match: mdm_apple_declarations.scope and PayloadScope
+match: vpp_client_users.status and VPPClientUserStatus
+left out: host_mdm_apple_bootstrap_packages: a rule over command_uuid, skipped (code/server/datastore/mysql/schema.sql:1233)
+left out: mdm_configuration_profile_labels: a rule over apple_profile_uuid, windows_profile_uuid, android_profile_uuid (code/server/datastore/mysql/schema.sql:2513)
+left out: mdm_configuration_profile_update_settings: a rule over windows_profile_uuid, apple_declaration_uuid (code/server/datastore/mysql/schema.sql:2528)
+left out: mdm_configuration_profile_variables: a rule over apple_profile_uuid, windows_profile_uuid, apple_declaration_uuid, android_profile_uuid, certificate_template_id, apple_ddm_activation_uuid, vpp_app_team_id (code/server/datastore/mysql/schema.sql:2561)
+left out: policies: a rule over resend_apple_profile_uuid, resend_windows_profile_uuid (code/server/datastore/mysql/schema.sql:3188)
+left out: trace_sampler_settings.high_volume_ratio: a rule about this kind of value (code/server/datastore/mysql/schema.sql:3864)
+left out: trace_sampler_settings.standard_ratio: a rule about this kind of value (code/server/datastore/mysql/schema.sql:3866)
+differ: setup_experience_status_results.status and SetupExperienceStatusResultStatus accept different values
+  = example: only SQL accepts "cancelled"
+differ: windows_zero_touch_hosts.status and WindowsZeroTouchStatus accept different values
+  = value: only Go has `canceled`
+  = example: only Go accepts "canceled"
+differ: abm_tokens.server_uuid can be NULL, and ABMToken.ServerUUID cannot
+differ: apple_software_update_assets.expiration_date can be NULL, and AppleSoftwareUpdateAsset.ExpirationDate cannot
+differ: apple_software_update_assets.posting_date can be NULL, and AppleSoftwareUpdateAsset.PostingDate cannot
+differ: calendar_events.uuid can be NULL, and CalendarEvent.UUID cannot
+differ: carve_metadata.name can be NULL, and CarveMetadata.Name cannot
+differ: cron_stats.errors can be NULL, and CronStats.Errors cannot
+differ: cve_meta.description can be NULL, and CVEMeta.Description cannot
+differ: distributed_query_campaign_targets.distributed_query_campaign_id can be NULL, and DistributedQueryCampaignTarget.DistributedQueryCampaignID cannot
+differ: distributed_query_campaign_targets.target_id can be NULL, and DistributedQueryCampaignTarget.TargetID cannot
+differ: distributed_query_campaigns.query_id can be NULL, and DistributedQueryCampaign.QueryID cannot
+differ: distributed_query_campaigns.user_id can be NULL, and DistributedQueryCampaign.UserID cannot
+differ: host_certificate_templates.uuid can be NULL, and HostCertificateTemplate.UUID cannot
+differ: host_mdm.is_server can be NULL, and HostMDM.IsServer cannot
+differ: host_mdm_android_profiles.detail can be NULL, and HostMDMAndroidProfile.Detail cannot
+differ: host_mdm_apple_profiles.detail can be NULL, and HostMDMAppleProfile.Detail cannot
+differ: host_mdm_commands.command_uuid can be NULL, and HostMDMCommand.CommandUUID cannot
+differ: host_mdm_windows_profiles.detail can be NULL, and HostMDMWindowsProfile.Detail cannot
+differ: host_script_results.script_content_id can be NULL, and HostScriptResult.ScriptContentID cannot
+differ: host_users.groupname can be NULL, and HostUser.GroupName cannot
+differ: host_users.user_type can be NULL, and HostUser.Type cannot
+differ: hosts.detail_updated_at can be NULL, and Host.DetailUpdatedAt cannot
+differ: invites.name can be NULL, and Invite.Name cannot
+differ: jobs.error can be NULL, and Job.Error cannot
+differ: mdm_apple_declarations.token can be NULL, and MDMAppleDeclaration.Token cannot
+differ: mdm_apple_declarations.uploaded_at can be NULL, and MDMAppleDeclaration.UploadedAt cannot
+differ: mdm_apple_enrollment_profiles.token can be NULL, and MDMAppleEnrollmentProfile.Token cannot
+differ: nano_users.user_long_name can be NULL, and NanoUser.UserLongName cannot
+differ: nano_users.user_short_name can be NULL, and NanoUser.UserShortName cannot
+differ: operating_systems.os_version_id can be NULL, and OperatingSystem.OSVersionID cannot
+differ: scheduled_query_stats.denylisted can be NULL, and ScheduledQueryStats.Denylisted cannot
+differ: scheduled_query_stats.last_executed can be NULL, and ScheduledQueryStats.LastExecuted cannot
+differ: scheduled_query_stats.schedule_interval can be NULL, and ScheduledQueryStats.Interval cannot
+differ: scripts.script_content_id can be NULL, and Script.ScriptContentID cannot
+differ: software_cpe.software_id can be NULL, and SoftwareCPE.SoftwareID cannot
+differ: software_installers.pre_install_query can be NULL, and SoftwareInstaller.PreInstallQuery cannot
+differ: vpp_apps.country_code can be NULL, and VPPApp.CountryCode cannot
+differ: vpp_apps.title_id can be NULL, and VPPApp.TitleID cannot
+not checked: cannot compare host_mdm.personal_enrollment_type: the type of its field is unclear
+5 match, 0 partly, 39 differ, 0 missing, 655 unnamed, 1 not checked, 7 left out

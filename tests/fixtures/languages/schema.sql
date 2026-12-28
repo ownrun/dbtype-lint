@@ -32,3 +32,4 @@ CREATE TABLE public.people (
     zip text NOT NULL CHECK (length(zip) = 5),
     phone text NOT NULL CHECK (length(phone) <= 15)
 );
+CREATE TYPE public.paint AS ENUM ('red', 'blue');

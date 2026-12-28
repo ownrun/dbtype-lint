@@ -1,0 +1,103 @@
+left out: alias_target: a rule over destination_id, host_id (code/internal/db/schema/migrations/oss/postgres/85/04_alias_target.up.sql:33)
+left out: auth_account: a rule over scope_id, iam_user_id, iam_user_scope_id (code/internal/db/schema/migrations/oss/postgres/0/07_auth.up.sql:83)
+left out: auth_ldap_user_entry_search: a rule over user_dn, user_attr, user_filter (code/internal/db/schema/migrations/oss/postgres/65/01_ldap.up.sql:200)
+left out: auth_token: a rule over approximate_last_access_time, expiration_time (code/internal/db/schema/migrations/oss/postgres/0/11_auth_token.up.sql:27)
+left out: auth_token: a rule over create_time, expiration_time (code/internal/db/schema/migrations/oss/postgres/0/11_auth_token.up.sql:32)
+left out: credential_static_ssh_private_key_credential: a rule over private_key_passphrase_encrypted, private_key_passphrase_hmac (code/internal/db/schema/migrations/oss/postgres/42/01_ssh_private_key_passphrase.up.sql:11)
+left out: credential_vault_credential: a rule over last_renewal_time, expiration_time (code/internal/db/schema/migrations/oss/postgres/10/04_vault_credential.up.sql:408)
+left out: credential_vault_generic_library: a rule over http_method, http_request_body (code/internal/db/schema/migrations/oss/postgres/10/04_vault_credential.up.sql:291)
+left out: credential_vault_library: columns that a query or another table makes (code/internal/db/schema/migrations/oss/postgres/99/01_credential_vault_library_refactor.up.sql:615)
+left out: credential_vault_token: a rule over last_renewal_time, expiration_time (code/internal/db/schema/migrations/oss/postgres/10/04_vault_credential.up.sql:164)
+left out: iam_scope: a rule over type, parent_id (code/internal/db/schema/migrations/oss/postgres/0/06_iam.up.sql:33)
+left out: job_run: a rule over completed_count, total_count (code/internal/db/schema/migrations/oss/postgres/7/03_job.up.sql:65)
+left out: kms_data_key_version_destruction_job_run: a rule over total_count, completed_count (code/internal/db/schema/migrations/oss/postgres/56/03_create_kms_key_destructions.up.sql:37)
+left out: kms_data_key_version_destruction_job_run: a rule over total_count, completed_count, is_running (code/internal/db/schema/migrations/oss/postgres/56/03_create_kms_key_destructions.up.sql:39)
+left out: policy_storage_policy: a rule over retain_for_days, delete_after_days (code/internal/db/schema/migrations/oss/postgres/82/01_storage_policies.up.sql:32)
+left out: recording_channel_ssh: a rule over start_time, end_time (code/internal/db/schema/migrations/oss/postgres/71/11_session_recording.up.sql:360)
+left out: recording_connection: a rule over start_time, end_time (code/internal/db/schema/migrations/oss/postgres/71/11_session_recording.up.sql:229)
+left out: recording_session: a rule over start_time, end_time (code/internal/db/schema/migrations/oss/postgres/71/11_session_recording.up.sql:79)
+left out: recording_session: a rule over state, error_details (code/internal/db/schema/migrations/oss/postgres/71/11_session_recording.up.sql:93)
+left out: recording_session: a rule over retain_for_days, delete_after_days (code/internal/db/schema/migrations/oss/postgres/82/02_recording_session.up.sql:24)
+left out: recording_session: a rule over retain_until, delete_after (code/internal/db/schema/migrations/oss/postgres/82/02_recording_session.up.sql:28)
+left out: recording_session: a rule over retain_until, delete_time (code/internal/db/schema/migrations/oss/postgres/82/02_recording_session.up.sql:32)
+left out: server_worker: a rule over name, type (code/internal/db/schema/migrations/oss/postgres/34/02_worker_controller_tables.up.sql:66)
+left out: server_worker: a rule over address, last_status_time (code/internal/db/schema/migrations/oss/postgres/34/02_worker_controller_tables.up.sql:76)
+left out: server_worker: a rule over create_time, last_status_time (code/internal/db/schema/migrations/oss/postgres/34/02_worker_controller_tables.up.sql:90)
+left out: server_worker: a rule over type, last_status_time (code/internal/db/schema/migrations/oss/postgres/34/02_worker_controller_tables.up.sql:92)
+left out: wh_auth_token_accumulating_fact: a rule over auth_token_deleted_time, auth_token_approximate_last_access_time (code/internal/db/schema/migrations/oss/postgres/84/01_wh_auth_token.up.sql:66)
+left out: wh_auth_token_accumulating_fact: a rule over auth_token_issued_time, auth_token_approximate_active_time_range (code/internal/db/schema/migrations/oss/postgres/84/01_wh_auth_token.up.sql:69)
+left out: wh_auth_token_accumulating_fact: a rule over auth_token_approximate_last_access_time, auth_token_approximate_active_time_range (code/internal/db/schema/migrations/oss/postgres/84/01_wh_auth_token.up.sql:71)
+left out: wh_auth_token_accumulating_fact: a rule over auth_token_issued_time, auth_token_valid_time_range (code/internal/db/schema/migrations/oss/postgres/84/01_wh_auth_token.up.sql:73)
+left out: wh_auth_token_accumulating_fact: a rule over auth_token_deleted_time, auth_token_valid_time_range (code/internal/db/schema/migrations/oss/postgres/84/01_wh_auth_token.up.sql:75)
+left out: wh_auth_token_accumulating_fact: a rule over auth_token_approximate_active_time_range, auth_token_valid_time_range (code/internal/db/schema/migrations/oss/postgres/84/01_wh_auth_token.up.sql:77)
+left out: worker_auth_ca_certificate: a rule over not_valid_before, not_valid_after (code/internal/db/schema/migrations/oss/postgres/34/03_worker_authentication.up.sql:54)
+left out: a change of wt_full_name that cannot be followed: sql parser error: Expected: AS, found: text at Line: 20, Column: 28 (code/internal/db/schema/migrations/oss/postgres/1/02_domains.up.sql:20)
+left out: a script that makes statements about tables or types (code/internal/db/schema/migrations/oss/postgres/69/01_rename_constraints.up.sql:8)
+left out: a script that makes statements about tables or types (code/internal/db/schema/migrations/oss/postgres/69/01_rename_constraints.up.sql:66)
+left out: auth_ldap_account.member_of_groups: a rule about this kind of value (code/internal/db/schema/migrations/oss/postgres/65/01_ldap.up.sql:394)
+left out: auth_ldap_managed_group.group_names: a rule about this kind of value (code/internal/db/schema/migrations/oss/postgres/65/01_ldap.up.sql:547)
+left out: session_state.active_time_range: a rule about this kind of value (code/internal/db/schema/migrations/oss/postgres/92/02_session_state_tstzrange.up.sql:56)
+left out: auth_ldap_account.full_name: no single type wt_full_name is in these files (code/internal/db/schema/migrations/oss/postgres/65/01_ldap.up.sql:388)
+left out: auth_oidc_account.full_name: no single type wt_full_name is in these files (code/internal/db/schema/migrations/oss/postgres/2/04_oidc.up.sql:141)
+left out: credential_static_json_credential_hst.valid_range: no single type tstzrange is in these files (code/internal/db/schema/migrations/oss/postgres/71/13_static_credential_history.up.sql:52)
+left out: credential_static_password_credential_hst.valid_range: no single type tstzrange is in these files (code/internal/db/schema/migrations/oss/postgres/101/01_credential_static_password_credential.up.sql:81)
+left out: credential_static_ssh_private_key_credential_hst.valid_range: no single type tstzrange is in these files (code/internal/db/schema/migrations/oss/postgres/71/13_static_credential_history.up.sql:129)
+left out: credential_static_store_hst.valid_range: no single type tstzrange is in these files (code/internal/db/schema/migrations/oss/postgres/71/13_static_credential_history.up.sql:160)
+left out: credential_static_username_password_credential_hst.valid_range: no single type tstzrange is in these files (code/internal/db/schema/migrations/oss/postgres/71/13_static_credential_history.up.sql:90)
+left out: credential_static_username_password_domain_credential_hst.valid_range: no single type tstzrange is in these files (code/internal/db/schema/migrations/oss/postgres/98/01_credential_static_username_password_domain_credential.up.sql:92)
+left out: credential_vault_generic_library_hst.valid_range: no single type tstzrange is in these files (code/internal/db/schema/migrations/oss/postgres/71/15_dynamic_credential_history.up.sql:64)
+left out: credential_vault_ldap_library_hst.valid_range: no single type tstzrange is in these files (code/internal/db/schema/migrations/oss/postgres/100/01_credential_vault_ldap_library.up.sql:267)
+left out: credential_vault_ssh_cert_library_hst.valid_range: no single type tstzrange is in these files (code/internal/db/schema/migrations/oss/postgres/71/15_dynamic_credential_history.up.sql:108)
+left out: credential_vault_store_hst.valid_range: no single type tstzrange is in these files (code/internal/db/schema/migrations/oss/postgres/71/15_dynamic_credential_history.up.sql:144)
+left out: host_ip_address.address: no single type inet is in these files (code/internal/db/schema/migrations/oss/postgres/20/05_plugin_host.up.sql:239)
+left out: host_plugin_catalog_hst.valid_range: no single type tstzrange is in these files (code/internal/db/schema/migrations/oss/postgres/71/09_host_catalog_history.up.sql:104)
+left out: host_plugin_host_hst.valid_range: no single type tstzrange is in these files (code/internal/db/schema/migrations/oss/postgres/71/10_host_history.up.sql:105)
+left out: iam_scope_hst.valid_range: no single type tstzrange is in these files (code/internal/db/schema/migrations/oss/postgres/71/06_iam_history.up.sql:20)
+left out: iam_user_hst.valid_range: no single type tstzrange is in these files (code/internal/db/schema/migrations/oss/postgres/71/06_iam_history.up.sql:46)
+left out: session_connection.client_tcp_address: no single type inet is in these files (code/internal/db/schema/migrations/oss/postgres/0/51_connection.up.sql:94)
+left out: session_connection.connected_time_range: no single type tstzrange is in these files (code/internal/db/schema/migrations/oss/postgres/89/01_remove_session_connection_state.up.sql:31)
+left out: session_connection.endpoint_tcp_address: no single type inet is in these files (code/internal/db/schema/migrations/oss/postgres/0/51_connection.up.sql:104)
+left out: session_connection.user_client_ip: no single type inet is in these files (code/internal/db/schema/migrations/oss/postgres/21/02_session.up.sql:10)
+left out: session_state.active_time_range: no single type tstzrange is in these files (code/internal/db/schema/migrations/oss/postgres/92/02_session_state_tstzrange.up.sql:9)
+left out: static_host_catalog_hst.valid_range: no single type tstzrange is in these files (code/internal/db/schema/migrations/oss/postgres/71/09_host_catalog_history.up.sql:67)
+left out: static_host_hst.valid_range: no single type tstzrange is in these files (code/internal/db/schema/migrations/oss/postgres/71/10_host_history.up.sql:68)
+left out: target_rdp_hst.valid_range: no single type tstzrange is in these files (code/internal/db/schema/migrations/oss/postgres/98/04_rdp_targets.up.sql:98)
+left out: target_ssh_hst.valid_range: no single type tstzrange is in these files (code/internal/db/schema/migrations/oss/postgres/71/08_target_history.up.sql:21)
+left out: wh_auth_token_accumulating_fact.auth_token_approximate_active_time_range: no single type tstzrange is in these files (code/internal/db/schema/migrations/oss/postgres/84/01_wh_auth_token.up.sql:54)
+left out: wh_auth_token_accumulating_fact.auth_token_valid_time_range: no single type tstzrange is in these files (code/internal/db/schema/migrations/oss/postgres/84/01_wh_auth_token.up.sql:55)
+left out: wh_session_connection_accumulating_fact.client_tcp_address: no single type inet is in these files (code/internal/db/schema/migrations/oss/postgres/0/68_wh_session_facts.up.sql:148)
+left out: wh_session_connection_accumulating_fact.endpoint_tcp_address: no single type inet is in these files (code/internal/db/schema/migrations/oss/postgres/0/68_wh_session_facts.up.sql:152)
+differ: oplog_entry.id holds numbers that do not fit into Entry.Id
+  = example: 9223372036854775807
+differ: oplog_metadata.entry_id holds numbers that do not fit into Metadata.EntryId
+  = example: 9223372036854775807
+differ: oplog_metadata.id holds numbers that do not fit into Metadata.Id
+  = example: 9223372036854775807
+differ: oplog_ticket.id holds numbers that do not fit into Ticket.Id
+  = example: 9223372036854775807
+differ: oplog_ticket.version holds numbers that do not fit into Ticket.Version
+  = example: 9223372036854775807
+missing: the SQL type kms_scope_id has no Go type
+missing: the SQL type kms_version has no Go type
+missing: the SQL type wh_bytes_transmitted has no Go type
+missing: the SQL type wh_dim_key has no Go type
+missing: the SQL type wh_inet_port has no Go type
+missing: the SQL type wt_controller_id has no Go type
+missing: the SQL type wt_version has no Go type
+not checked: cannot read the rule of the SQL type wh_public_id
+not checked: cannot read the rule of the SQL type wh_user_id
+not checked: cannot read the rule of the SQL type wt_alias
+not checked: cannot read the rule of the SQL type wt_bexprfilter
+not checked: cannot read the rule of the SQL type wt_canonical_grant
+not checked: cannot read the rule of the SQL type wt_description
+not checked: cannot read the rule of the SQL type wt_email
+not checked: cannot read the rule of the SQL type wt_name
+not checked: cannot read the rule of the SQL type wt_network_address
+not checked: cannot read the rule of the SQL type wt_public_id
+not checked: cannot read the rule of the SQL type wt_scope_id
+not checked: cannot read the rule of the SQL type wt_sentinel
+not checked: cannot read the rule of the SQL type wt_tagpair
+not checked: cannot read the rule of the SQL type wt_target_alias
+not checked: cannot read the rule of the SQL type wt_url
+not checked: cannot read the rule of the SQL type wt_url_safe_id
+0 match, 0 partly, 5 differ, 7 missing, 249 unnamed, 16 not checked, 69 left out

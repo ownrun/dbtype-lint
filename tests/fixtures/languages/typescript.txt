@@ -70,6 +70,12 @@ differ: public.user_accounts.tier and Tier accept different values
   = numbers: SQL allows 1 to 2, TypeScript allows 1 to 3
   = example: only TypeScript accepts 3
 
+missing: the SQL type public.paint has no TypeScript type
+  --> schema.sql:35:13
+   |
+35 | CREATE TYPE public.paint AS ENUM ('red', 'blue');
+   |             ^^^^^^^^^^^^ there is no TypeScript type Paint
+
 unnamed: public.orders.code needs a type of its own
   --> schema.sql:14:5
    |
@@ -144,4 +150,4 @@ not checked: cannot compare public.people.phone: cannot read the rule of Phone
 54 |   phone: Phone;
    |   ^^^^^ Person.phone holds Phone
 
-11 match, 1 partly, 4 differ, 0 missing, 7 unnamed, 2 not checked, 0 left out
+11 match, 1 partly, 4 differ, 1 missing, 7 unnamed, 2 not checked, 0 left out

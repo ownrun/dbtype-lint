@@ -90,6 +90,12 @@ differ: public.people.age and Person.age accept different values
   = numbers: SQL allows 0 to 150, Java allows 0 to 120
   = example: only SQL accepts 121
 
+missing: the SQL type public.paint has no Java type
+  --> schema.sql:35:13
+   |
+35 | CREATE TYPE public.paint AS ENUM ('red', 'blue');
+   |             ^^^^^^^^^^^^ there is no Java type Paint
+
 unnamed: public.orders.code needs a type of its own
   --> schema.sql:14:5
    |
@@ -235,4 +241,4 @@ not checked: cannot compare public.people.zip: cannot read the rule of Slug
 31 |     Optional<Slug> zip;
    |                    ^^^ Person.zip holds Slug
 
-2 match, 0 partly, 6 differ, 0 missing, 13 unnamed, 5 not checked, 0 left out
+2 match, 0 partly, 6 differ, 1 missing, 13 unnamed, 5 not checked, 0 left out

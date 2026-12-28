@@ -1,0 +1,106 @@
+match: actiontype and ActionType
+match: apikeypermission and ApiKeyPermission
+match: attachmentexportstatus and AttachmentExportStatus
+match: bootstrapadminmarker and BootstrapAdminMarker
+match: brandkitavailability and BrandKitAvailability
+match: brandkitlogoplacement and BrandKitLogoPlacement
+match: contactattributedatatype and ContactAttributeDataType
+match: contactattributetype and ContactAttributeType
+match: contactdirectorymatchingkey and ContactDirectoryMatchingKey
+match: creativedevicetype and CreativeDeviceType
+match: creativeshowon and CreativeShowOn
+match: creativestatus and CreativeStatus
+match: creativetype and CreativeType
+match: dashboardvieweraccessjoin and DashboardViewerAccessJoin
+match: dashboardwidgetkind and DashboardWidgetKind
+match: datamigrationstatus and DataMigrationStatus
+match: datamigrationstatus and DataMigrationStatus
+match: deletioncleanupkind and DeletionCleanupKind
+match: displayoptions and displayOptions
+match: distributionaccess and DistributionAccess
+match: distributionstatus and DistributionStatus
+match: distributiontype and DistributionType
+match: embeddeddatasource and EmbeddedDataSource
+match: embeddeddatatype and EmbeddedDataType
+match: feedbacksourceelementscope and FeedbackSourceElementScope
+match: feedbacksourceimportmode and FeedbackSourceImportMode
+match: feedbacksourcestatus and FeedbackSourceStatus
+match: feedbacksourcetype and FeedbackSourceType
+match: hubfieldtype and HubFieldType
+match: identityprovider and IdentityProvider
+match: integrationtype and IntegrationType
+match: mcpgrantaccess and McpGrantAccess
+match: organizationrole and OrganizationRole
+match: pipelinetriggers and PipelineTriggers
+match: responseoutcome and ResponseOutcome
+match: responsequotalinkstatus and ResponseQuotaLinkStatus
+match: retentionentity and RetentionEntity
+match: retentionexemptionsource and RetentionExemptionSource
+match: retentionrunitemaction and RetentionRunItemAction
+match: retentionrunkind and RetentionRunKind
+match: retentionskipreason and RetentionSkipReason
+match: retentionsurveycondition and RetentionSurveyCondition
+match: retentiontargettype and RetentionTargetType
+match: surveyattributefiltercondition and SurveyAttributeFilterCondition
+match: surveycollaboratorpermission and SurveyCollaboratorPermission
+match: surveyinvitesource and SurveyInviteSource
+match: surveyinvitestatus and SurveyInviteStatus
+match: surveyoverlay and SurveyOverlay
+match: surveyquotaaction and SurveyQuotaAction
+match: surveyscriptmode and SurveyScriptMode
+match: surveystatus and SurveyStatus
+match: surveytype and SurveyType
+match: surveyvisibility and SurveyVisibility
+match: teamuserrole and TeamUserRole
+match: webhooksource and WebhookSource
+match: widgetplacement and WidgetPlacement
+match: workflowrunlogstatus and WorkflowRunLogStatus
+match: workflowrunstatus and WorkflowRunStatus
+match: workflowstatus and WorkflowStatus
+match: workspaceteampermission and WorkspaceTeamPermission
+left out: creative: a rule over surveyid, linkurl (code/packages/database/migration/20261016150000_add_creatives/migration.sql:80)
+left out: creative: a rule over surveyid, linkurl, popupid (code/packages/database/migration/20261217120000_add_popup_creatives/migration.sql:65)
+left out: deletioncleanup: a rule over kind, tenantids, responseids, filekeys (code/packages/database/migration/20261130120001_allow_hub_tenant_deletion_cleanup/migration.sql:27)
+left out: deletioncleanup: a rule over kind, organizationid, workspaceid, surveyid, tenantids, responseids, filekeys (code/packages/database/migration/20261130120001_allow_hub_tenant_deletion_cleanup/migration.sql:41)
+left out: retentionexemption: a rule over revokedat, revokedbyid (code/packages/database/migration/20261007120000_add_data_retention_tables/migration.sql:160)
+left out: retentionexemption: a rule over source, reason (code/packages/database/migration/20261007120000_add_data_retention_tables/migration.sql:168)
+left out: retentionnotice: a rule over entity, surveyid, userid (code/packages/database/migration/20261007120000_add_data_retention_tables/migration.sql:248)
+left out: retentionnotice: a rule over deliveredat, emailsent (code/packages/database/migration/20261007120000_add_data_retention_tables/migration.sql:255)
+left out: retentionpolicy: a rule over warndays, perioddays (code/packages/database/migration/20261007120000_add_data_retention_tables/migration.sql:108)
+left out: retentionpolicy: a rule over enabled, enabledat (code/packages/database/migration/20261007120000_add_data_retention_tables/migration.sql:115)
+left out: retentionpolicy: a rule over entity, conditions (code/packages/database/migration/20261007120000_add_data_retention_tables/migration.sql:122)
+left out: retentionrunitem: a rule over action, skipreason (code/packages/database/migration/20261007120000_add_data_retention_tables/migration.sql:225)
+left out: taxonomycontextdelivery: a rule over desiredversion, appliedversion (code/packages/database/migration/20261214110015_add_taxonomy_context_delivery/migration.sql:9)
+left out: taxonomycontextdelivery: a rule over desiredversion, appliedversion (code/packages/database/migration/20261214110015_add_taxonomy_context_delivery/migration.sql:39)
+left out: a script that makes statements about tables or types (code/packages/database/migration/20260528120000_rename_connector_to_feedback_source/migration.sql:66)
+left out: a script that changes tables or types only in some cases (code/packages/database/migration/20260826120000_eng_2612_merge_line_chart_type_into_area/migration.sql:23)
+left out: a script that changes tables or types only in some cases (code/packages/database/migration/20261214110011_fix_chart_dataset_delete_order/migration.sql:6)
+left out: creative.displaypercentage: a rule about this kind of value (code/packages/database/migration/20261016150000_add_creatives/migration.sql:87)
+left out: deletioncleanup.filekeys: a list of any texts (code/packages/database/migration/20261008120000_add_deletion_cleanup/migration.sql:29)
+left out: deletioncleanup.responseids: a list of any texts (code/packages/database/migration/20261008120000_add_deletion_cleanup/migration.sql:28)
+left out: deletioncleanup.tenantids: a list of any texts (code/packages/database/migration/20261008120000_add_deletion_cleanup/migration.sql:27)
+left out: invite.teamids: a list of any texts (code/packages/database/migration/20241210131647_adds_team_ids_to_invite/migration.sql:2)
+left out: oauthaccesstoken.requesteduserinfoclaims: a list of any texts (code/packages/database/migration/20260812110000_eng_2343_better_auth_17_resource_model/migration.sql:26)
+left out: oauthaccesstoken.resources: a list of any texts (code/packages/database/migration/20260812110000_eng_2343_better_auth_17_resource_model/migration.sql:27)
+left out: oauthaccesstoken.scopes: a list of any texts (code/packages/database/migration/20260702093000_add_better_auth_oauth_provider/migration.sql:81)
+left out: oauthclient.clientcredentialsscopes: a list of any texts (code/packages/database/migration/20260812110000_eng_2343_better_auth_17_resource_model/migration.sql:17)
+left out: oauthclient.contacts: a list of any texts (code/packages/database/migration/20260702093000_add_better_auth_oauth_provider/migration.sql:33)
+left out: oauthclient.granttypes: a list of any texts (code/packages/database/migration/20260702093000_add_better_auth_oauth_provider/migration.sql:42)
+left out: oauthclient.postlogoutredirecturis: a list of any texts (code/packages/database/migration/20260702093000_add_better_auth_oauth_provider/migration.sql:40)
+left out: oauthclient.redirecturis: a list of any texts (code/packages/database/migration/20260702093000_add_better_auth_oauth_provider/migration.sql:39)
+left out: oauthclient.responsetypes: a list of any texts (code/packages/database/migration/20260702093000_add_better_auth_oauth_provider/migration.sql:43)
+left out: oauthclient.scopes: a list of any texts (code/packages/database/migration/20260702093000_add_better_auth_oauth_provider/migration.sql:26)
+left out: oauthconsent.requesteduserinfoclaims: a list of any texts (code/packages/database/migration/20260812110000_eng_2343_better_auth_17_resource_model/migration.sql:40)
+left out: oauthconsent.resources: a list of any texts (code/packages/database/migration/20260812110000_eng_2343_better_auth_17_resource_model/migration.sql:41)
+left out: oauthconsent.scopes: a list of any texts (code/packages/database/migration/20260702093000_add_better_auth_oauth_provider/migration.sql:92)
+left out: oauthrefreshtoken.requesteduserinfoclaims: a list of any texts (code/packages/database/migration/20260812110000_eng_2343_better_auth_17_resource_model/migration.sql:33)
+left out: oauthrefreshtoken.resources: a list of any texts (code/packages/database/migration/20260812110000_eng_2343_better_auth_17_resource_model/migration.sql:34)
+left out: oauthrefreshtoken.scopes: a list of any texts (code/packages/database/migration/20260702093000_add_better_auth_oauth_provider/migration.sql:65)
+left out: oauthresource.allowedscopes: a list of any texts (code/packages/database/migration/20260812110000_eng_2343_better_auth_17_resource_model/migration.sql:52)
+left out: onlineupgradestate.completedphases: a list of any texts (code/packages/database/migration/20261013120000_add_online_upgrade_state/migration.sql:6)
+left out: webhook.surveyids: a list of any texts (code/packages/database/migration/20230710112555_add_survey_ids_to_webhooks/migration.sql:2)
+differ: retentionexemption.entity and RetentionEntity accept different values
+  = value: only TypeScript has `members`
+  = example: only TypeScript accepts "members"
+not checked: cannot read the rule of the SQL type charttype
+60 match, 0 partly, 1 differ, 0 missing, 306 unnamed, 1 not checked, 41 left out

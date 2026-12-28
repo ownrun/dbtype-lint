@@ -1,0 +1,54 @@
+match: deletion_kind and DeletionKind
+match: iceberg_type_kind and IcebergTypeKind
+match: tabular_type and TabularType
+match: view_format_version and ViewFormatVersion
+match: view_representation_type and ViewRepresentationType
+left out: grant_assignment: a rule over principal_type, user_id, role_id (code/crates/lakekeeper-storage-postgres/migrations/20260811000000_grants.sql:71)
+left out: grant_assignment: a rule over resource_type, project_id, warehouse_id, namespace_id, tabular_id, tag_definition_id (code/crates/lakekeeper-storage-postgres/migrations/20260811000000_grants.sql:75)
+left out: grant_assignment: a rule over principal_type, resource_type (code/crates/lakekeeper-storage-postgres/migrations/20261005000000_server_grants_users_only.sql:9)
+left out: grant_assignment: a rule over resource_type, namespace_name (code/crates/lakekeeper-storage-postgres/migrations/20261111120000_grant_namespace_path.sql:54)
+left out: health_iceberg_table: a rule over status, live_data_bytes, live_delete_bytes, live_metadata_bytes (code/crates/lakekeeper-storage-postgres/migrations/20261123120000_health_iceberg_table.sql:38)
+left out: role_membership: a rule over parent_role_id, member_role_id (code/crates/lakekeeper-storage-postgres/migrations/20260601000000_role_membership.sql:10)
+left out: tabular: a rule over typ, metadata_location (code/crates/lakekeeper-storage-postgres/migrations/20260529000000_add_generic_table.sql:31)
+left out: tag: a rule over namespace_id, tabular_id (code/crates/lakekeeper-storage-postgres/migrations/20260720000000_tags.sql:75)
+left out: tag: a rule over tabular_id, field_id (code/crates/lakekeeper-storage-postgres/migrations/20260720000000_tags.sql:77)
+left out: task: a rule over warehouse_id, entity_type (code/crates/lakekeeper-storage-postgres/migrations/20260529000000_add_generic_table.sql:38)
+left out: task: a rule over entity_id, entity_name, entity_type (code/crates/lakekeeper-storage-postgres/migrations/20261015120000_endpoint_names_as_text_and_task_schedules.sql:143)
+left out: task_log: a rule over warehouse_id, entity_type (code/crates/lakekeeper-storage-postgres/migrations/20260529000000_add_generic_table.sql:49)
+left out: task_log: a rule over entity_id, entity_name, entity_type (code/crates/lakekeeper-storage-postgres/migrations/20261015120000_endpoint_names_as_text_and_task_schedules.sql:150)
+left out: task_schedule: a rule over schedule_id, project_id, warehouse_id, queue_name, schedule_key (code/crates/lakekeeper-storage-postgres/migrations/20261015120000_endpoint_names_as_text_and_task_schedules.sql:112)
+left out: warehouse: a rule over tabular_expiration_seconds, tabular_delete_mode (code/crates/lakekeeper-storage-postgres/migrations/20240909120857_configurable_drops.sql:8)
+left out: warehouse: a rule over allowed_format_versions, default_format_version (code/crates/lakekeeper-storage-postgres/migrations/20260529120000_warehouse_format_version_policy.sql:9)
+left out: a function that can change tables or types (code/crates/lakekeeper-storage-postgres/migrations/20240620151429_timecolumns.sql:1)
+left out: a change of tabular that cannot be followed: no earlier migration creates the rule unique_name_per_namespace_id (code/crates/lakekeeper-storage-postgres/migrations/20240898175225_tabular_deletion_extended.sql:6)
+left out: a change of task_log that cannot be followed: no earlier migration creates the column (code/crates/lakekeeper-storage-postgres/migrations/20250826171037_task_runtime_information.sql:28)
+left out: a script that changes tables or types only in some cases (code/crates/lakekeeper-storage-postgres/migrations/20261105120000_table_snapshot_table_fkey.sql:2)
+left out: generic_table.schema_info: a rule about this kind of value (code/crates/lakekeeper-storage-postgres/migrations/20260529000000_add_generic_table.sql:77)
+left out: generic_table.statistics: a rule about this kind of value (code/crates/lakekeeper-storage-postgres/migrations/20260529000000_add_generic_table.sql:79)
+left out: grant_assignment.namespace_name: a rule about a list (code/crates/lakekeeper-storage-postgres/migrations/20261111120000_grant_namespace_path.sql:57)
+left out: health_iceberg_table.result: a rule about this kind of value (code/crates/lakekeeper-storage-postgres/migrations/20261123120000_health_iceberg_table.sql:26)
+left out: server.single_row: a rule about this kind of value (code/crates/lakekeeper-storage-postgres/migrations/20241011203612_server.sql:7)
+left out: tag_definition.scope: a rule about a list (code/crates/lakekeeper-storage-postgres/migrations/20260720000000_tags.sql:29)
+left out: warehouse.allowed_format_versions: a rule about a list (code/crates/lakekeeper-storage-postgres/migrations/20260529120000_warehouse_format_version_policy.sql:7)
+left out: cache_change_log.keys: a list of any texts (code/crates/lakekeeper-storage-postgres/migrations/20261021120000_cache_change_log.sql:8)
+left out: cache_change_log.xid: no single type xid8 is in these files (code/crates/lakekeeper-storage-postgres/migrations/20261021120000_cache_change_log.sql:5)
+left out: namespace.namespace_name: a list of any texts (code/crates/lakekeeper-storage-postgres/migrations/04_namespace.sql:5)
+left out: tabular.tabular_namespace_name: a list of any texts (code/crates/lakekeeper-storage-postgres/migrations/20250923164029_fuzzy_tabular_search.sql:16)
+left out: task.entity_name: a list of any texts (code/crates/lakekeeper-storage-postgres/migrations/20250919101934_add_task_entity_name.sql:4)
+left out: task_log.entity_name: a list of any texts (code/crates/lakekeeper-storage-postgres/migrations/20250919101934_add_task_entity_name.sql:7)
+missing: the SQL type api_endpoints has no Rust type
+missing: the SQL type entity_type has no Rust type
+missing: the SQL type grant_principal_type has no Rust type
+missing: the SQL type grant_resource_type has no Rust type
+missing: the SQL type health_status has no Rust type
+missing: the SQL type managed_by has no Rust type
+missing: the SQL type table_format_version has no Rust type
+missing: the SQL type tabular_delete_mode has no Rust type
+missing: the SQL type tag_source has no Rust type
+missing: the SQL type tag_value_kind has no Rust type
+missing: the SQL type task_final_status has no Rust type
+missing: the SQL type task_intermediate_status has no Rust type
+missing: the SQL type user_last_updated_with has no Rust type
+missing: the SQL type user_type has no Rust type
+missing: the SQL type warehouse_status has no Rust type
+5 match, 0 partly, 0 differ, 15 missing, 57 unnamed, 0 not checked, 33 left out

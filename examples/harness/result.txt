@@ -1,0 +1,39 @@
+left out: autolinks: a rule over autolink_repo_id, autolink_space_id (code/app/store/database/migrate/postgres/0167.up.sql:24)
+left out: labels: a rule over label_space_id, label_repo_id (code/app/store/database/migrate/postgres/0060_create_table_labels.up.sql:21)
+left out: manifest_references: a rule over manifest_ref_parent_id, manifest_ref_child_id (code/app/store/database/migrate/postgres/0067_create_ar_tables.up.sql:146)
+left out: a change of migrations that cannot be followed: no earlier migration creates it (code/app/store/database/migrate/postgres/0000_alter_table_migrations.up.sql:2)
+left out: a change of webhooks that cannot be followed: no earlier migration creates the column (code/app/store/database/migrate/postgres/0021_alter_table_webhook_add_internal_down.sql:1)
+left out: a change of infra_provisioned that cannot be followed: no earlier migration creates the column (code/app/store/database/migrate/postgres/0058_alter_cde_infraprovisioned_down.sql:1)
+left out: a change of infra_provisioned that cannot be followed: no earlier migration creates the column (code/app/store/database/migrate/postgres/0058_alter_cde_infraprovisioned_down.sql:2)
+left out: a change of images that cannot be followed: no earlier migration creates the rule unique_image_registry_id_and_name (code/app/store/database/migrate/postgres/0135_alter_images_add_image_type.up.sql:2)
+differ: ai_tasks.aitask_gitspace_instance_id can be NULL, and aiTask.GitspaceInstanceID cannot
+differ: gitspace_configs.gconf_branch can be NULL, and gitspaceConfig.Branch cannot
+differ: gitspace_events.geven_query_key can be NULL, and gitspaceEvent.QueryKey cannot
+differ: lfs_objects.lfs_object_repo_id can be NULL, and lfsObject.RepoID cannot
+differ: principals.principal_admin can be NULL, and Principal.Admin cannot
+differ: principals.principal_blocked can be NULL, and Principal.Blocked cannot
+differ: principals.principal_created can be NULL, and Principal.Created cannot
+differ: principals.principal_display_name can be NULL, and Principal.DisplayName cannot
+differ: principals.principal_email can be NULL, and Principal.Email cannot
+differ: principals.principal_salt can be NULL, and Principal.Salt cannot
+differ: principals.principal_uid can be NULL, and Principal.UID cannot
+differ: principals.principal_uid_unique can be NULL, and principal.UIDUnique cannot
+differ: principals.principal_updated can be NULL, and Principal.Updated cannot
+differ: pullreq_activities.pullreq_activity_created_by can be NULL, and pullReqActivity.CreatedBy cannot
+differ: repositories.repo_description can be NULL, and repository.Description cannot
+differ: spaces.space_description can be NULL, and space.Description cannot
+differ: tokens.token_created_by can be NULL, and Token.CreatedBy cannot
+differ: tokens.token_issued_at can be NULL, and Token.IssuedAt cannot
+differ: tokens.token_principal_id can be NULL, and Token.PrincipalID cannot
+differ: tokens.token_uid can be NULL, and Token.Identifier cannot
+differ: usage_metrics.usage_metric_updated can be NULL, and usageMetric.Updated cannot
+differ: usergroups.usergroup_created can be NULL, and UserGroup.Created cannot
+differ: usergroups.usergroup_description can be NULL, and UserGroup.Description cannot
+differ: usergroups.usergroup_updated can be NULL, and UserGroup.Updated cannot
+differ: webhooks.webhook_uid can be NULL, and webhook.Identifier cannot
+differ: ON DELETE SET NULL can never empty git_signature_results.git_signature_result_principal_id
+differ: ON DELETE SET NULL can never empty rules.rule_created_by
+missing: the SQL type image_type_enum has no Go type
+missing: the SQL type registry_task_status has no Go type
+missing: the SQL type upstream_proxy_config_firewall_mode has no Go type
+0 match, 0 partly, 27 differ, 3 missing, 364 unnamed, 0 not checked, 8 left out

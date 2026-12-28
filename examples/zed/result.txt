@@ -1,0 +1,8 @@
+differ: notifications.content can be NULL, and Model.content cannot
+differ: project_repositories.abs_path can be NULL, and Model.abs_path cannot
+differ: project_repositories.entry_ids can be NULL, and Model.entry_ids cannot
+differ: worktree_entries.is_deleted can be NULL, and Model.is_deleted cannot
+differ: worktree_entries.scan_id can be NULL, and Model.scan_id cannot
+differ: worktree_settings_files.kind can be NULL, and Model.kind cannot
+differ: worktrees.completed_scan_id can be NULL, and Model.completed_scan_id cannot
+0 match, 0 partly, 7 differ, 0 missing, 53 unnamed, 0 not checked, 0 left out

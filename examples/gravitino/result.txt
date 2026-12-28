@@ -1,0 +1,11 @@
+left out: entity_change_log.id: no single type bigserial is in these files (code/scripts/postgresql/schema-2.0.0-postgresql.sql:1199)
+left out: group_role_rel.id: no single type bigserial is in these files (code/scripts/postgresql/schema-2.0.0-postgresql.sql:419)
+left out: job_metrics.id: no single type bigserial is in these files (code/scripts/postgresql/schema-2.0.0-postgresql.sql:1170)
+left out: ontology_mapping_version_info.id: no single type bigserial is in these files (code/scripts/postgresql/schema-2.0.0-postgresql.sql:1572)
+left out: ontology_version_info.id: no single type bigserial is in these files (code/scripts/postgresql/schema-2.0.0-postgresql.sql:1505)
+left out: policy_role_relation_meta.id: no single type bigserial is in these files (code/scripts/postgresql/schema-2.0.0-postgresql.sql:773)
+left out: policy_tag_relation_meta.id: no single type bigserial is in these files (code/scripts/postgresql/schema-2.0.0-postgresql.sql:748)
+left out: table_maintenance_action.action_id: no single type bigserial is in these files (code/scripts/postgresql/schema-2.0.0-postgresql.sql:1336)
+left out: table_metrics.id: no single type bigserial is in these files (code/scripts/postgresql/schema-2.0.0-postgresql.sql:1161)
+left out: table_snapshot_metrics.metrics_id: no single type bigserial is in these files (code/scripts/postgresql/schema-2.0.0-postgresql.sql:1362)
+0 match, 0 partly, 0 differ, 0 missing, 216 unnamed, 0 not checked, 10 left out

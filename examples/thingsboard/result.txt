@@ -1,0 +1,20 @@
+left out: custom_menu.user_group_names: a list of any texts (code/dao/src/main/resources/sql/schema-entities.sql:1254)
+left out: key_dictionary.key_id: no single type serial is in these files (code/dao/src/main/resources/sql/schema-entities.sql:765)
+left out: ota_package.data: no single type oid is in these files (code/dao/src/main/resources/sql/schema-entities.sql:274)
+left out: widget_type.tags: a list of any texts (code/dao/src/main/resources/sql/schema-entities.sql:607)
+differ: asset_profile.is_default can be NULL, and AssetProfileEntity.isDefault cannot
+differ: device_profile.is_default can be NULL, and DeviceProfileEntity.isDefault cannot
+differ: group_permission.is_public can be NULL, and GroupPermissionEntity.isPublic cannot
+differ: qr_code_settings.android_enabled can be NULL, and QrCodeSettingsEntity.androidEnabled cannot
+differ: qr_code_settings.ios_enabled can be NULL, and QrCodeSettingsEntity.iosEnabled cannot
+differ: qr_code_settings.use_default_app can be NULL, and QrCodeSettingsEntity.useDefaultApp cannot
+differ: qr_code_settings.use_system_settings can be NULL, and QrCodeSettingsEntity.useSystemSettings cannot
+differ: queue.consumer_per_partition can be NULL, and QueueEntity.consumerPerPartition cannot
+differ: queue.pack_processing_timeout can be NULL, and QueueEntity.packProcessingTimeout cannot
+differ: queue.partitions can be NULL, and QueueEntity.partitions cannot
+differ: queue.poll_interval can be NULL, and QueueEntity.pollInterval cannot
+differ: rule_node.singleton_mode can be NULL, and RuleNodeEntity.singletonMode cannot
+differ: tenant_profile.is_default can be NULL, and TenantProfileEntity.isDefault cannot
+differ: tenant_profile.isolated_tb_rule_engine can be NULL, and TenantProfileEntity.isolatedTbRuleEngine cannot
+differ: user_credentials.enabled can be NULL, and UserCredentialsEntity.enabled cannot
+0 match, 0 partly, 15 differ, 0 missing, 419 unnamed, 0 not checked, 4 left out

@@ -1,0 +1,6 @@
+left out: asset: a rule over id, parent_id (code/manager/src/main/resources/org/openremote/manager/setup/database/V20191202_01__Schema.sql:30)
+left out: asset.path: no single type ltree is in these files (code/manager/src/main/resources/org/openremote/manager/setup/database/V20191202_01__Schema.sql:24)
+left out: provisioning_config.roles: a list of any texts (code/manager/src/main/resources/org/openremote/manager/setup/database/V20191202_01__Schema.sql:146)
+differ: gateway_connection.port holds numbers that do not fit into GatewayConnection.port
+  = example: 9223372036854775807
+0 match, 0 partly, 1 differ, 0 missing, 47 unnamed, 0 not checked, 3 left out

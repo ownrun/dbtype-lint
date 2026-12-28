@@ -409,24 +409,32 @@ fn cockroach_words(tokens: &[TokenWithSpan]) -> Vec<TokenWithSpan> {
     kept
 }
 
-/// Flyway puts the name of a schema into `${schema}.orders`. The places stay the same.
+/// Flyway puts the name of a schema into `${schema}.orders`, and templates of Go into
+/// `{{ .Schema }}.orders`. The places stay the same.
 fn without_placeholders(text: &str) -> String {
+    let text = without_names(text, ("${", "}."), "_-:.");
+    without_names(&text, ("{{", "}}."), "_-:. \"")
+}
+
+/// `others` are the characters that a name can have next to letters and digits.
+fn without_names(text: &str, (start, end): (&str, &str), others: &str) -> String {
     let mut kept = String::new();
     let mut rest = text;
-    while let Some((before, after)) = rest.split_once("${") {
+    while let Some((before, after)) = rest.split_once(start) {
         kept.push_str(before);
         let is_name = |name: &&str| {
             name.chars()
-                .all(|c| c.is_alphanumeric() || "_-:.".contains(c))
+                .all(|c| c.is_alphanumeric() || others.contains(c))
         };
-        let named = after.split_once("}.").filter(|(name, _)| is_name(name));
+        let named = after.split_once(end).filter(|(name, _)| is_name(name));
         rest = match named {
             Some((name, after)) => {
-                kept.extend(std::iter::repeat_n(' ', name.chars().count() + 4));
+                let width = start.len() + name.chars().count() + end.len();
+                kept.extend(std::iter::repeat_n(' ', width));
                 after
             }
             None => {
-                kept.push_str("${");
+                kept.push_str(start);
                 after
             }
         };

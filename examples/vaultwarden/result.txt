@@ -1,0 +1,9 @@
+differ: emergency_access.grantor_uuid can be NULL, and EmergencyAccess.grantor_uuid cannot
+differ: organization_api_key.api_key can be NULL, and OrganizationApiKey.api_key cannot
+0 match, 0 partly, 2 differ, 0 missing, 128 unnamed, 0 not checked, 0 left out
+differ: emergency_access.grantor_uuid can be NULL, and EmergencyAccess.grantor_uuid cannot
+0 match, 0 partly, 1 differ, 0 missing, 132 unnamed, 0 not checked, 0 left out
+differ: emergency_access.grantor_uuid can be NULL, and EmergencyAccess.grantor_uuid cannot
+differ: users.akey can be NULL, and User.akey cannot
+differ: users_organizations.akey can be NULL, and Membership.akey cannot
+0 match, 0 partly, 3 differ, 0 missing, 128 unnamed, 0 not checked, 0 left out

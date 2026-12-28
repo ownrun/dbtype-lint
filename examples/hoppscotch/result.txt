@@ -1,0 +1,8 @@
+match: mockserveraction and MockServerAction
+match: reqtype and ReqType
+match: reqtype and ReqType
+match: teamaccessrole and TeamAccessRole
+match: teamaccessrole and TeamAccessRole
+match: workspacetype and WorkspaceType
+match: workspacetype and WorkspaceType
+7 match, 0 partly, 0 differ, 0 missing, 69 unnamed, 0 not checked, 0 left out
