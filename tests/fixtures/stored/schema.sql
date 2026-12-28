@@ -29,3 +29,12 @@ CREATE UNIQUE INDEX paid_orders ON orders (id) WHERE status = 'paid';
 
 -- Next to orders and lines
 DROP TABLE IF EXISTS old_notes;
+
+CREATE TABLE boxes (
+    id bigint PRIMARY KEY,
+    kind text NOT NULL CHECK (kind IN ('big', 'small')),
+    amount bigint NOT NULL,
+    twice integer GENERATED ALWAYS AS (amount * 2) STORED,
+    half integer
+);
+CREATE TABLE other_boxes (id bigint PRIMARY KEY, kind text NOT NULL CHECK (kind IN ('big')), amount bigint NOT NULL);

@@ -10,6 +10,7 @@ pub mod database;
 pub mod go;
 mod go_checks;
 mod java;
+mod java_checks;
 pub mod migrations;
 mod order;
 pub mod pattern;
@@ -561,7 +562,9 @@ impl Pairs {
             return self.findings.push(differ(vec![note]));
         }
         // Types keep the older answer, which is only that they are not checked.
-        if let Some(rust) = reading.ascii.filter(|_| !item.is_type) {
+        let ascii = reading.ascii.filter(|_| !item.is_type);
+        let is_same_in_ascii = ascii.is_some();
+        if let Some(rust) = ascii {
             let mut notes = sql_values
                 .and(&Values::ascii())
                 .differences(&rust, self.code);
@@ -588,10 +591,13 @@ impl Pairs {
             let title = format!("cannot read the rule of the {} type {}", self.code, ty.name);
             let mut finding = not_checked(title, unread);
             finding.places.push((item.place.clone(), label.to_owned()));
-            finding.notes.push(format!(
-                "SQL refuses {example}, and no step that can be read refuses it in {}",
-                self.code
-            ));
+            finding.notes.push(match is_same_in_ascii {
+                true => "both accept the same ASCII texts".to_owned(),
+                false => format!(
+                    "SQL refuses {example}, and no step that can be read refuses it in {}",
+                    self.code
+                ),
+            });
             return self.findings.push(finding);
         }
         let notes = sql_values.differences(&reading.values, self.code);

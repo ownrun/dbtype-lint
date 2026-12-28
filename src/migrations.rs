@@ -1327,7 +1327,7 @@ impl Migrations {
             default,
             collation: database.collation(options(), self.table(table)?.collation.as_deref()),
             doubt: None,
-            takes_null: Some(Database::takes_null(&column.data_type, options())),
+            takes_null: Database::takes_null(&column.data_type, options()),
             is_key: options().any(|option| matches!(option, ColumnOption::PrimaryKey(_))),
         };
         self.table(table)?.columns.push(added);
@@ -1758,7 +1758,11 @@ impl Migrations {
                 column.data_type = plain_type(data_type);
                 column.default = default_of(path, options.iter());
                 let takes_null = Database::takes_null(data_type, options.iter());
-                column.takes_null = Some(takes_null && !column.is_key);
+                column.takes_null = if column.is_key {
+                    Some(false)
+                } else {
+                    takes_null
+                };
                 column.collation = database.collation(options.iter(), collation.as_deref());
                 column.doubt = None;
                 let own = Ident::new(column_rule(&lower(new)));

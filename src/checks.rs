@@ -617,6 +617,8 @@ mod tests {
             (Language::Rust, "rules.rs", "rust.answers"),
             (Language::Go, "tags.go", "tags.answers"),
             (Language::Java, "Rules.java", "java.answers"),
+            (Language::Java, "Checks.java", "checks.java.answers"),
+            (Language::Kotlin, "Checks.kt", "checks.kt.answers"),
             (Language::TypeScript, "rows.ts", "rows.answers"),
             (Language::TypeScript, "rules.ts", "typescript.answers"),
         ] {

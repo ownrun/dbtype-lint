@@ -2,8 +2,13 @@ left out: custom_menu.user_group_names: a list of any texts (code/dao/src/main/r
 left out: key_dictionary.key_id: no single type serial is in these files (code/dao/src/main/resources/sql/schema-entities.sql:765)
 left out: ota_package.data: no single type oid is in these files (code/dao/src/main/resources/sql/schema-entities.sql:274)
 left out: widget_type.tags: a list of any texts (code/dao/src/main/resources/sql/schema-entities.sql:607)
+differ: alarm.acknowledged can be NULL, and AbstractAlarmEntity.acknowledged cannot
+differ: alarm.cleared can be NULL, and AbstractAlarmEntity.cleared cannot
 differ: asset_profile.is_default can be NULL, and AssetProfileEntity.isDefault cannot
+differ: customer.is_public can be NULL, and AbstractCustomerEntity.isPublic cannot
 differ: device_profile.is_default can be NULL, and DeviceProfileEntity.isDefault cannot
+differ: entity_view.end_ts can be NULL, and AbstractEntityViewEntity.endTs cannot
+differ: entity_view.start_ts can be NULL, and AbstractEntityViewEntity.startTs cannot
 differ: group_permission.is_public can be NULL, and GroupPermissionEntity.isPublic cannot
 differ: qr_code_settings.android_enabled can be NULL, and QrCodeSettingsEntity.androidEnabled cannot
 differ: qr_code_settings.ios_enabled can be NULL, and QrCodeSettingsEntity.iosEnabled cannot
@@ -13,8 +18,11 @@ differ: queue.consumer_per_partition can be NULL, and QueueEntity.consumerPerPar
 differ: queue.pack_processing_timeout can be NULL, and QueueEntity.packProcessingTimeout cannot
 differ: queue.partitions can be NULL, and QueueEntity.partitions cannot
 differ: queue.poll_interval can be NULL, and QueueEntity.pollInterval cannot
+differ: rule_chain.debug_mode can be NULL, and AbstractRuleChainEntity.debugMode cannot
+differ: rule_chain.root can be NULL, and AbstractRuleChainEntity.root cannot
 differ: rule_node.singleton_mode can be NULL, and RuleNodeEntity.singletonMode cannot
+differ: scheduler_event.enabled can be NULL, and AbstractSchedulerEventInfoEntity.enabled cannot
 differ: tenant_profile.is_default can be NULL, and TenantProfileEntity.isDefault cannot
 differ: tenant_profile.isolated_tb_rule_engine can be NULL, and TenantProfileEntity.isolatedTbRuleEngine cannot
 differ: user_credentials.enabled can be NULL, and UserCredentialsEntity.enabled cannot
-0 match, 0 partly, 15 differ, 0 missing, 419 unnamed, 0 not checked, 4 left out
+0 match, 0 partly, 23 differ, 0 missing, 419 unnamed, 0 not checked, 4 left out

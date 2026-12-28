@@ -176,7 +176,7 @@ impl<'a> File<'a> {
 
 pub fn children(node: Node<'_>) -> Vec<Node<'_>> {
     node.named_children(&mut node.walk())
-        .filter(|child| child.kind() != "comment")
+        .filter(|child| !child.kind().ends_with("comment"))
         .collect()
 }
 

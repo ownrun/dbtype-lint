@@ -1,3 +1,5 @@
+differ: boxes.amount holds numbers that do not fit into Base.amount
+differ: boxes.half can be NULL, and Box.half cannot
 differ: orders.amount holds numbers that do not fit into Order.amount
 differ: orders.shipped_at can be NULL, and Order.shippedAt cannot
 differ: parcels.weight holds numbers that do not fit into Parcels.weight

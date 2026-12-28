@@ -11,6 +11,7 @@ use crate::amount::Amounts;
 use crate::bytes::Bytes;
 use crate::checks::{self, Step, Test};
 use crate::code::{File, Language, Literal, children, unescaped, values_of, whole_number};
+use crate::java_checks::Body;
 use crate::report::{Finding, Place, Unreadable};
 use crate::rule::{Rule, Set};
 use crate::rust::{Column, Definition, Holds, Reading, RustType};
@@ -21,13 +22,15 @@ const LIST: &str = "this field holds a list";
 
 /// An expression, as far as it matters here.
 #[derive(Debug, Clone)]
-enum Value {
+pub enum Value {
     Literal(Literal),
     Flag(bool),
     /// `Tables.ORDERS`, and also `Status::class`.
     Name(Vec<String>),
     /// `"a" + B`
     Joined(Vec<Value>),
+    /// `Pattern.compile("a+")` or `Regex("a+")`
+    Pattern(Box<Value>),
     Other,
 }
 
@@ -101,7 +104,9 @@ struct Class {
     base: Arguments,
     /// JPA reads the methods if they have the annotations.
     has_getters: bool,
-    has_checks: bool,
+    extends: Option<Ty>,
+    /// The file and the place in it, if the class has one value and code that can check it.
+    checks: Option<(Arc<Path>, String, usize)>,
 }
 
 #[derive(Debug, Default)]
@@ -262,16 +267,6 @@ impl Java {
                         .any(|one| columns.contains(&one.name.as_str()));
                     if let Some(class) = class.as_deref_mut() {
                         class.has_getters |= is_column;
-                        class.has_checks = true;
-                    }
-                }
-                "constructor_declaration"
-                | "compact_constructor_declaration"
-                | "secondary_constructor"
-                | "anonymous_initializer"
-                | "function_declaration" => {
-                    if let Some(class) = class.as_deref_mut() {
-                        class.has_checks = true;
                     }
                 }
                 "ERROR" => {
@@ -325,7 +320,8 @@ impl Java {
             parameters: Vec::new(),
             base: base.unwrap_or_default(),
             has_getters: false,
-            has_checks: false,
+            extends: extended(file, node, &parts),
+            checks: None,
         };
         // An error in a method does not matter.
         let is_row = class.shape == Shape::Table || class.table().is_some();
@@ -368,6 +364,13 @@ impl Java {
                 _ => {}
             }
         }
+        let bodies = parts.iter().filter(|part| part.kind() == "class_body");
+        let has_code =
+            |part: Node<'_>| !["field_declaration", "companion_object"].contains(&part.kind());
+        if class.members.len() == 1 && bodies.flat_map(|body| children(*body)).any(has_code) {
+            let (path, text) = (Arc::clone(file.path), file.text.to_owned());
+            class.checks = Some((path, text, name.start_byte()));
+        }
         self.classes.push(class);
     }
 
@@ -394,13 +397,12 @@ impl Java {
                 && let Some(base) = only.ty.as_ref().and_then(basic)
             {
                 // Such as `value class Slug(val value: String)`.
-                let definition = match class.has_checks {
-                    true => Definition::Given(Err(Unreadable {
-                        what: "the linter does not read what a class in Java or Kotlin checks"
-                            .to_owned(),
-                        place: class.place.clone(),
-                    })),
-                    false => Definition::Free(base),
+                let definition = match self.checked(class, only, &base) {
+                    Some(Ok(steps)) if !steps.is_empty() => {
+                        Definition::Given(checks::reading(&steps, (&base, &base), &class.place))
+                    }
+                    Some(Err(err)) => Definition::Given(Err(err)),
+                    _ => Definition::Free(base),
                 };
                 let ty = RustType::new(class.name.clone(), class.place.clone(), definition);
                 found.push(ty);
@@ -409,6 +411,8 @@ impl Java {
         // Code that names its tables also has classes for requests, with fewer values.
         let is_named = |class: &Class| class.shape == Shape::Table || class.table().is_some();
         let names_tables = self.classes.iter().any(is_named);
+        // Two entities can have one table and one base class.
+        let mut inherited = BTreeSet::new();
         for class in &self.classes {
             let is_row = match names_tables {
                 true => is_named(class) && !class.has_getters,
@@ -429,11 +433,68 @@ impl Java {
                 };
                 columns.extend(column);
             }
+            for (base, member) in self.inherited(class) {
+                let table = table.as_ref().unwrap_or(&class.name).clone();
+                if inherited.insert((table, &base.name, &member.name)) {
+                    columns.extend(self.column(base, member, &mut found));
+                }
+            }
             let definition = Definition::Row { table, columns };
             let ty = RustType::new(class.name.clone(), class.place.clone(), definition);
             found.push(ty);
         }
         (found, self.findings)
+    }
+
+    /// What the constructor of a class with one value checks.
+    fn checked(
+        &self,
+        class: &Class,
+        member: &Member,
+        base: &Values,
+    ) -> Option<Result<Vec<Step>, Unreadable>> {
+        let (path, text, at) = class.checks.as_ref()?;
+        let file = File { path, text };
+        let tree = file.parse(&grammar(path))?;
+        let name = tree.root_node().descendant_for_byte_range(*at, *at)?;
+        let mut body = Body {
+            file,
+            field: &member.name,
+            is_text: matches!(base, Values::Text(_)),
+            literal: &|value| self.literal(value, class, 0),
+            pattern: &|value| self.pattern(value, class),
+            names: BTreeSet::new(),
+        };
+        Some(body.steps(name.parent()?))
+    }
+
+    /// The fields that an entity gets from its base classes, with the class of each.
+    fn inherited<'a>(&'a self, class: &'a Class) -> Vec<(&'a Class, &'a Member)> {
+        let has = |class: &Class, wanted: &[&str]| {
+            let mut all = class.annotations.iter();
+            all.any(|one| wanted.contains(&one.name.as_str()))
+        };
+        // `@AttributeOverride` gives them other names.
+        let overrides = ["AttributeOverride", "AttributeOverrides"];
+        let mut names: BTreeSet<_> = class.members.iter().map(|one| &one.name).collect();
+        let mut found = Vec::new();
+        let mut own = class;
+        let is_entity = class.shape == Shape::Class && has(class, &["Entity"]);
+        for _ in 0..9 {
+            let base = own.extends.as_ref().filter(|_| is_entity);
+            let base = base.and_then(|base| self.find(&base.name, own));
+            // The fields of another entity can be in its own table.
+            let Some(base) = base.filter(|one| !has(one, &["Entity"]) && !has(own, &overrides))
+            else {
+                break;
+            };
+            if has(base, &["MappedSuperclass"]) && !base.has_getters {
+                let new = base.members.iter().filter(|one| names.insert(&one.name));
+                found.extend(new.map(|one| (base, one)));
+            }
+            own = base;
+        }
+        found
     }
 
     /// The table that the code names. Nothing if it has the name of the class.
@@ -502,25 +563,45 @@ impl Java {
                 parts.collect::<Option<String>>().map(Literal::Text)
             }
             Value::Name(path) if depth < 9 => {
-                let (name, owner) = (path.last()?, path.iter().rev().nth(1));
-                let all = self.constants.get(name)?;
-                let own = class.name.rsplit('$').next();
-                let is_own = |(of, _): &&(String, Value)| match owner {
-                    Some(owner) => of == owner,
-                    None => Some(of.as_str()) == own,
-                };
-                let mut near: Vec<_> = all.iter().filter(is_own).collect();
-                if near.is_empty() && owner.is_none() {
-                    near = all.iter().collect();
-                }
-                let found = near
-                    .iter()
-                    .map(|(_, one)| self.literal(one, class, depth + 1));
+                let near = self.constants(path, class);
+                let found = near.iter().map(|one| self.literal(one, class, depth + 1));
                 let found = found.collect::<Option<BTreeSet<_>>>()?;
                 // Two classes of one name have to agree.
                 found.first().filter(|_| found.len() == 1).cloned()
             }
-            Value::Name(_) | Value::Flag(_) | Value::Other => None,
+            Value::Name(_) | Value::Flag(_) | Value::Pattern(_) | Value::Other => None,
+        }
+    }
+
+    /// The constants that a name can mean in a class.
+    fn constants(&self, path: &[String], class: &Class) -> Vec<&Value> {
+        let owner = path.iter().rev().nth(1);
+        let all = path.last().and_then(|name| self.constants.get(name));
+        let all = all.map(Vec::as_slice).unwrap_or_default();
+        let own = class.name.rsplit('$').next();
+        let is_own = |(of, _): &&(String, Value)| match owner {
+            Some(owner) => of == owner,
+            None => Some(of.as_str()) == own,
+        };
+        let mut near: Vec<_> = all.iter().filter(is_own).collect();
+        if near.is_empty() && owner.is_none() {
+            near = all.iter().collect();
+        }
+        near.into_iter().map(|(_, value)| value).collect()
+    }
+
+    /// The text of a pattern, or of a text that Java takes as one.
+    fn pattern(&self, value: &Value, class: &Class) -> Option<String> {
+        let value = match value {
+            Value::Name(path) => match self.constants(path, class)[..] {
+                [only] => only,
+                _ => return None,
+            },
+            value => value,
+        };
+        match value {
+            Value::Pattern(inner) => self.text(inner, class, 0),
+            value => self.text(value, class, 0),
         }
     }
 
@@ -607,7 +688,10 @@ impl Java {
             Some(value) => Some(self.text(value, class, 0)?).filter(|name| !name.is_empty()),
             None => None,
         };
-        let is_entity = class.annotations.iter().any(|one| one.name == "Entity");
+        let is_entity = class
+            .annotations
+            .iter()
+            .any(|one| ["Entity", "MappedSuperclass"].contains(&one.name.as_str()));
         let mut ty = member.ty.as_ref();
         if let Some(inner) = ty.filter(|ty| ty.last() == "Optional") {
             ty = inner.arguments.first();
@@ -669,7 +753,13 @@ impl Java {
         {
             let place = member.place.clone();
             let ty = RustType::new(column.field.clone(), place, Definition::Given(reading));
-            found.push(ty);
+            // Several entities can have the same base class.
+            if !found
+                .iter()
+                .any(|one| one.name == ty.name && one.place == ty.place)
+            {
+                found.push(ty);
+            }
             column.holds = named(class, column.field.clone());
         }
         Some(column)
@@ -954,7 +1044,7 @@ pub fn grammar(path: &Path) -> tree_sitter::Language {
     }
 }
 
-fn is_kotlin(path: &Path) -> bool {
+pub fn is_kotlin(path: &Path) -> bool {
     path.extension().is_some_and(|ending| ending == "kt")
 }
 
@@ -1030,8 +1120,22 @@ pub fn has_variable(file: File<'_>, node: Node<'_>) -> bool {
         && parts.any(|rest| rest.starts_with(|c: char| c.is_alphabetic() || "_{`".contains(c)))
 }
 
-fn value_of(file: File<'_>, node: Node<'_>) -> Value {
+pub fn value_of(file: File<'_>, node: Node<'_>) -> Value {
     let text = file.text(node).trim();
+    // Kotlin takes `"""a\b"""` as it is.
+    if node.kind() == "multiline_string_literal" {
+        let inner = text
+            .strip_prefix("\"\"\"")
+            .and_then(|text| text.strip_suffix("\"\"\""));
+        return inner
+            .filter(|_| !has_variable(file, node))
+            .map_or(Value::Other, |text| {
+                Value::Literal(Literal::Text(text.to_owned()))
+            });
+    }
+    if ["method_invocation", "call_expression"].contains(&node.kind()) {
+        return pattern_of(file, node).unwrap_or(Value::Other);
+    }
     if node.kind() == "string_literal" {
         let is_plain = !text.starts_with("\"\"\"") && !has_variable(file, node);
         let inner = text
@@ -1073,6 +1177,28 @@ fn value_of(file: File<'_>, node: Node<'_>) -> Value {
     }
 }
 
+/// `Pattern.compile("a+")`, `Regex("a+")` or `"a+".toRegex()`, without flags.
+fn pattern_of(file: File<'_>, node: Node<'_>) -> Option<Value> {
+    let parts = children(node);
+    let text = match node.child_by_field_name("object") {
+        Some(object) => {
+            let name = node.child_by_field_name("name")?;
+            let is_pattern = file.text(object) == "Pattern" && file.text(name) == "compile";
+            let list = children(*parts.last()?);
+            *list.first().filter(|_| is_pattern && list.len() == 1)?
+        }
+        None => {
+            let (called, list) = (*parts.first()?, children(*parts.get(1)?));
+            match (file.text(called), &children(called)[..], &list[..]) {
+                ("Regex" | "Pattern.compile", _, [only]) => *children(*only).first()?,
+                (_, [text, name], []) if file.text(*name) == "toRegex" => *text,
+                _ => return None,
+            }
+        }
+    };
+    Some(Value::Pattern(Box::new(value_of(file, text))))
+}
+
 /// The arguments of an annotation, a call or a value of an enum.
 fn arguments(file: File<'_>, list: Node<'_>) -> Arguments {
     let of = |node: Node<'_>| match (node.kind(), &children(node)[..]) {
@@ -1087,7 +1213,7 @@ fn arguments(file: File<'_>, list: Node<'_>) -> Arguments {
 }
 
 /// The words before a declaration, without the annotations.
-fn modifiers(file: File<'_>, node: Node<'_>) -> Vec<String> {
+pub fn modifiers(file: File<'_>, node: Node<'_>) -> Vec<String> {
     let all = children(node)
         .into_iter()
         .filter(|part| part.kind() == "modifiers");
@@ -1171,6 +1297,19 @@ fn entry(file: File<'_>, node: Node<'_>) -> Option<Entry> {
         annotations: annotations(file, node, true),
         arguments: list.map(|list| arguments(file, *list)).unwrap_or_default(),
     })
+}
+
+/// `extends Base<String>`, or `: Base<String>()` in Kotlin.
+fn extended(file: File<'_>, node: Node<'_>, parts: &[Node<'_>]) -> Option<Ty> {
+    if let Some(base) = node.child_by_field_name("superclass") {
+        return ty_of(file.text(*children(base).first()?));
+    }
+    let lists = parts
+        .iter()
+        .filter(|part| part.kind() == "delegation_specifiers");
+    let mut bases = lists.flat_map(|list| children(*list)).flat_map(children);
+    let base = bases.find(|base| base.kind() == "constructor_invocation")?;
+    ty_of(file.text(*children(base).first()?))
 }
 
 /// What an object gives to its base class, if that is a table of Exposed.

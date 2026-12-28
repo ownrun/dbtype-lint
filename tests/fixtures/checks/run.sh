@@ -207,6 +207,59 @@ JAVA
 javac -cp "$JAVA_LIB/*" -d "$work/java" "$work/Rules.java" "$work/Main.java"
 java -cp "$work/java:$JAVA_LIB/*" Main probes.txt 2> /dev/null > java.answers
 
+# Java and Kotlin themselves, one class at a time. The compiler `kotlinc` is in PATH.
+cp Checks.java Checks.kt "$work"
+cat > "$work/Ask.java" <<'JAVA'
+import java.nio.file.*;
+import java.util.*;
+
+public class Ask {
+    /** The value that the class keeps, or nothing if it refuses. */
+    static Object made(Class<?> own, Class<?> type, Object value) throws Exception {
+        try {
+            for (var method : own.getDeclaredMethods()) {
+                // A `value class` of Kotlin has no object of its own.
+                if (method.getName().equals("constructor-impl")) return method.invoke(null, value);
+            }
+            var maker = own.getDeclaredConstructor(type);
+            maker.setAccessible(true);
+            var field = own.getDeclaredField("value");
+            field.setAccessible(true);
+            return field.get(maker.newInstance(value));
+        } catch (java.lang.reflect.InvocationTargetException refused) {
+            return null;
+        }
+    }
+
+    public static void main(String[] arguments) throws Exception {
+        var probes = Files.readAllLines(Path.of(arguments[0]));
+        for (var name : Arrays.asList(arguments).subList(1, arguments.length)) {
+            var own = Class.forName(name);
+            var type = own.getDeclaredField("value").getType();
+            var made = new HashSet<Object>();
+            var values = new ArrayList<Object>();
+            for (var probe : probes) {
+                if (probe.startsWith("\"") == (type == int.class)) continue;
+                Object value = null;
+                if (type != int.class) value = Main.text(probe);
+                else if (new java.math.BigInteger(probe).bitLength() < 32) value = Integer.parseInt(probe);
+                values.add(value);
+                if (value != null) made.add(made(own, type, value));
+            }
+            made.remove(null);
+            var answers = new StringBuilder();
+            for (var value : values) answers.append(made.contains(value) ? '1' : '0');
+            System.out.println(name + " " + answers);
+        }
+    }
+}
+JAVA
+javac -cp "$work/java:$JAVA_LIB/*" -d "$work/java" "$work/Checks.java" "$work/Ask.java"
+kotlinc "$work/Checks.kt" -include-runtime -d "$work/checks.jar" 2> "$work/kotlin.log" || { cat "$work/kotlin.log"; exit 1; }
+ask() { java -cp "$work/java:$work/checks.jar" Ask probes.txt $(sed -nE 's/^(data |value |final )*(class|record) ([A-Za-z]+).*/\3/p' "$1"); }
+ask Checks.java > checks.java.answers
+ask Checks.kt > checks.kt.answers
+
 # `zod` and `typescript` come from the folder in NODE_PATH.
 cat > "$work/run.cjs" <<'JS'
 const fs = require("fs");
