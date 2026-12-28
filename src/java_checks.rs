@@ -9,7 +9,7 @@ use crate::checks::{Step, Test, compared_with, turned};
 use crate::code::{File, Literal, children};
 use crate::java::{Value, is_kotlin, modifiers, value_of};
 use crate::report::Unreadable;
-use crate::rule::Set;
+use crate::rule::{Rule, Set};
 
 /// The class with one value that is being read.
 pub struct Body<'a> {
@@ -32,6 +32,16 @@ type Steps = Result<Vec<Step>, Unreadable>;
 enum Measure {
     Value,
     Length,
+}
+
+/// `Character.isWhitespace` in Java, and `isWhitespace` in Kotlin.
+fn is_blank(c: char, is_kotlin: bool) -> bool {
+    match c {
+        '\u{1c}'..='\u{1f}' => true,
+        '\u{85}' => false,
+        '\u{a0}' | '\u{2007}' | '\u{202f}' => is_kotlin,
+        c => c.is_whitespace(),
+    }
 }
 
 fn body_of(node: Node<'_>) -> Vec<Node<'_>> {
@@ -154,26 +164,40 @@ impl Body<'_> {
             self.names.insert(self.file.text(name).to_owned());
         }
         let own = format!("this.{}", self.field);
+        // The names of the field, once it has the value. An input can hide it.
+        let mut stored = BTreeSet::from([own.clone()]);
+        if is_compact || !self.names.contains(self.field) {
+            stored.insert(self.field.to_owned());
+        }
         let mut steps = Vec::new();
         let mut is_stored = is_compact;
         for part in body_of(maker) {
-            // `this.value = value;`
+            // `this.value = value;` or `value = value.trim();`
             let set = children(part).first().and_then(|set| {
-                let (left, right) = (
-                    set.child_by_field_name("left")?,
-                    set.child_by_field_name("right")?,
-                );
-                Some((self.file.text(left), self.file.text(right)))
+                let left = self.file.text(set.child_by_field_name("left")?);
+                Some((left.to_owned(), set.child_by_field_name("right")?))
             });
-            let sets = |(left, right): (&str, &str)| {
-                (left == own || left == self.field && !self.names.contains(left))
-                    && self.names.contains(right)
-            };
-            if !is_stored && part.kind() == "expression_statement" && set.is_some_and(sets) {
-                is_stored = true;
-                self.names.insert(own.clone());
-            } else {
+            let set = set.filter(|_| part.kind() == "expression_statement");
+            let Some((left, right)) = set else {
                 steps.extend(self.statement(part)?);
+                continue;
+            };
+            let clean = self.clean(right);
+            let is_store = !is_stored && stored.contains(&left);
+            let is_again = self.names.contains(&left) && (!is_stored || is_compact);
+            if !(is_store && (clean.is_some() || self.is_value(right)))
+                && !(is_again && clean.is_some())
+            {
+                return Err(self.refuse(part, STEP));
+            }
+            is_stored |= is_store;
+            if let Some(rule) = clean {
+                steps.push(Step::Clean(rule, self.file.place(right)));
+                self.names.clear();
+            }
+            match is_store {
+                true => self.names.extend(stored.iter().cloned()),
+                false => drop(self.names.insert(left)),
             }
         }
         match is_stored {
@@ -261,6 +285,30 @@ impl Body<'_> {
         match has_change(node) || hides {
             true => Err(self.refuse(node, STEP)),
             false => Ok(Step::Must(Test::Unread(self.refuse(node, STEP)))),
+        }
+    }
+
+    /// What `value.trim().toLowerCase()` leaves as it is.
+    fn clean(&self, node: Node<'_>) -> Option<Rule> {
+        let (owner, name, arguments) = self.parts(node)?;
+        let is_plain = match arguments[..] {
+            [] => true,
+            [only] => {
+                ["Locale.ROOT", "Locale.ENGLISH", "Locale.US"].contains(&self.file.text(only))
+            }
+            _ => false,
+        };
+        let own = match name {
+            "trim" => Rule::trimmed(&Set::of(|c| c <= ' ')),
+            "strip" => Rule::trimmed(&Set::of(|c| is_blank(c, false))),
+            "toLowerCase" => Rule::every(Set::of(|c| c.to_lowercase().eq([c]))),
+            "toUpperCase" => Rule::every(Set::of(|c| c.to_uppercase().eq([c]))),
+            _ => return None,
+        };
+        let owner = owner.filter(|_| is_plain && self.is_text)?;
+        match self.is_value(owner) {
+            true => Some(own),
+            false => Some(self.clean(owner)?.and(&own)),
         }
     }
 
@@ -433,12 +481,7 @@ impl Body<'_> {
             Literal::Text(text) => Some(text),
             Literal::Number(_) => None,
         };
-        let is_blank = |c: char| match c {
-            '\u{1c}'..='\u{1f}' => true,
-            '\u{85}' => false,
-            '\u{a0}' | '\u{2007}' | '\u{202f}' => is_kotlin,
-            c => c.is_whitespace(),
-        };
+        let is_blank = |c: char| is_blank(c, is_kotlin);
         if self.is_value(owner) {
             return match (name, arguments) {
                 ("isEmpty", []) => Some(Test::length(&Amounts::one(0))),

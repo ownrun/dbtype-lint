@@ -13,4 +13,7 @@ differ: orders.status can never hold `done`
 differ: orders.status can never hold `sent`
 differ: orders.status can never hold `again`
 differ: orders.status can never hold `created`
+differ: an INSERT leaves out orders.amount, which needs a value
+differ: an INSERT leaves out orders.owner_id, which needs a value
+differ: an INSERT leaves out orders.small, which needs a value
 differ: orders.status can never hold `lost`

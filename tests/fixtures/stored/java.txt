@@ -1,7 +1,14 @@
 differ: boxes.kind and Base$Kind by name accept different values
+differ: homes.kind and Home$Kind by name accept different values
+differ: other_boxes.kind and Base$Kind by name accept different values
 differ: boxes.amount holds numbers that do not fit into Base.amount
+differ: homes.home_size holds numbers that do not fit into Place.size
+differ: homes.room_count can be NULL, and Home.rooms cannot
+differ: homes.size holds numbers that do not fit into Sized.size
+differ: homes.work_size holds numbers that do not fit into Place.size
 differ: orders.amount holds numbers that do not fit into Order.amount
 differ: orders.shipped_at can be NULL, and Order.shippedAt cannot
+differ: the table other_boxes has no column for Base.amount
 differ: the table orders has no column for Order.gone
 differ: ON DELETE SET NULL can never empty orders.owner_id
 differ: orders.status can never hold `payed`

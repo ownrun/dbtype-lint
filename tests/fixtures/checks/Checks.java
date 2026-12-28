@@ -1,3 +1,4 @@
+import java.util.Locale;
 import java.util.Objects;
 import java.util.regex.Pattern;
 
@@ -114,10 +115,43 @@ record PartFlags(String value) {
     }
 }
 
-record NotCleaned(String value) {
-    NotCleaned {
+record Tidy(String value) {
+    Tidy {
         value = value.trim();
         if (value.isEmpty()) throw new IllegalArgumentException();
+    }
+}
+
+final class Lower {
+    private final String value;
+
+    Lower(String text) {
+        this.value = text.strip().toLowerCase(Locale.ROOT);
+        if (value.startsWith("b")) throw new IllegalArgumentException();
+    }
+}
+
+record Upper(String value) {
+    Upper {
+        Objects.requireNonNull(value);
+        value = value.toUpperCase();
+    }
+}
+
+/** It checks the text before the change. */
+record NotFirst(String value) {
+    NotFirst {
+        if (value.isEmpty()) throw new IllegalArgumentException();
+        value = value.trim();
+    }
+}
+
+final class PartOther {
+    private final String value;
+
+    PartOther(String text) {
+        this.value = text.trim();
+        if (text.isEmpty()) throw new IllegalArgumentException();
     }
 }
 
@@ -152,7 +186,7 @@ final class NotStored {
 
     NotStored(String value) {
         if (value.isEmpty()) throw new IllegalArgumentException();
-        this.value = value.toLowerCase();
+        this.value = value.concat("!");
     }
 }
 

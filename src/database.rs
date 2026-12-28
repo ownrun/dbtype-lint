@@ -110,6 +110,33 @@ impl Database {
         }
     }
 
+    /// Whether a new row can leave the column out, though it is never NULL and has no default.
+    /// shortcut: a key counts as filled, though only a number is. Look at its type when somebody
+    /// leaves out a key with a text.
+    pub fn fills<'a>(
+        self,
+        data_type: &DataType,
+        mut options: impl Iterator<Item = &'a ColumnOption>,
+    ) -> bool {
+        let ty = data_type.to_string().to_lowercase();
+        // An old MySQL gives the first `timestamp` a default.
+        ty.contains("serial")
+            || (self.is_mysql() && ty.starts_with("timestamp"))
+            || options.any(|option| {
+                !matches!(
+                    option,
+                    ColumnOption::Null
+                        | ColumnOption::NotNull
+                        | ColumnOption::Unique(_)
+                        | ColumnOption::ForeignKey(_)
+                        | ColumnOption::Check(_)
+                        | ColumnOption::Comment(_)
+                        | ColumnOption::Collation(_)
+                        | ColumnOption::CharacterSet(_)
+                )
+            })
+    }
+
     /// How the rules of a column compare texts.
     pub fn collation<'a>(
         self,

@@ -207,6 +207,8 @@ These checks need no rule and no type with a name. They are about fields that ma
 | `the table orders has no column for Order.gone` | a migration dropped or renamed the column |
 | ``orders.status can never hold `cancelled` `` | `WHERE status = 'cancelled'` in a query, but the rule has `canceled` |
 | `ON DELETE SET NULL can never empty orders.owner_id` | the column is `NOT NULL` |
+| ``the table orders has no column `totl`, which this SQL names`` | `SELECT id FROM orders WHERE totl > 5` |
+| `an INSERT leaves out orders.total, which needs a value` | the column is `NOT NULL` and has no default |
 
 - **NULL** is only checked where reading it fails or breaks the type: structs with `FromRow`, `Queryable`
   or `DeriveEntityModel`, Go fields with a `db` tag, TypeScript types, and
@@ -218,6 +220,9 @@ These checks need no rule and no type with a name. They are about fields that ma
 - **Values in SQL** are looked for in the texts of the code, in partial indexes, and in rules over several
   columns. A query that is put together from parts, or whose columns are not clear, is skipped. So are
   tests, and code in a folder of migrations.
+- **SQL that always fails:** a query that names a column its table does not have, and an `INSERT` without a
+  column that needs a value. The linter is silent if a trigger can fill the column, if the code creates or
+  changes the table itself, or if the query has several unknown names, as it is then for another database.
 - **SQLite** keeps any value in any column, so sizes and kinds are not checked there.
 
 ## The order of a change
@@ -237,7 +242,7 @@ order: stop the code of origin/main before the migration: after it, orders.statu
 These lines are not errors. If a change needs both, as a renamed column does, no order is safe, and that is a
 finding. In GitHub Actions, add `since: origin/main`, and `fetch-depth: 0` to `actions/checkout`.
 
-A new `NOT NULL` column without a default is not reported, though old code cannot add rows after it.
+This includes a new `NOT NULL` column without a default: an `INSERT` in the old code leaves it out.
 
 ## Migrations
 
@@ -346,9 +351,11 @@ Both are read with `--java` and with `--kotlin`. The option only decides the nam
 - **SQL in code:** also `@Query` with `nativeQuery = true`. JPQL is skipped.
 - **Classes with one value:** the checks in the constructor, such as `require(value.length <= 20)` in Kotlin or
   `if (value.isBlank()) throw ...` in a Java record. The linter reads lengths, numbers, patterns, `isBlank` and
-  the like. A class is `not checked` if its constructor is private or changes the value.
-- **Base classes:** an entity has the fields of its `@MappedSuperclass` too.
-- **Not read:** entities with annotations on their methods, `@AttributeOverride`, and Room.
+  the like. A class is `not checked` if its constructor is private or changes the value in another way.
+  A constructor can clean the value first, with `trim`, `strip`, `toLowerCase` or `toUpperCase`.
+- **Other classes of an entity:** it has the fields of its `@MappedSuperclass` and of each `@Embeddable` class in
+  it, with the names from `@AttributeOverride`. With annotations on the methods, the methods are read.
+- **Not read:** Room, because Android keeps those tables in the app.
 
 `len(s)` in Go counts bytes, and lengths in TypeScript, Java and Kotlin count an emoji twice. SQL counts
 characters. Such a check is `partly` read, unless the texts can only be ASCII.

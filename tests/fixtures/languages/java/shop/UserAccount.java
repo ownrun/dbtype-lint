@@ -6,7 +6,7 @@ import other.Theme;
 @Entity
 @Table(name = "user_accounts")
 class UserAccount {
-    /** JPA reads the methods here, so the fields say nothing. */
+    /** JPA reads the methods here, and not the fields. */
     private Role roleName;
 
     @Enumerated(EnumType.STRING)

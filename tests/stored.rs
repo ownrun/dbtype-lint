@@ -192,3 +192,37 @@ fn an_identity_with_options_is_followed() -> anyhow::Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn old_code_cannot_fill_a_new_column() -> anyhow::Result<()> {
+    let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("new_column");
+    if folder.exists() {
+        std::fs::remove_dir_all(&folder)?;
+    }
+    std::fs::create_dir_all(folder.join("db"))?;
+    std::fs::create_dir_all(folder.join("app"))?;
+    let write = |total: &str, names: &str| {
+        let table = format!("CREATE TABLE orders (id bigint PRIMARY KEY, code text{total});");
+        std::fs::write(folder.join("db/schema.sql"), table)?;
+        let code =
+            format!("package app\n\nconst add = `INSERT INTO orders ({names}) VALUES (1)`\n");
+        std::fs::write(folder.join("app/orders.go"), code)
+    };
+    write("", "id, code")?;
+    git(&folder, &["init", "--quiet"])?;
+    git(&folder, &["add", "."])?;
+    git(&folder, &["commit", "--quiet", "--message", "old"])?;
+    write(", total integer NOT NULL", "id, code, total")?;
+    let (text, _) = lint(&folder, &["--since", "HEAD", "--sql", "db", "--go", "app"])?;
+    let expected = "an INSERT leaves out orders.total, which needs a value";
+    assert!(
+        text.contains(expected) && !text.contains("order: run"),
+        "{text}"
+    );
+    // With a default, the old code goes on.
+    write(", total integer NOT NULL DEFAULT 0", "id, code, total")?;
+    let arguments = ["--since", "HEAD", "--sql", "db", "--go", "app"];
+    let (text, _) = lint(&folder, &arguments)?;
+    assert!(!text.contains(expected), "{text}");
+    Ok(())
+}

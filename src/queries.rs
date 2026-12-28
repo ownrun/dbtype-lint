@@ -9,14 +9,16 @@ use std::sync::Arc;
 use proc_macro2::{TokenStream, TokenTree};
 use quote::ToTokens as _;
 use sqlparser::ast::{
-    Assignment, AssignmentTarget, BinaryOperator, Expr, InTarget, ObjectName, OnConflictAction,
-    OnInsert, Query, SetExpr, Statement, TableFactor, TableObject, Value, Visit as _, Visitor,
+    Assignment, AssignmentTarget, BinaryOperator, Expr, Ident, InTarget, Insert, ObjectName,
+    OnConflictAction, OnInsert, Query, Select, SelectItem, SetExpr, Spanned as _, Statement,
+    TableFactor, TableObject, Value, Visit as _, Visitor,
 };
 use sqlparser::tokenizer::{Location, Span, Token};
 use tree_sitter::Node;
 
 use crate::Values;
 use crate::code::{File, Language, children, unescaped};
+use crate::database::Database;
 use crate::java;
 use crate::report::{Finding, Kind, Place};
 use crate::sql::{Schema, key, place};
@@ -27,6 +29,8 @@ struct Text {
     start: Place,
     /// Lines and columns are the same in the file. Escapes can move them.
     is_exact: bool,
+    /// The code adds more to it.
+    is_part: bool,
 }
 
 /// The tables that a statement names.
@@ -39,6 +43,11 @@ struct Scope {
     used: Vec<(Expr, Expr)>,
     /// How many of `used` write the value. They come first.
     written: usize,
+    /// Every column that the statement names. Those that it writes come first.
+    named: Vec<Expr>,
+    writes: usize,
+    /// Names that `SELECT` gives, as in `count(*) AS total`.
+    made: BTreeSet<String>,
 }
 
 impl Scope {
@@ -54,6 +63,7 @@ impl Scope {
             if let AssignmentTarget::ColumnName(name) = &one.target {
                 let parts = name.0.iter().filter_map(|part| part.as_ident().cloned());
                 let column = Expr::CompoundIdentifier(parts.collect());
+                self.named.push(column.clone());
                 self.used.push((column, one.value.clone()));
             }
         }
@@ -65,6 +75,15 @@ impl Visitor for Scope {
 
     fn pre_visit_query(&mut self, query: &Query) -> ControlFlow<()> {
         self.has_others |= query.with.is_some();
+        ControlFlow::Continue(())
+    }
+
+    fn pre_visit_select(&mut self, select: &Select) -> ControlFlow<()> {
+        let names = select.projection.iter().filter_map(|item| match item {
+            SelectItem::ExprWithAlias { alias, .. } => Some(alias.value.to_lowercase()),
+            _ => None,
+        });
+        self.made.extend(names);
         ControlFlow::Continue(())
     }
 
@@ -83,6 +102,7 @@ impl Visitor for Scope {
 
     fn pre_visit_expr(&mut self, expr: &Expr) -> ControlFlow<()> {
         match expr {
+            Expr::Identifier(_) | Expr::CompoundIdentifier(_) => self.named.push(expr.clone()),
             Expr::BinaryOp {
                 left,
                 op: BinaryOperator::Eq | BinaryOperator::NotEq,
@@ -153,6 +173,15 @@ fn scope(statement: &Statement) -> Scope {
                 }
                 _ => {}
             }
+            let table = table.0.last().and_then(|part| part.as_ident());
+            let columns = insert.columns.iter().filter_map(|column| {
+                let column = column.0.last()?.as_ident()?;
+                Some(Expr::CompoundIdentifier(vec![
+                    table?.clone(),
+                    column.clone(),
+                ]))
+            });
+            scope.named.extend(columns);
             let source = insert.source.as_ref().map(|query| &*query.body);
             if let Some(SetExpr::Values(rows)) = source {
                 for row in &rows.rows {
@@ -169,6 +198,7 @@ fn scope(statement: &Statement) -> Scope {
         _ => {}
     }
     scope.written = scope.used.len();
+    scope.writes = scope.named.len();
     let _ = statement.visit(&mut scope);
     scope
 }
@@ -185,17 +215,230 @@ fn literal(expr: &Expr) -> Option<(&str, Span)> {
     }
 }
 
+/// The table in the schema, if it is only one.
+fn table_of<'a>(schema: &'a Schema, table: &str) -> Option<&'a String> {
+    let mut all = schema.tables.keys().filter(|name| {
+        *name == table
+            || name.rsplit('.').next() == Some(table)
+            || table.strip_prefix("public.") == Some(name)
+    });
+    let first = all.next()?;
+    all.next().is_none().then_some(first)
+}
+
+/// What the new row or the query names, next to what the tables have.
+struct Known<'a> {
+    schema: &'a Schema,
+    /// The code itself creates or changes them, so the SQL files do not say all.
+    unsure: &'a BTreeSet<String>,
+    /// Migrations in code, next to an SQL file. Nobody can tell which of them the file has already.
+    migrations: Vec<String>,
+}
+
+impl Known<'_> {
+    /// Whether a migration in code names the column and has one of these texts.
+    fn is_changed(&self, column: &str, changes: &[&str]) -> bool {
+        self.migrations.iter().any(|text| {
+            let mut words = text.split(|c: char| !c.is_alphanumeric() && c != '_');
+            changes.iter().any(|one| text.contains(one)) && words.any(|word| word == column)
+        })
+    }
+
+    /// The table, if all of its columns are known.
+    fn table(&self, name: &str) -> Option<&String> {
+        let table = table_of(self.schema, name)?;
+        let is_sure = self.schema.tables[table] && !self.unsure.contains(table);
+        is_sure.then_some(table)
+    }
+}
+
+/// The tables that a name can be about, and the name of the column. Nothing if it is no column.
+fn tables_of<'a>(scope: &'a Scope, sql: &str, expr: &Expr) -> Option<(Vec<&'a String>, Ident)> {
+    /// Every table has them.
+    const HIDDEN: &[&str] = &[
+        "ctid", "xmin", "xmax", "cmin", "cmax", "tableoid", "oid", "rowid", "_rowid_",
+    ];
+    /// They are no columns.
+    const OTHER: &[&str] = &[
+        "default",
+        "user",
+        "true",
+        "false",
+        "null",
+        "case",
+        "not",
+        "microsecond",
+        "second",
+        "minute",
+        "hour",
+        "day",
+        "week",
+        "month",
+        "quarter",
+        "year",
+    ];
+    let parts = match expr {
+        Expr::Identifier(one) => std::slice::from_ref(one),
+        Expr::CompoundIdentifier(parts) => &parts[..],
+        _ => return None,
+    };
+    let (column, owner) = parts.split_last()?;
+    let name = column.value.to_lowercase();
+    // `$1` and `:name` are parameters.
+    let is_name = name.starts_with(|c: char| c.is_alphabetic() || c == '_');
+    if !is_name || HIDDEN.contains(&name.as_str()) {
+        return None;
+    }
+    if let Some(owner) = owner.last() {
+        // `(address).city`, `NEW.status` and others are not in it.
+        let tables = scope.tables.get(&owner.value.to_lowercase())?;
+        return Some((tables.iter().collect(), column.clone()));
+    }
+    // A parameter such as `@name`, the name of an argument, or a whole row.
+    let is_other = OTHER.contains(&name.as_str())
+        || scope.made.contains(&name)
+        || scope.tables.contains_key(&name)
+        || sql.contains(&format!("@{}", column.value))
+        || sql.contains(&format!("{} =>", column.value));
+    (!is_other).then(|| (scope.tables.values().flatten().collect(), column.clone()))
+}
+
+/// A column that is not in its table, so that the statement always fails. With several, or without
+/// one that is there, the statement is for another database that has a table of the same name.
+fn gone(
+    known: &Known<'_>,
+    scope: &Scope,
+    sql: &str,
+    named: usize,
+    place: impl Fn(Span) -> Place,
+) -> Option<(String, Finding)> {
+    let mut missing = BTreeMap::new();
+    let mut has_known = false;
+    for (at, expr) in scope.named.iter().enumerate() {
+        let Some((tables, column)) = tables_of(scope, sql, expr) else {
+            continue;
+        };
+        // MySQL and SQLite can take "new" as a text.
+        if column.quote_style == Some('"') && !known.schema.database.is_postgres() {
+            continue;
+        }
+        let name = column.value.to_lowercase();
+        let tables = tables.iter().map(|table| known.table(table));
+        let tables = tables.collect::<Option<Vec<_>>>()?;
+        let has = |table: &&String| {
+            let items = &known.schema.items;
+            items.contains_key(&format!("{table}.{name}"))
+        };
+        if tables.iter().any(has) {
+            has_known = true;
+        } else {
+            missing.entry(name).or_insert((at, tables, column));
+        }
+    }
+    let (name, (at, tables, column)) = missing.pop_first()?;
+    let is_added = || known.is_changed(&name, &[""]);
+    if scope.has_others || !has_known || !missing.is_empty() || at >= named || is_added() {
+        return None;
+    }
+    let title = match &tables[..] {
+        [table] => format!("the table {table} has no column `{name}`, which this SQL names"),
+        _ => format!("no table of this SQL has the column `{name}`"),
+    };
+    let finding = Finding {
+        kind: Kind::Differ,
+        title,
+        places: vec![(place(column.span), "this always fails".to_owned())],
+        notes: Vec::new(),
+    };
+    Some((format!("{}.{name}", tables.first()?), finding))
+}
+
+/// Columns that need a value and that an `INSERT` does not name.
+fn left_out(
+    known: &Known<'_>,
+    insert: &Insert,
+    place: impl Fn(Span) -> Place,
+) -> Vec<(String, Finding)> {
+    let TableObject::TableName(name) = &insert.table else {
+        return Vec::new();
+    };
+    let schema = known.schema;
+    // `INSERT IGNORE` and `INSERT OR IGNORE` do not fail.
+    if insert.ignore || insert.or.is_some() {
+        return Vec::new();
+    }
+    let Some(table) = known.table(&key(name)) else {
+        return Vec::new();
+    };
+    let last = |name: &str| name.rsplit('.').next().unwrap_or(name).to_owned();
+    if schema.triggered.contains(&last(table)) {
+        return Vec::new();
+    }
+    let targets = insert
+        .assignments
+        .iter()
+        .filter_map(|one| match &one.target {
+            AssignmentTarget::ColumnName(name) => Some(name),
+            AssignmentTarget::Tuple(_) => None,
+        });
+    let given = insert
+        .columns
+        .iter()
+        .chain(targets)
+        .map(|name| last(&key(name)));
+    let given: BTreeSet<_> = given.collect();
+    let prefix = format!("{table}.");
+    let has = |own: &String| schema.items.contains_key(&format!("{prefix}{own}"));
+    if given.is_empty() || !given.iter().all(has) {
+        return Vec::new();
+    }
+    let needed = schema.items.iter().filter(|(name, item)| {
+        let own = name.strip_prefix(&prefix);
+        own.is_some_and(|own| !given.contains(own))
+            && item.takes_null == Some(false)
+            && item.default.is_none()
+            && !item.is_filled
+            && item.doubt.is_none()
+            && !schema.has_default(item)
+            && own.is_some_and(|own| !known.is_changed(own, NULLABLE))
+    });
+    let needed = needed.map(|(name, item)| {
+        let finding = Finding {
+            kind: Kind::Differ,
+            title: format!("an INSERT leaves out {name}, which needs a value"),
+            places: vec![
+                (place(name_span(insert)), "this always fails".to_owned()),
+                (
+                    item.place.clone(),
+                    "this column is `NOT NULL` and has no default".to_owned(),
+                ),
+            ],
+            notes: Vec::new(),
+        };
+        (name.clone(), finding)
+    });
+    needed.collect()
+}
+
+/// What makes a column take NULL or gives it a default, in SQL and in jOOQ.
+const NULLABLE: &[&str] = &[
+    "drop not null",
+    "dropnotnull",
+    "set default",
+    "setdefault",
+    "modify",
+];
+
+fn name_span(insert: &Insert) -> Span {
+    match &insert.table {
+        TableObject::TableName(name) => name.span(),
+        _ => Span::empty(),
+    }
+}
+
 /// The column in the schema. Nothing if it could be another one.
 fn column_of(schema: &Schema, scope: &Scope, expr: &Expr) -> Option<String> {
-    let known = |table: &str| {
-        let mut all = schema.tables.keys().filter(|name| {
-            *name == table
-                || name.rsplit('.').next() == Some(table)
-                || table.strip_prefix("public.") == Some(name)
-        });
-        let first = all.next()?;
-        all.next().is_none().then_some(first)
-    };
+    let known = |table: &str| table_of(schema, table);
     let parts = match expr {
         Expr::Nested(inner) => return column_of(schema, scope, inner),
         Expr::Identifier(one) => std::slice::from_ref(one),
@@ -300,13 +543,19 @@ pub fn in_code(
     files: &[(Arc<Path>, String)],
     only_writes: bool,
 ) -> Vec<(String, Finding)> {
+    let unsure = changed(schema, files);
+    let migrations = files
+        .iter()
+        .filter(|(path, _)| !schema.is_followed && is_migration(path));
+    let known = Known {
+        schema,
+        unsure: &unsure,
+        migrations: migrations.map(|(_, text)| text.to_lowercase()).collect(),
+    };
     let mut found = Vec::new();
     for (path, text) in files {
         // A migration in code runs with the schema of its time.
-        let mut folders = path
-            .iter()
-            .map(|part| part.to_string_lossy().to_lowercase());
-        if folders.any(|one| one.starts_with("migration")) {
+        if is_migration(path) {
             continue;
         }
         // Most files have no SQL, and are not read again.
@@ -315,15 +564,71 @@ pub fn in_code(
             continue;
         }
         for text in texts(language, File { path, text }) {
-            found.extend(in_text(schema, &text, only_writes));
+            found.extend(in_text(&known, &text, only_writes));
         }
     }
     found
 }
 
+/// Whether a folder or the file has the name of another database, as in `store/cassandra/orders.go`.
+fn is_for_another(database: Database, path: &Path) -> bool {
+    let kinds: &[(&str, bool)] = &[
+        ("postgres", database.is_postgres()),
+        ("postgresql", database.is_postgres()),
+        ("pg", database.is_postgres()),
+        ("mysql", database.is_mysql()),
+        ("mariadb", database.is_mysql()),
+        ("sqlite", database == Database::Sqlite),
+        ("sqlite3", database == Database::Sqlite),
+        ("cassandra", false),
+        ("clickhouse", false),
+        ("mssql", false),
+        ("sqlserver", false),
+        ("oracle", false),
+        ("duckdb", false),
+        ("snowflake", false),
+        ("bigquery", false),
+    ];
+    let text = path.to_string_lossy().to_lowercase();
+    let words: BTreeSet<_> = text.split(|c: char| !c.is_alphanumeric()).collect();
+    let mut named = kinds
+        .iter()
+        .filter(|(name, _)| words.contains(name))
+        .peekable();
+    named.peek().is_some() && named.all(|(_, is_own)| !is_own)
+}
+
+fn is_migration(path: &Path) -> bool {
+    let mut folders = path
+        .iter()
+        .map(|part| part.to_string_lossy().to_lowercase());
+    folders.any(|one| one.starts_with("migration"))
+}
+
+/// The tables in files that create or change tables. Their columns are not only in the SQL files.
+fn changed(schema: &Schema, files: &[(Arc<Path>, String)]) -> BTreeSet<String> {
+    // Migrations in code lead to the tables in a dump too.
+    let files = files
+        .iter()
+        .filter(|(path, _)| schema.is_followed || !is_migration(path));
+    let texts = files.map(|(_, text)| text.to_lowercase());
+    // jOOQ and others write `alterTable("orders").addColumn(...)`.
+    let changes = ["alter table", "create table", "altertable(", "createtable("];
+    let texts = texts.filter(|text| changes.iter().any(|one| text.contains(one)));
+    let found = texts.flat_map(|text| {
+        let words = text.split(|c: char| !c.is_alphanumeric() && c != '_');
+        let words: BTreeSet<_> = words.collect();
+        let last = |name: &str| words.contains(name.rsplit('.').next().unwrap_or(name));
+        let names = schema.tables.keys().filter(|name| last(name));
+        names.cloned().collect::<Vec<_>>()
+    });
+    found.collect()
+}
+
 const VERBS: &[&str] = &["select", "insert", "update", "delete", "with", "replace"];
 
-fn in_text(schema: &Schema, text: &Text, only_writes: bool) -> Vec<(String, Finding)> {
+fn in_text(known: &Known<'_>, text: &Text, only_writes: bool) -> Vec<(String, Finding)> {
+    let schema = known.schema;
     let first = text.sql.split_whitespace().next().unwrap_or_default();
     if !VERBS.contains(&first.to_lowercase().as_str()) {
         return Vec::new();
@@ -350,7 +655,18 @@ fn in_text(schema: &Schema, text: &Text, only_writes: bool) -> Vec<(String, Find
             if only_writes {
                 scope.used.truncate(scope.written);
             }
-            wrong(schema, &scope, at)
+            let mut found = wrong(schema, &scope, at);
+            if !text.is_part && !is_for_another(schema.database, &text.start.path) {
+                let named = match only_writes {
+                    true => scope.writes,
+                    false => scope.named.len(),
+                };
+                found.extend(gone(known, &scope, &text.sql, named, at));
+                if let Statement::Insert(insert) = &statement {
+                    found.extend(left_out(known, insert, at));
+                }
+            }
+            found
         })
         .collect()
 }
@@ -423,6 +739,7 @@ fn rust_texts(tokens: TokenStream, path: &Arc<Path>, found: &mut Vec<Text>) {
                         sql: text.value(),
                         start,
                         is_exact: raw.starts_with('r') || !raw.contains('\\'),
+                        is_part: false,
                     });
                 }
             }
@@ -452,6 +769,18 @@ fn is_jpql(file: File<'_>, node: Node<'_>) -> bool {
         _ => false,
     };
     is_query && is_jpa()
+}
+
+/// Whether the text is only one part of `"SELECT ..." + rest`.
+fn is_part(node: Node<'_>) -> bool {
+    node.parent().is_some_and(|parent| {
+        let kinds = [
+            "binary_expression",
+            "additive_expression",
+            "parenthesized_expression",
+        ];
+        kinds.contains(&parent.kind())
+    })
 }
 
 fn tree_texts(file: File<'_>, node: Node<'_>, found: &mut Vec<Text>) {
@@ -489,10 +818,16 @@ fn tree_texts(file: File<'_>, node: Node<'_>, found: &mut Vec<Text>) {
         };
         let mut start = file.place(node);
         start.column += quotes;
-        found.extend(sql.map(|sql| Text {
-            sql,
-            start,
-            is_exact: is_raw || !inner.contains('\\'),
+        found.extend(sql.map(|sql| {
+            Text {
+                sql,
+                start,
+                is_exact: is_raw || !inner.contains('\\'),
+                is_part: is_part(node)
+                    || ["%s", "%d", "%v", "%q"]
+                        .iter()
+                        .any(|one| inner.contains(one)),
+            }
         }));
     }
 }

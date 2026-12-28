@@ -6,3 +6,66 @@ differ: migration_jobs.status and MigrationJobStatus accept different values
   = value: only Rust has `completed_with_errors`
   = example: only Rust accepts "completed_with_errors"
 4 match, 0 partly, 1 differ, 0 missing, 0 unnamed, 0 not checked, 0 left out, 8 known, 0 outdated
+match: auth_provider and AuthProvider
+match: backup_status and BackupStatus
+match: backup_type and BackupType
+match: format_handler_type and FormatHandlerType
+match: instance_status and InstanceStatus
+match: instance_status and InstanceStatus
+match: peer_status and PeerStatus
+match: peer_status and PeerStatus
+match: permission_type and PermissionType
+match: plugin_source_type and PluginSourceType
+match: plugin_status and PluginStatus
+match: plugin_status and PluginStatus
+match: plugin_type and PluginType
+match: plugin_type and PluginType
+match: replication_mode and ReplicationMode
+match: replication_priority and ReplicationPriority
+match: repository_format and RepositoryFormat
+match: repository_type and RepositoryType
+match: sync_status and SyncStatus
+match: sync_status and SyncStatus
+match: license_policies.action and PolicyAction
+left out: backup_schedule_runs: a rule over status, completed_at (code/backend/migrations/185_backup_schedule_runs.sql:23)
+left out: password_expiry_notifications: a rule over sent_at, status, claimed_by, claim_token, claimed_at, claim_expires_at (code/backend/migrations/186_password_expiry_notification_claims.sql:19)
+left out: peer_connections: a rule over source_peer_id, target_peer_id (code/backend/migrations/036_peer_mesh_network.sql:243)
+left out: repositories: a rule over repo_type, upstream_url (code/backend/migrations/003_repositories.sql:26)
+left out: a script that makes statements about tables or types (code/backend/migrations/089_upload_chunks_status_uploading.sql:24)
+left out: a script that makes statements about tables or types (code/backend/migrations/124_scan_results_status_not_applicable.sql:32)
+left out: a script that makes statements about tables or types (code/backend/migrations/133_drop_dead_promotion_repo_columns.sql:12)
+left out: a script that makes statements about tables or types (code/backend/migrations/168_maven_flat_object_attribution_backend.sql:55)
+left out: instance_storage_stats.id: a rule about this kind of value (code/backend/migrations/162_repository_storage_stats.sql:35)
+left out: api_tokens.scopes: a list of any texts (code/backend/migrations/006_api_tokens.sql:8)
+left out: email_subscriptions.event_types: a list of any texts (code/backend/migrations/082_email_subscriptions_table.sql:21)
+left out: email_subscriptions.recipients: a list of any texts (code/backend/migrations/082_email_subscriptions_table.sql:20)
+left out: format_handlers.extensions: a list of any texts (code/backend/migrations/014_wasm_plugins.sql:44)
+left out: license_policies.allowed_licenses: a list of any texts (code/backend/migrations/045_sbom_documents.sql:137)
+left out: license_policies.denied_licenses: a list of any texts (code/backend/migrations/045_sbom_documents.sql:138)
+left out: oidc_configs.scopes: a list of any texts (code/backend/migrations/012_system_settings.sql:53)
+left out: permissions.actions: a list of any texts (code/backend/migrations/018_groups_permissions.sql:25)
+left out: promotion_rules.allowed_licenses: a list of any texts (code/backend/migrations/056_promotion_rules.sql:12)
+left out: quality_gates.required_checks: a list of any texts (code/backend/migrations/053_quality_gates.sql:135)
+left out: roles.permissions: a list of any texts (code/backend/migrations/002_roles.sql:9)
+left out: sbom_components.licenses: a list of any texts (code/backend/migrations/045_sbom_documents.sql:64)
+left out: sbom_documents.licenses: a list of any texts (code/backend/migrations/045_sbom_documents.sql:23)
+left out: webhooks.events: a list of any texts (code/backend/migrations/011_webhooks.sql:7)
+differ: backup_status and BackupStatus accept different values
+  = value: only SQL has `in_progress`
+  = value: only Rust has `inprogress`
+  = example: only SQL accepts "in_progress"
+  = example: only Rust accepts "inprogress"
+differ: backup_type and BackupType accept different values
+  = value: only SQL has `metadata_only`
+  = example: only SQL accepts "metadata_only"
+differ: repository_type and RepositoryType accept different values
+  = value: only SQL has `staging`
+  = example: only SQL accepts "staging"
+differ: sync_status and SyncStatus accept different values
+  = value: only SQL has `in_progress`
+  = value: only Rust has `inprogress`
+  = example: only SQL accepts "in_progress"
+  = example: only Rust accepts "inprogress"
+differ: plugin_config.value can be NULL, and PluginConfig.value cannot
+differ: an INSERT leaves out artifact_metadata.format, which needs a value
+21 match, 0 partly, 6 differ, 0 missing, 454 unnamed, 0 not checked, 23 left out

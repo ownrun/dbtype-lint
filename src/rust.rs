@@ -158,6 +158,8 @@ pub struct Field<'a> {
     pub native: Native,
     /// Diesel names the table, so the name of the struct does not matter.
     is_certain: bool,
+    /// The code names the table. A field of a base class can be in several.
+    pub names_table: bool,
 }
 
 impl RustType {
@@ -251,6 +253,7 @@ impl RustType {
                         place: one.place.clone(),
                         held: source.held_in(&one.holds, self),
                         is_certain: own.is_some() || one.is_explicit,
+                        names_table: own.is_some(),
                         column: one.name.clone(),
                         native: match own.is_some() || one.is_explicit {
                             true => one.native.clone(),
@@ -300,6 +303,7 @@ impl RustType {
                     source.held_by(&field.ty, self)
                 },
                 is_certain,
+                names_table: false,
             })
         });
         named.collect()
@@ -811,6 +815,7 @@ impl Crate {
                     column: one.name.clone(),
                     native: one.native.clone(),
                     is_certain: true,
+                    names_table: true,
                 });
                 fields.map(|field| (table.clone(), field)).collect()
             }
