@@ -338,6 +338,124 @@ fn unclear_fields_are_not_compared() -> anyhow::Result<()> {
     Ok(())
 }
 
+fn run_links(sql: &str, known: &str) -> anyhow::Result<(bool, String)> {
+    let output = Command::new(env!("CARGO_BIN_EXE_dbtype-lint"))
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/links"))
+        .args(["--sql", sql, "--rust", "src", "--verbose"])
+        .args(["--known", known])
+        .output()?;
+    Ok((output.status.success(), String::from_utf8(output.stdout)?))
+}
+
+/// The structs hold plain texts, so only the list says which type a column belongs to.
+#[test]
+fn a_column_is_compared_with_the_type_that_the_list_names() -> anyhow::Result<()> {
+    let (success, output) = run_links("types.sql", "known.txt")?;
+    assert!(!success);
+    let expected = [
+        "match: app.letters.size and PaperSize\n",
+        "differ: app.letters.reason and Reason accept different values",
+        "= value: only Rust has `reminder`",
+        "4 | app.letters.reason = Reason\n  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^ this line names the type",
+        "differ: app.letters.title and Title accept different values",
+        "= longest text: SQL allows 10, Rust allows 12",
+        "not checked: cannot compare app.letters.weight: SQL holds a number, Rust holds a text",
+        "not checked: cannot compare app.letters.stamp: no single type `Stamp` is in these files",
+        "not checked: cannot compare app.letters.tone: Tone writes its texts with code of its own",
+        "outdated: app.letters.gone is not a column that needs a type\n --> known.txt:9:1",
+        "1 match, 0 partly, 2 differ, 0 missing, 0 unnamed, 3 not checked, 0 left out, 1 known, 1 outdated",
+    ];
+    expected
+        .iter()
+        .for_each(|text| assert!(output.contains(text), "{text}\n---\n{output}"));
+
+    // A plain line does not hide what a line with a type finds.
+    let (success, output) = run_links("types.sql", "twice.txt")?;
+    assert!(!success);
+    let expected = [
+        "differ: app.letters.reason and PaperSize accept different values",
+        "outdated: app.letters.reason is not a column that needs a type\n --> twice.txt:2:1",
+        "cannot compare app.letters.weight: no single type `Twice` is in these files",
+        "1 match, 0 partly, 1 differ, 0 missing, 0 unnamed, 1 not checked, 0 left out, 4 known, 1 outdated",
+    ];
+    expected
+        .iter()
+        .for_each(|text| assert!(output.contains(text), "{text}\n---\n{output}"));
+    Ok(())
+}
+
+#[test]
+fn a_type_in_the_list_works_for_every_kind_of_value() -> anyhow::Result<()> {
+    let (success, output) = run_links("more.sql", "more.txt")?;
+    assert!(!success);
+    let expected = [
+        // Without its line, two structs would fit and not agree.
+        "match: app.parcels.size and PaperSize\n",
+        "match: app.parcels.both and Reason\n",
+        "match: app.parcels.count and Count\n",
+        "match: app.notes.kind and PaperSize\n",
+        "match: app.notes.hand and Hand\n",
+        "left out: app.notes: a rule over text, length (",
+        "partly: app.parcels.site accepts all that Site accepts, maybe more",
+        "differ: app.parcels.both and PaperSize accept different values",
+        "differ: app.parcels.hand and Hand accept different values",
+        "= longest text: SQL allows 5, Rust allows 6",
+        "5 |   app.parcels.hand   =   Hand\n  |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^ this line",
+        "differ: app.parcels.digest and Digest accept different values",
+        "= number of bytes: SQL allows 16, Rust allows 32",
+        "not checked: cannot compare app.parcels.odd: cannot read its rule",
+        // They have a type, repeat another column, or hold a list.
+        "outdated: app.parcels.word is not a column that needs a type",
+        "outdated: app.parcels.owner is not a column that needs a type",
+        "outdated: app.parcels.tags is not a column that needs a type",
+        "outdated: app.word is not a column that needs a type",
+        "5 match, 1 partly, 3 differ, 1 missing, 0 unnamed, 1 not checked, 2 left out, 2 known, 4 outdated",
+    ];
+    expected
+        .iter()
+        .for_each(|text| assert!(output.contains(text), "{text}\n---\n{output}"));
+    Ok(())
+}
+
+#[test]
+fn a_type_in_the_list_has_to_exist() -> anyhow::Result<()> {
+    let (success, output) = run_links("more.sql", "empty.txt")?;
+    assert!(!success);
+    let expected = [
+        "cannot compare app.parcels.both: no single type `` is in these files",
+        "cannot compare app.parcels.count: no single type `Size = 1` is in these files",
+        "cannot compare app.parcels.digest: no single type `digest` is in these files",
+        "3 unnamed, 3 not checked, 2 left out, 5 known, 0 outdated",
+    ];
+    expected
+        .iter()
+        .for_each(|text| assert!(output.contains(text), "{text}\n---\n{output}"));
+    Ok(())
+}
+
+/// The README of the examples promises these outputs.
+#[test]
+fn examples_print_what_their_files_say() -> anyhow::Result<()> {
+    let folders = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/examples"))?
+        .map(|entry| Ok(entry?.path()))
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    let folders: Vec<_> = folders.into_iter().filter(|path| path.is_dir()).collect();
+    assert!(!folders.is_empty());
+    for folder in folders {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_dbtype-lint"));
+        command
+            .current_dir(&folder)
+            .args(["--sql", "schema.sql", "--rust", "src", "--verbose"]);
+        if folder.join("known.txt").exists() {
+            command.args(["--known", "known.txt"]);
+        }
+        let output = String::from_utf8(command.output()?.stdout)?;
+        let expected = std::fs::read_to_string(folder.join("output.txt"))?;
+        assert_eq!(output, expected, "{}", folder.display());
+    }
+    Ok(())
+}
+
 #[test]
 fn readme_names_this_version() {
     let step = concat!(

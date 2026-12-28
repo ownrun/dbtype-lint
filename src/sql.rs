@@ -70,6 +70,38 @@ impl File<'_> {
     }
 }
 
+/// The words of a rule that can be columns. The type in `'a'::text` and the function in
+/// `length(name)` are not.
+/// shortcut: only the first word of a type is left out. Leave out the others when a column has a
+/// name such as `time`, from `timestamp with time zone`. Until then, its table loses such rules.
+fn values_in(rule: &str) -> Vec<String> {
+    let mut tokens = Tokenizer::new(&PostgreSqlDialect {}, rule)
+        .tokenize()
+        .unwrap_or_default();
+    tokens.retain(|token| !matches!(token, Token::Whitespace(_)));
+    let starts_type = |token: &Token| match token {
+        Token::DoubleColon => true,
+        Token::Word(word) => word.keyword == Keyword::AS,
+        _ => false,
+    };
+    let is_type = |mut at: usize| {
+        // `app.word` starts at `app`.
+        while at >= 2 && tokens[at - 1] == Token::Period {
+            at -= 2;
+        }
+        at >= 1 && starts_type(&tokens[at - 1])
+    };
+    let is_function = |at: usize| tokens.get(at + 1) == Some(&Token::LParen);
+    let words = tokens.iter().enumerate();
+    words
+        .filter(|(at, _)| !is_type(*at) && !is_function(*at))
+        .filter_map(|(_, token)| match token {
+            Token::Word(word) => Some(word.value.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
 fn place(path: &Arc<Path>, span: Span) -> Place {
     let (start, end) = (span.start, span.end);
     let width = if end.line == start.line {
@@ -274,18 +306,12 @@ impl Schema {
             }),
             TableConstraint::Check(check) => {
                 let text = check.expr.to_string();
-                let words = Tokenizer::new(&PostgreSqlDialect {}, &text)
-                    .tokenize()
-                    .unwrap_or_default();
-                let used: Vec<_> = columns
-                    .iter()
-                    .filter(|column| {
-                        words.iter().any(|token| match token {
-                            Token::Word(word) => word.value.eq_ignore_ascii_case(&column.value),
-                            _ => false,
-                        })
-                    })
-                    .collect();
+                let words = values_in(&text);
+                let is_used = |column: &&Ident| {
+                    let mut words = words.iter();
+                    words.any(|word| word.eq_ignore_ascii_case(&column.value))
+                };
+                let used: Vec<_> = columns.iter().filter(is_used).collect();
                 if let [column] = used[..] {
                     if let Some(item) = self.items.get_mut(&column_key(table, column)) {
                         item.checks.push(checked(file, check));

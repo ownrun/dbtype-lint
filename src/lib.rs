@@ -144,7 +144,8 @@ fn files(path: &Path, extension: &str) -> anyhow::Result<Vec<PathBuf>> {
 }
 
 /// Compare the types and tables below `sql` with the crates, folders or files in `rust`. The file
-/// `known` lists columns that may go without a type, or without a comparison, for now.
+/// `known` lists columns that may go without a type, or without a comparison, for now. It can also
+/// name the type of a column: `users.status = Status`.
 pub fn check(sql: &[PathBuf], rust: &[PathBuf], known: Option<&Path>) -> anyhow::Result<Report> {
     let mut sources = BTreeMap::new();
     let mut load = |paths: Vec<PathBuf>| {
@@ -189,6 +190,23 @@ pub fn check(sql: &[PathBuf], rust: &[PathBuf], known: Option<&Path>) -> anyhow:
         .for_each(|(name, item)| pairs.compare(&schema, &source, name, item));
     findings.append(&mut pairs.findings);
     let mut unnamed = unnamed(&schema);
+    let mut lines = Vec::new();
+    if let Some(path) = known {
+        let text =
+            std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        lines = known_lines(path, &text);
+        sources.insert(path.to_owned(), text);
+    }
+    // These columns are not known. What their lines find has to be fixed.
+    let (links, kept): (Vec<_>, Vec<_>) = lines
+        .into_iter()
+        .partition(|line| line.ty.is_some() && unnamed.contains_key(&line.column));
+    links
+        .iter()
+        .for_each(|line| pairs.compare_link(&schema, &source, line));
+    links.iter().for_each(|line| {
+        unnamed.remove(&line.column);
+    });
     unnamed = unnamed
         .into_iter()
         .filter_map(|(name, finding)| {
@@ -198,12 +216,7 @@ pub fn check(sql: &[PathBuf], rust: &[PathBuf], known: Option<&Path>) -> anyhow:
         .collect();
     findings.append(&mut pairs.findings);
     let all = unnamed.len();
-    if let Some(path) = known {
-        let text =
-            std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-        findings.extend(accept_known(&mut unnamed, path, &text));
-        sources.insert(path.to_owned(), text);
-    }
+    findings.extend(accept_known(&mut unnamed, kept));
     let known = all - unnamed.len();
     findings.extend(unnamed.into_values());
     findings.extend(refused_defaults(&schema));
@@ -367,15 +380,7 @@ impl Pairs {
             });
             fields.iter().map(|field| field.place.clone()).zip(labels)
         };
-        let refuse = |why: &str| {
-            let place = (item.place.clone(), "the SQL column".to_owned());
-            Some(Finding {
-                kind: Kind::NotChecked,
-                title: format!("cannot compare {name}: {why}"),
-                places: std::iter::once(place).chain(places()).collect(),
-                notes: Vec::new(),
-            })
-        };
+        let refuse = |why: &str| Some(refused(name, item, why, places().collect()));
         let is_same = |field: &Field<'_>| match (field.held, first.held) {
             (Held::Type(one), Held::Type(other)) => std::ptr::eq(one, other),
             (Held::Plain, Held::Plain) => true,
@@ -406,6 +411,33 @@ impl Pairs {
         if is_shared {
             return refuse("its struct could belong to several tables");
         }
+        self.compare_held(schema, source, (name, item), ty, places().collect())
+    }
+
+    /// Compare a column with the type that its line in the list names.
+    fn compare_link(&mut self, schema: &sql::Schema, source: &rust::Crate, line: &KnownLine) {
+        let name = &line.column;
+        let (Some(item), Some(ty)) = (schema.items.get(name), &line.ty) else {
+            return;
+        };
+        let places = vec![(line.place.clone(), "this line names the type".to_owned())];
+        let finding = match source.named(ty) {
+            Ok(ty) => self.compare_held(schema, source, (name, item), ty, places),
+            Err(why) => Some(refused(name, item, &why, places)),
+        };
+        self.findings.extend(finding);
+    }
+
+    /// Compare a column with the type that holds it. The places show why it is this type. The result
+    /// is why they cannot be compared.
+    fn compare_held(
+        &mut self,
+        schema: &sql::Schema,
+        source: &rust::Crate,
+        (name, item): (&str, &sql::Item),
+        ty: &rust::RustType,
+        places: Vec<(Place, String)>,
+    ) -> Option<Finding> {
         let sql_values = match schema.values(item) {
             Ok(values) => values,
             Err(err) => {
@@ -421,19 +453,20 @@ impl Pairs {
                 finding
                     .places
                     .push((item.place.clone(), "the SQL column".to_owned()));
-                finding.places.extend(places());
+                finding.places.extend(places);
                 return Some(finding);
             }
         };
         if sql_values.kind() != reading.values.kind() {
             // Other code turns one into the other.
-            return refuse(&sql_values.differences(&reading.values).join(", "));
+            let why = sql_values.differences(&reading.values).join(", ");
+            return Some(refused(name, item, &why, places));
         }
         let mut own = Self::default();
         own.compare_pair((name, item), &sql_values, ty, reading);
         own.findings
             .iter_mut()
-            .for_each(|finding| finding.places.extend(places()));
+            .for_each(|finding| finding.places.extend(places.iter().cloned()));
         self.matches.append(&mut own.matches);
         self.partly.append(&mut own.partly);
         let (refused, found) = own
@@ -445,6 +478,16 @@ impl Pairs {
             title: unread,
             ..finding
         })
+    }
+}
+
+fn refused(name: &str, item: &sql::Item, why: &str, places: Vec<(Place, String)>) -> Finding {
+    let place = (item.place.clone(), "the SQL column".to_owned());
+    Finding {
+        kind: Kind::NotChecked,
+        title: format!("cannot compare {name}: {why}"),
+        places: std::iter::once(place).chain(places).collect(),
+        notes: Vec::new(),
     }
 }
 
@@ -530,27 +573,48 @@ fn is_plain_list(schema: &sql::Schema, item: &sql::Item) -> bool {
         && schema.base(item).is_none()
 }
 
-/// Take the columns out that the list names, one on each line. The findings are lines that name no
-/// such column, so that the list only gets shorter.
-fn accept_known(unnamed: &mut BTreeMap<String, Finding>, path: &Path, text: &str) -> Vec<Finding> {
+/// A line of the list: `app.users.note`, or with its type `app.users.status = Status`.
+struct KnownLine {
+    column: String,
+    ty: Option<String>,
+    place: Place,
+}
+
+fn known_lines(path: &Path, text: &str) -> Vec<KnownLine> {
     let path: Arc<Path> = Arc::from(path);
     text.lines()
         .enumerate()
-        .map(|(at, line)| (at, line.trim()))
-        .filter(|(_, name)| !name.is_empty() && !name.starts_with('#'))
-        .filter(|(_, name)| unnamed.remove(*name).is_none())
-        .map(|(at, name)| Finding {
-            kind: Kind::Outdated,
-            title: format!("{name} is not a column that needs a type"),
-            places: vec![(
-                Place {
+        .map(|(at, line)| (at, line.trim(), line.len() - line.trim_start().len()))
+        .filter(|(_, line, _)| !line.is_empty() && !line.starts_with('#'))
+        .map(|(at, line, indent)| {
+            let (column, ty) = match line.split_once('=') {
+                Some((column, ty)) => (column.trim(), Some(ty.trim().to_owned())),
+                None => (line, None),
+            };
+            KnownLine {
+                column: column.to_owned(),
+                ty,
+                place: Place {
                     path: Arc::clone(&path),
                     line: at + 1,
-                    column: 1,
-                    width: name.chars().count(),
+                    column: indent + 1,
+                    width: line.chars().count(),
                 },
-                "delete this line".to_owned(),
-            )],
+            }
+        })
+        .collect()
+}
+
+/// Take the columns out that the list names. The findings are lines that name no such column, so
+/// that the list only gets shorter.
+fn accept_known(unnamed: &mut BTreeMap<String, Finding>, lines: Vec<KnownLine>) -> Vec<Finding> {
+    lines
+        .into_iter()
+        .filter(|line| unnamed.remove(&line.column).is_none())
+        .map(|line| Finding {
+            kind: Kind::Outdated,
+            title: format!("{} is not a column that needs a type", line.column),
+            places: vec![(line.place, "delete this line".to_owned())],
             notes: Vec::new(),
         })
         .collect()

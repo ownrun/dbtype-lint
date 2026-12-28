@@ -1,0 +1,8 @@
+app.owners.id
+app.parcels.both =
+app.parcels.count = Size = 1
+app.parcels.digest = digest
+app.parcels.hand
+app.parcels.odd
+app.parcels.site
+app.parcels.size

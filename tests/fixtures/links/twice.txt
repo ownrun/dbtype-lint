@@ -1,0 +1,8 @@
+app.letters.note
+app.letters.reason
+app.letters.reason = PaperSize
+app.letters.size = PaperSize
+app.letters.title
+app.letters.weight = Twice
+app.letters.stamp
+app.letters.tone
