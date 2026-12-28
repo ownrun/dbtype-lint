@@ -33,8 +33,14 @@ cargo install --locked --git https://github.com/ownrun/dbtype-lint
 dbtype-lint --sql db/types.sql --rust shop
 ```
 
-`--sql` takes files or folders with the types and tables as they are now, not migrations. The
-output of `pg_dump --schema-only` works too. `--rust` takes crates, folders or files.
+`--sql` takes files or folders with the types and tables as they are now. The output of
+`pg_dump --schema-only` works too. `--rust` takes crates, folders or files.
+
+If you only have migrations, give their folder:
+
+```sh
+dbtype-lint --migrations migrations --rust shop
+```
 
 The exit code is 1 if there is a finding. Add `--verbose` to see the pairs that match.
 
@@ -43,13 +49,14 @@ The exit code is 1 if there is a finding. Add `--verbose` to see the pairs that 
 After `actions/checkout`, on a runner with Rust, such as `ubuntu-latest`:
 
 ```yaml
-- uses: ownrun/dbtype-lint@v0.5.0
+- uses: ownrun/dbtype-lint@v0.6.0
   with:
     sql: db/types.sql
     rust: shop
 ```
 
-Both take several paths, with spaces between them.
+For a folder with migrations, write `migrations: migrations` instead of `sql`. Each one takes several
+paths, with spaces between them.
 
 ### Start with an old project
 
@@ -173,6 +180,22 @@ A Rust check with `len()` counts bytes, and SQL counts characters. For ASCII tex
 so a column is compared for those, and the finding says so. A length such as `varchar(20)` alone,
 without a `CHECK`, is not compared.
 
+## Migrations
+
+`--migrations` follows the SQL files of a folder and compares what they leave. It needs no database.
+
+- **Order:** the numbers in the names decide, so `V2__a.sql` comes before `V10__b.sql`. The names of
+  sqlx, Diesel and refinery work. `down.sql` and `.down.sql` files are skipped.
+- **Changes:** types, values of enums, tables, columns, rules and defaults can be added, renamed,
+  changed and dropped. Rules without a name get the one that PostgreSQL gives them.
+- **Scripts:** a `DO` block without a condition is followed, and so is one that only creates what is
+  missing.
+- **Unclear changes:** if a script runs only in some cases, or a statement cannot be read, only what it
+  names is `not checked`. A `left out` line says where it is.
+
+A function that changes tables is not followed when a migration calls it. Columns from
+`CREATE TABLE ... AS` are not known. Both get a `left out` line.
+
 ## What it reads
 
 - **SQL:** `CREATE DOMAIN`, also on top of other domains, `CREATE TYPE ... AS ENUM`, `varchar(n)`,
@@ -199,8 +222,8 @@ a `CHECK` on the column and a Rust type in the field. In other projects:
 
 - **Plain `text` columns:** each one is reported as `unnamed`, so expect a long list at first. `--known`
   accepts the old ones.
-- **Only migrations:** the linter does not replay them. Give it the output of
-  `pg_dump --schema-only`.
+- **Migrations in Rust code,** such as those of SeaORM: the linter reads only SQL files. Give it the
+  output of `pg_dump --schema-only`.
 - **Different names:** `listing_type_enum` and `ListingType` are not seen as a pair until a line
   [names the type](#name-the-type-of-a-column).
 

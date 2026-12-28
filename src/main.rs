@@ -10,10 +10,14 @@ use dbtype_lint::report::{Kind, Printer};
 #[derive(Debug, Parser)]
 #[command(version)]
 struct Arguments {
-    /// SQL files or folders with the tables and types as they are now, not with migrations.
+    /// SQL files or folders with the tables and types as they are now.
     /// The output of `pg_dump --schema-only` works too.
-    #[arg(long, required = true, num_args = 1..)]
+    #[arg(long, required_unless_present = "migrations", num_args = 1..)]
     sql: Vec<PathBuf>,
+
+    /// Folders with SQL migrations. They are followed in the order of their names.
+    #[arg(long, num_args = 1..)]
+    migrations: Vec<PathBuf>,
 
     /// Rust crates, folders or files.
     #[arg(long, required = true, num_args = 1..)]
@@ -33,7 +37,12 @@ struct Arguments {
 
 fn main() -> anyhow::Result<ExitCode> {
     let arguments = Arguments::parse();
-    let report = check(&arguments.sql, &arguments.rust, arguments.known.as_deref())?;
+    let report = check(
+        &arguments.sql,
+        &arguments.migrations,
+        &arguments.rust,
+        arguments.known.as_deref(),
+    )?;
     let printer = Printer::new(report.sources, std::io::stdout().is_terminal());
     if arguments.verbose {
         report

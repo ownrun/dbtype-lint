@@ -1,0 +1,5 @@
+people.role = Role
+jobs.status = Status
+shelves.height = Height
+shelves.depth = Depth
+boxes.lid = Lid

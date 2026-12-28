@@ -506,3 +506,105 @@ fn readme_names_this_version() {
     );
     assert!(include_str!("../README.md").contains(step));
 }
+
+fn run_migrations(folder: &str, known: &str) -> anyhow::Result<(bool, String)> {
+    let output = Command::new(env!("CARGO_BIN_EXE_dbtype-lint"))
+        .current_dir(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/migrations"
+        ))
+        .args(["--migrations", folder, "--rust", "src", "--verbose"])
+        .args(["--known", known])
+        .output()?;
+    Ok((output.status.success(), String::from_utf8(output.stdout)?))
+}
+
+/// PostgreSQL 17 has the same types and rules after these files.
+#[test]
+fn migrations_are_followed_in_their_order() -> anyhow::Result<()> {
+    let (success, output) = run_migrations("steps", "known.txt")?;
+    assert!(!success);
+    let expected = [
+        "match: code and Code\n",
+        "match: fruit and Fruit\n",
+        "match: mood and Mood\n",
+        "match: pet and Pet\n",
+        "match: size and Size\n",
+        "match: state and State\n",
+        "match: tool and Tool\n",
+        "match: people.role and Role\n",
+        "match: people.tariff and Plan\n",
+        "match: people.color and Color\n",
+        "match: people.level_2 and Level\n",
+        "match: jobs.status and Status\n",
+        "match: shelves.height and Height\n",
+        "match: tags.word and Word\n",
+        "left out: people: a rule over level, color (steps/1_start.sql:15)\n",
+        // Only what the scripts can change is not checked.
+        "cannot compare shelves.depth: cannot read its rule",
+        "cannot compare shelves.width: cannot read its rule",
+        "this migration can change it: a script does it only in some cases",
+        "cannot compare boxes.lid: cannot read its rule",
+        "this migration can change it: a script makes the statement",
+        "14 match, 0 partly, 0 differ, 0 missing, 0 unnamed, 3 not checked, 3 left out, 3 known, 0 outdated",
+    ];
+    expected
+        .iter()
+        .for_each(|text| assert!(output.contains(text), "{text}\n---\n{output}"));
+    Ok(())
+}
+
+#[test]
+fn a_migration_that_is_not_clear_is_never_guessed() -> anyhow::Result<()> {
+    let (success, output) = run_migrations("unclear", "unclear.txt")?;
+    assert!(!success);
+    let expected = [
+        "differ: mood and Mood accept different values",
+        "= value: only Rust has `calm`",
+        "match: boxes.lid and Lid\n",
+        "cannot compare people.role: cannot read its rule",
+        "cannot compare jobs.status: cannot read its rule",
+        "no earlier migration creates the rule status_rule",
+        "cannot read the rule of the SQL type pet",
+        // The third file cannot be read at all, and names this table.
+        "cannot compare shelves.height: cannot read its rule",
+        "cannot compare shelves.depth: cannot read its rule",
+        "left out: a migration that cannot be read",
+        "left out: a change of elsewhere that cannot be followed: no earlier migration creates it",
+        "left out: a function that can change tables or types (unclear/2.sql:14)",
+        "left out: copies: columns that a query or another table makes",
+        "1 match, 0 partly, 1 differ, 0 missing, 0 unnamed, 5 not checked",
+    ];
+    expected
+        .iter()
+        .for_each(|text| assert!(output.contains(text), "{text}\n---\n{output}"));
+    // It does not match an unclear type, and does not stop at a change that says nothing.
+    assert!(!output.contains("change of copies"), "{output}");
+    assert!(!output.contains("change of boxes"), "{output}");
+    Ok(())
+}
+
+#[test]
+fn the_linter_needs_a_schema_or_migrations() -> anyhow::Result<()> {
+    let run = |arguments: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_dbtype-lint"))
+            .current_dir(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/migrations"
+            ))
+            .args(["--rust", "src"])
+            .args(arguments)
+            .output()
+    };
+    assert_eq!(run(&[])?.status.code(), Some(2));
+    // A project can have both.
+    let both = run(&[
+        "--sql",
+        "unclear/1.sql",
+        "--migrations",
+        "steps/11_both.sql",
+    ])?;
+    let text = String::from_utf8(both.stdout)?;
+    assert!(text.contains("\n5 match, "), "{text}");
+    Ok(())
+}
