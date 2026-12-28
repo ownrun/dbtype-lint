@@ -1,0 +1,3 @@
+missing: the SQL type event_type has no Rust type
+0 match, 0 partly, 0 differ, 1 missing, 15 unnamed, 0 not checked, 0 left out
+0 match, 0 partly, 0 differ, 0 missing, 8 unnamed, 0 not checked, 0 left out

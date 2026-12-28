@@ -1,0 +1,33 @@
+match: permission_level and PermissionLevel
+match: property_field_type and PropertyFieldType
+left out: a script that changes tables or types only in some cases (code/server/channels/db/migrations/postgres/000014_create_outgoing_webhooks.up.sql:56)
+left out: a script that changes tables or types only in some cases (code/server/channels/db/migrations/postgres/000014_create_outgoing_webhooks.up.sql:69)
+left out: a script that changes tables or types only in some cases (code/server/channels/db/migrations/postgres/000033_create_sidebar_channels.up.sql:9)
+left out: a script that changes tables or types only in some cases (code/server/channels/db/migrations/postgres/000040_create_sidebar_categories.up.sql:12)
+left out: a script that changes tables or types only in some cases (code/server/channels/db/migrations/postgres/000045_create_plugin_key_value_store.up.sql:10)
+left out: a script that changes tables or types only in some cases (code/server/channels/db/migrations/postgres/000049_create_channels.up.sql:30)
+left out: a script that changes tables or types only in some cases (code/server/channels/db/migrations/postgres/000051_create_msg_root_count.up.sql:1)
+left out: a script that changes tables or types only in some cases (code/server/channels/db/migrations/postgres/000066_upgrade_posts_v6.0.up.sql:1)
+left out: a script that changes tables or types only in some cases (code/server/channels/db/migrations/postgres/000067_upgrade_channelmembers_v6.1.up.sql:1)
+left out: a script that changes tables or types only in some cases (code/server/channels/db/migrations/postgres/000068_upgrade_teammembers_v6.1.up.sql:1)
+left out: a script that changes tables or types only in some cases (code/server/channels/db/migrations/postgres/000070_upgrade_cte_v6.1.up.sql:1)
+left out: a script that changes tables or types only in some cases (code/server/channels/db/migrations/postgres/000071_upgrade_sessions_v6.1.up.sql:1)
+left out: a script that changes tables or types only in some cases (code/server/channels/db/migrations/postgres/000073_upgrade_plugin_key_value_store_v6.3.up.sql:1)
+left out: a script that changes tables or types only in some cases (code/server/channels/db/migrations/postgres/000082_upgrade_oauth_mattermost_app_id.up.sql:1)
+left out: a change of users that cannot be followed: no earlier migration creates the column (code/server/channels/db/migrations/postgres/000088_remaining_migrations.up.sql:5)
+left out: a script that changes tables or types only in some cases (code/server/channels/db/migrations/postgres/000088_remaining_migrations.up.sql:5)
+left out: a script that changes tables or types only in some cases (code/server/channels/db/migrations/postgres/000217_resize_message_columns.up.sql:5)
+left out: retentionidsfordeletion.ids: a list of any texts (code/server/channels/db/migrations/postgres/000113_create_retentionidsfordeletion_table.up.sql:4)
+differ: channel_bookmark_type and ChannelBookmarkType accept different values
+  = value: only SQL has `board`
+  = example: only SQL accepts "board"
+differ: channel_type and ChannelType accept different values
+  = value: only SQL has `BO`, `BP`
+  = example: only SQL accepts "BO"
+differ: property_field_mutability and PropertyFieldMutability accept different values
+  = value: only Go has `mutable`
+  = example: only Go accepts "mutable"
+missing: the SQL type outgoingoauthconnections_granttype has no Go type
+missing: the SQL type team_type has no Go type
+missing: the SQL type upload_session_type has no Go type
+2 match, 0 partly, 3 differ, 3 missing, 454 unnamed, 0 not checked, 18 left out

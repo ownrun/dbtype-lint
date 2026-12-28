@@ -76,17 +76,62 @@ columns, which have no type of their own, are only counted in the last line of a
 | [vibe-kanban](https://github.com/BloopAI/vibe-kanban), a board for coding agents | Rust | SQLite, PostgreSQL | 3 | 0 | The types for PostgreSQL are in the crate `api-types`, which is not read |
 | [bpdm](https://github.com/eclipse-tractusx/bpdm), business partner data | Kotlin | PostgreSQL | 2 | 0 |  |
 
-These have no rule to compare with a type. They show that the linter can follow their tables and reports
-nothing wrong: [cap](https://github.com/CapSoftware/Cap), [codex](https://github.com/openai/codex),
+The next projects are compared at one commit, and the last column counts what differs:
+
+- `NULL`: the column can be NULL, and the field in code cannot. It matters only if a row has NULL.
+- `values`: only one side has a value.
+- `value in SQL`: a query, rule or index uses a value that the column cannot hold.
+- `size of a number`: the column holds larger numbers than the field.
+- `SET NULL`: the foreign key empties a column that is `NOT NULL`.
+
+A difference is no proof of a bug: the other code of the project can prevent it.
+
+| Project | Language | Database | Match | Differ | What differs |
+| --- | --- | --- | --- | --- | --- |
+| [trigger.dev](https://github.com/triggerdotdev/trigger.dev), background jobs | TypeScript | PostgreSQL | 65 | 0 |  |
+| [langfuse](https://github.com/langfuse/langfuse), traces of LLM apps | TypeScript | PostgreSQL | 63 | 0 |  |
+| [formbricks](https://github.com/formbricks/formbricks), surveys | TypeScript | PostgreSQL | 60 | 1 | 1 values |
+| [cal.com](https://github.com/calcom/cal.com), scheduling | TypeScript | PostgreSQL | 47 | 0 |  |
+| [documenso](https://github.com/documenso/documenso), signing of documents | TypeScript | PostgreSQL | 31 | 0 |  |
+| [alf.io](https://github.com/alfio-event/alf.io), ticket sales | Java | PostgreSQL | 7 | 3 | 3 values |
+| [hoppscotch](https://github.com/hoppscotch/hoppscotch), an API client | TypeScript | PostgreSQL | 7 | 0 |  |
+| [fleet](https://github.com/fleetdm/fleet), device management | Go | MySQL | 5 | 39 | 37 NULL, 2 values |
+| [ente](https://github.com/ente-io/ente), photos with encryption | Go | PostgreSQL | 5 | 8 | 3 values, 5 value in SQL |
+| [lakekeeper](https://github.com/lakekeeper/lakekeeper), an Iceberg catalog | Rust | PostgreSQL | 5 | 0 |  |
+| [concourse](https://github.com/concourse/concourse), a build server | Go | PostgreSQL | 4 | 0 |  |
+| [lobe-chat](https://github.com/lobehub/lobe-chat), a chat app | TypeScript | PostgreSQL | 3 | 1 | 1 NULL |
+| [mattermost](https://github.com/mattermost/mattermost), team chat | Go | PostgreSQL | 2 | 3 | 3 values |
+| [docs.rs](https://github.com/rust-lang/docs.rs), documentation of Rust packages | Rust | PostgreSQL | 2 | 0 |  |
+| [river](https://github.com/riverqueue/river), a job queue | Go | PostgreSQL | 2 | 0 |  |
+| [supabase-auth](https://github.com/supabase/auth), the login server of Supabase | Go | PostgreSQL | 1 | 29 | 28 NULL, 1 size of a number |
+| [kaka-api](https://github.com/navikt/kaka-api), quality reviews | Kotlin | PostgreSQL | 0 | 66 | 66 NULL |
+| [harness](https://github.com/harness/harness), code hosting | Go | PostgreSQL | 0 | 27 | 25 NULL, 2 `SET NULL` |
+| [thingsboard](https://github.com/thingsboard/thingsboard), an IoT platform | Java | PostgreSQL | 0 | 15 | 15 NULL |
+| [dolphinscheduler](https://github.com/apache/dolphinscheduler), a workflow scheduler | Java | PostgreSQL, MySQL | 0 | 9 | 9 size of a number |
+| [zed](https://github.com/zed-industries/zed), the server of a code editor | Rust | PostgreSQL | 0 | 7 | 7 NULL |
+| [authelia](https://github.com/authelia/authelia), a login server | Go | SQLite, MySQL | 0 | 6 | 6 NULL |
+| [vaultwarden](https://github.com/dani-garcia/vaultwarden), a password server | Rust | PostgreSQL, SQLite, MySQL | 0 | 6 | 6 NULL |
+| [boundary](https://github.com/hashicorp/boundary), access to servers | Go | PostgreSQL | 0 | 5 | 5 size of a number |
+| [brn](https://github.com/Brain-up/brn), hearing exercises | Kotlin | PostgreSQL | 0 | 2 | 2 NULL |
+| [karakeep](https://github.com/karakeep-app/karakeep), bookmarks | TypeScript | SQLite | 0 | 1 | 1 NULL |
+| [openremote](https://github.com/openremote/core), an IoT platform | Java | PostgreSQL | 0 | 1 | 1 size of a number |
+
+In these, no rule has a type in the code that is read. They show that the linter can follow the tables and
+reports no difference: [atuin](https://github.com/atuinsh/atuin), [cap](https://github.com/CapSoftware/Cap),
+[codex](https://github.com/openai/codex), [conductor](https://github.com/conductor-oss/conductor),
+[crates.io](https://github.com/rust-lang/crates.io), [gravitino](https://github.com/apache/gravitino),
 [homarr](https://github.com/homarr-labs/homarr), [komga](https://github.com/gotson/komga),
-[openfga](https://github.com/openfga/openfga), [openstatus](https://github.com/openstatusHQ/openstatus),
-[pocket-id](https://github.com/pocket-id/pocket-id), [screenpipe](https://github.com/screenpipe/screenpipe),
-[tabby](https://github.com/TabbyML/tabby), [trino-gateway](https://github.com/trinodb/trino-gateway).
+[listmonk](https://github.com/knadh/listmonk), [openfga](https://github.com/openfga/openfga),
+[openstatus](https://github.com/openstatusHQ/openstatus), [pocket-id](https://github.com/pocket-id/pocket-id),
+[polaris](https://github.com/apache/polaris), [screenpipe](https://github.com/screenpipe/screenpipe),
+[svix](https://github.com/svix/svix-webhooks), [tabby](https://github.com/TabbyML/tabby),
+[temporal](https://github.com/temporalio/temporal), [trino-gateway](https://github.com/trinodb/trino-gateway),
+[umami](https://github.com/umami-software/umami).
 
 ### Add a project
 
-It has to be public, and its tables or its migrations have to be SQL files. Do not add a bug that the
-project does not know of yet: tell the project first. Add a folder with:
+It has to be public, and its tables or its migrations have to be SQL files. Do not call a
+difference a bug before the project has confirmed it. Add a folder with:
 
 - `run.sh`: download the code at a fixed commit, and run the linter.
 - `known.txt`, if it needs one: the file for `--known`.

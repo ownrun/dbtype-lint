@@ -1,0 +1,94 @@
+match: apikeyissuer and ApiKeyIssuer
+match: authenticationmethod and AuthenticationMethod
+match: batchtaskrunitemstatus and BatchTaskRunItemStatus
+match: batchtaskrunstatus and BatchTaskRunStatus
+match: bulkactionitemstatus and BulkActionItemStatus
+match: bulkactionnotificationtype and BulkActionNotificationType
+match: bulkactionstatus and BulkActionStatus
+match: bulkactiontype and BulkActionType
+match: checkpointrestoreeventtype and CheckpointRestoreEventType
+match: checkpointtype and CheckpointType
+match: customerqueryscope and CustomerQueryScope
+match: customerquerysource and CustomerQuerySource
+match: datastorekind and DataStoreKind
+match: deploymentinitiatedbycredential and DeploymentInitiatedByCredential
+match: environmentkeywrappingprovider and EnvironmentKeyWrappingProvider
+match: environmentpausesource and EnvironmentPauseSource
+match: environmentvariableignorereason and EnvironmentVariableIgnoreReason
+match: errorgroupstatus and ErrorGroupStatus
+match: githubrepositoryselection and GithubRepositorySelection
+match: impersonationauditlogaction and ImpersonationAuditLogAction
+match: integrationservice and IntegrationService
+match: mcpclientblockscope and McpClientBlockScope
+match: mcpconfirmationmode and McpConfirmationMode
+match: oauthclientkind and OAuthClientKind
+match: oidcsigningkeypurpose and OidcSigningKeyPurpose
+match: oidcsigningkeystatus and OidcSigningKeyStatus
+match: organizationaccesstokentype and OrganizationAccessTokenType
+match: orgmemberrole and OrgMemberRole
+match: platformnotificationscope and PlatformNotificationScope
+match: platformnotificationsurface and PlatformNotificationSurface
+match: projectalertchanneltype and ProjectAlertChannelType
+match: projectalertstatus and ProjectAlertStatus
+match: projectalerttype and ProjectAlertType
+match: projectversion and ProjectVersion
+match: runengineversion and RunEngineVersion
+match: runqueueplacementreason and RunQueuePlacementReason
+match: runqueueplacementstate and RunQueuePlacementState
+match: runtimeenvironmenttype and RuntimeEnvironmentType
+match: schedulegeneratortype and ScheduleGeneratorType
+match: scheduletype and ScheduleType
+match: secretstoreprovider and SecretStoreProvider
+match: supportaccessmode and SupportAccessMode
+match: supportaccessrequeststatus and SupportAccessRequestStatus
+match: taskeventkind and TaskEventKind
+match: taskeventlevel and TaskEventLevel
+match: taskeventstatus and TaskEventStatus
+match: taskexecutionmode and TaskExecutionMode
+match: taskqueueconcurrencyversion and TaskQueueConcurrencyVersion
+match: taskqueuerole and TaskQueueRole
+match: taskqueuetype and TaskQueueType
+match: taskqueueversion and TaskQueueVersion
+match: taskrunattemptstatus and TaskRunAttemptStatus
+match: taskruncheckpointtype and TaskRunCheckpointType
+match: taskrunexecutionstatus and TaskRunExecutionStatus
+match: taskrunstatus and TaskRunStatus
+match: tasktriggersource and TaskTriggerSource
+match: trusteddeployscope and TrustedDeployScope
+match: waitpointstatus and WaitpointStatus
+match: waitpointtype and WaitpointType
+match: webhookdeliverystatus and WebhookDeliveryStatus
+match: webhookendpointstatus and WebhookEndpointStatus
+match: workerdeploymentstatus and WorkerDeploymentStatus
+match: workerdeploymenttype and WorkerDeploymentType
+match: workerinstancegrouptype and WorkerInstanceGroupType
+match: workloadtype and WorkloadType
+left out: environmentencryptionpolicy: a rule over wrappingprovider, wrappingkeyreference, activekeyid (code/internal-packages/database/prisma/migrations/20261109194000_environment_encryption_keys/migration.sql:30)
+left out: environmentvariablevalue: a rule over availableinruns, availableinbuilds (code/internal-packages/database/prisma/migrations/20261130180000_add_environment_variable_value_availability/migration.sql:13)
+left out: mcpclientblock: a rule over scope, userid, scopekey (code/internal-packages/database/prisma/migrations/20261127130000_add_mcp_access_control/migration.sql:44)
+left out: taskschedule: a rule over windowdurationseconds, windowpercentage (code/internal-packages/database/prisma/migrations/20260810130446_add_cron_spread_fields/migration.sql:9)
+left out: a script that changes tables or types only in some cases (code/internal-packages/database/prisma/migrations/20250526094044_remove_v2_trigger_http_endpoint_environment/migration.sql:9)
+left out: a script that changes tables or types only in some cases (code/internal-packages/database/prisma/migrations/20250616083614_bulk_action_v2/migration.sql:13)
+left out: a script that changes tables or types only in some cases (code/internal-packages/database/prisma/migrations/20261008092849_webhook_delivery_retention_classes/migration.sql:1)
+left out: api_keys.allowed_ip_ranges: a list of any texts (code/internal-packages/database/prisma/migrations/20261105090000_add_api_key_ip_allowlist/migration.sql:2)
+left out: api_keys.scopes: a list of any texts (code/internal-packages/database/prisma/migrations/20260723112558_add_environment_api_keys/migration.sql:10)
+left out: authorizationcode.scope: a list of any texts (code/internal-packages/database/prisma/migrations/20261109120000_add_oauth_clients_and_refresh_tokens/migration.sql:50)
+left out: batchtaskrun.runids: a list of any texts (code/internal-packages/database/prisma/migrations/20241120161204_modify_batch_task_run_for_improvements/migration.sql:16)
+left out: llm_models.capabilities: a list of any texts (code/internal-packages/database/prisma/migrations/20260323104144_add_catalog_columns_to_llm_models/migration.sql:2)
+left out: oauthclient.redirecturis: a list of any texts (code/internal-packages/database/prisma/migrations/20261109120000_add_oauth_clients_and_refresh_tokens/migration.sql:14)
+left out: oauthrefreshtoken.scope: a list of any texts (code/internal-packages/database/prisma/migrations/20261109120000_add_oauth_clients_and_refresh_tokens/migration.sql:28)
+left out: organization.mfastepupactions: a list of any texts (code/internal-packages/database/prisma/migrations/20261112160000_organization_mfa_settings/migration.sql:6)
+left out: organizationdatastore.organizationids: a list of any texts (code/internal-packages/database/prisma/migrations/20260331212308_add_organization_data_stores/migration.sql:8)
+left out: project.allowedmasterqueues: a list of any texts (code/internal-packages/database/prisma/migrations/20250806124301_project_allowed_master_queues_column/migration.sql:2)
+left out: prompt_versions.labels: a list of any texts (code/internal-packages/database/prisma/migrations/20260317221618_add_prompt_management/migration.sql:35)
+left out: prompts.tags: a list of any texts (code/internal-packages/database/prisma/migrations/20260317221618_add_prompt_management/migration.sql:15)
+left out: runtimeenvironment.previewautoarchiveexcludedbranches: a list of any texts (code/internal-packages/database/prisma/migrations/20260916120000_preview_auto_archive/migration.sql:5)
+left out: session.tags: a list of any texts (code/internal-packages/database/prisma/migrations/20260419000000_add_sessions_table/migration.sql:12)
+left out: taskrun.bulkactiongroupids: a list of any texts (code/internal-packages/database/prisma/migrations/20250708130212_task_run_add_bulk_action_group_ids/migration.sql:2)
+left out: taskrun.realtimestreams: a list of any texts (code/internal-packages/database/prisma/migrations/20251020163612_add_realtime_streams_to_task_run/migration.sql:2)
+left out: taskrun.runtags: a list of any texts (code/internal-packages/database/prisma/migrations/20240929115226_add_run_tags_to_task_run/migration.sql:2)
+left out: taskrunexecutionsnapshot.completedwaitpointorder: a list of any texts (code/internal-packages/database/prisma/migrations/20250109131442_added_batch_and_index_to_task_run_waitpoint_and_task_run_execution_snapshot/migration.sql:3)
+left out: taskruntemplate.tags: a list of any texts (code/internal-packages/database/prisma/migrations/20250709162608_add_task_run_template_model/migration.sql:15)
+left out: waitpoint.tags: a list of any texts (code/internal-packages/database/prisma/migrations/20250320152806_waitpoint_renamed_tags/migration.sql:10)
+left out: workerdeployment.syncskippedenvvars: a list of any texts (code/internal-packages/database/prisma/migrations/20261130200000_add_worker_deployment_sync_skipped_env_vars/migration.sql:5)
+65 match, 0 partly, 0 differ, 0 missing, 568 unnamed, 0 not checked, 28 left out

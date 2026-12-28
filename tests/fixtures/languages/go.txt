@@ -136,6 +136,12 @@ unnamed: public.user_accounts.plan needs a type of its own
 24 | 	Plan     string
    |  ^^^^ Account.Plan has a type without a rule
 
+not checked: cannot read the rule of the Go type Paint
+   --> go/models/order.go:109:6
+    |
+109 | type Paint int
+    |      ^^^^^ SQL holds a text, and code must turn this number into it
+
 not checked: cannot compare public.orders.source: the type of its field is unclear
   --> schema.sql:11:5
    |
@@ -194,4 +200,4 @@ not checked: cannot compare public.user_accounts.tier: cannot read the rule of T
 27 | 	Tier     Tier
    |  ^^^^ Account.Tier holds Tier
 
-7 match, 2 partly, 6 differ, 0 missing, 5 unnamed, 5 not checked, 0 left out
+7 match, 2 partly, 6 differ, 0 missing, 5 unnamed, 6 not checked, 0 left out

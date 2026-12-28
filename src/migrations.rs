@@ -9,10 +9,10 @@ use std::path::Path;
 use std::sync::Arc;
 
 use sqlparser::ast::{
-    AlterColumnOperation, AlterTableOperation, AlterTypeOperation, ArrayElemTypeDef, ColumnDef,
-    ColumnOption, CreateTable, CreateTableLikeKind, DataType, Expr, Ident, ObjectName, ObjectType,
-    RenameTableNameKind, Spanned as _, Statement, TableConstraint, UserDefinedTypeRepresentation,
-    Value, visit_expressions, visit_expressions_mut,
+    AlterColumnOperation, AlterIndexOperation, AlterTableOperation, AlterTypeOperation,
+    ArrayElemTypeDef, ColumnDef, ColumnOption, CreateTable, CreateTableLikeKind, DataType, Expr,
+    Ident, ObjectName, ObjectType, RenameTableNameKind, Spanned as _, Statement, TableConstraint,
+    UserDefinedTypeRepresentation, Value, visit_expressions, visit_expressions_mut,
 };
 use sqlparser::keywords::Keyword;
 use sqlparser::tokenizer::{Location, Span, Token, TokenWithSpan};
@@ -183,8 +183,21 @@ pub fn is_down(path: &Path) -> bool {
     name == "down.sql" || name.ends_with(".down.sql")
 }
 
-/// Sorts `V2__b.sql` before `V10__a.sql`.
+/// Sorts `V2__b.sql` before `V10__a.sql`. Prisma and Diesel sort their folders as texts, and Diesel
+/// leaves out the dashes: `20250625_b` is after `20250409154352_a`.
 pub fn order(path: &Path) -> Vec<(u128, String)> {
+    let folder = path.parent().and_then(Path::file_name);
+    let folder = folder.unwrap_or_default().to_string_lossy();
+    let version = match path.file_name().and_then(|name| name.to_str()) {
+        Some("migration.sql") => Some(folder.into_owned()),
+        Some("up.sql") => folder.split('_').next().map(|own| own.replace('-', "")),
+        _ => None,
+    };
+    let above = path.parent().and_then(Path::parent);
+    let (path, version) = match (above, version) {
+        (Some(above), Some(version)) => (above.join(""), Some(version)),
+        _ => (path.to_owned(), None),
+    };
     let text = path.to_string_lossy();
     let mut parts = vec![(0_u128, String::new())];
     let mut was_digit = false;
@@ -200,6 +213,7 @@ pub fn order(path: &Path) -> Vec<(u128, String)> {
             }
         }
     }
+    parts.extend(version.map(|version| (0, version)));
     parts
 }
 
@@ -572,7 +586,9 @@ impl Migrations {
             }
             [Keyword::CREATE, Keyword::INDEX, ..]
             | [Keyword::CREATE, Keyword::UNIQUE, Keyword::INDEX, ..]
-            | [Keyword::DROP, Keyword::INDEX, ..] => self.read_index(path, tokens),
+            | [Keyword::ALTER | Keyword::DROP, Keyword::INDEX, ..] => {
+                self.read_index(path, tokens);
+            }
             _ if start(tokens) == tokens.iter().position(|token| keyword(token).is_some()) => {
                 if let Err((name, why)) = self.change(path, tokens, true) {
                     self.give_up(&name, why, &here);
@@ -629,6 +645,18 @@ impl Migrations {
                     let own = (last(&name).to_owned(), condition, Arc::clone(path));
                     table.indexes.push(own);
                 }
+            }
+            Ok(Statement::AlterIndex {
+                name,
+                operation: AlterIndexOperation::RenameIndex { index_name },
+            }) => {
+                let (old, new) = (known(&name), known(&index_name));
+                let indexes = self
+                    .tables
+                    .values_mut()
+                    .flat_map(|table| &mut table.indexes);
+                let renamed = indexes.filter(|(own, ..)| own == last(&old));
+                renamed.for_each(|(own, ..)| last(&new).clone_into(own));
             }
             Ok(Statement::Drop { names, .. }) => {
                 let names: Vec<_> = names.iter().map(known).collect();
@@ -1985,6 +2013,45 @@ mod tests {
             "V10__a.sql",
         ];
         assert_eq!(names, expected);
+    }
+
+    #[test]
+    fn folders_have_the_order_of_their_tool() {
+        let sorted = |expected: &[&str]| {
+            let mut names = expected.to_vec();
+            names.reverse();
+            names.sort_by_cached_key(|name| order(Path::new(name)));
+            assert_eq!(names, expected);
+        };
+        // Prisma
+        sorted(&[
+            "m/0_init/migration.sql",
+            "m/20250409154352_a/migration.sql",
+            "m/20250625_b/migration.sql",
+            "m/20250701000000_c/migration.sql",
+        ]);
+        // Diesel
+        sorted(&[
+            "m/00000000000000_setup/up.sql",
+            "m/20140924113530_a/up.sql",
+            "m/2017-09-23-182408_b/up.sql",
+            "m/2017-09-23-182408-0001_c/up.sql",
+            "m/2024-10-24-133507_d/up.sql",
+        ]);
+    }
+
+    #[test]
+    fn an_index_can_get_another_name() {
+        let mut found = Migrations::default();
+        let text = "CREATE TABLE a (x text);
+            CREATE INDEX one ON a (x) WHERE x = 'b';
+            CREATE INDEX two ON a (x) WHERE x = 'c';
+            ALTER INDEX one RENAME TO three;
+            DROP INDEX three;";
+        found.read(&Arc::from(Path::new("1.sql")), text);
+        let indexes = found.tables.values().flat_map(|table| &table.indexes);
+        let names: Vec<_> = indexes.map(|(name, ..)| name.as_str()).collect();
+        assert_eq!(names, ["two"]);
     }
 
     #[test]

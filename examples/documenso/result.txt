@@ -1,0 +1,36 @@
+match: adminrulemode and AdminRuleMode
+match: apitokenalgorithm and ApiTokenAlgorithm
+match: backgroundjobstatus and BackgroundJobStatus
+match: backgroundjobtaskstatus and BackgroundJobTaskStatus
+match: documentdatatype and DocumentDataType
+match: documentdistributionmethod and DocumentDistributionMethod
+match: documentsigningorder and DocumentSigningOrder
+match: documentsource and DocumentSource
+match: documentstatus and DocumentStatus
+match: documentvisibility and DocumentVisibility
+match: emaildomainstatus and EmailDomainStatus
+match: emailtransporttype and EmailTransportType
+match: envelopetype and EnvelopeType
+match: fieldtype and FieldType
+match: foldertype and FolderType
+match: identityprovider and IdentityProvider
+match: organisationgrouptype and OrganisationGroupType
+match: organisationmemberinvitestatus and OrganisationMemberInviteStatus
+match: organisationmemberrole and OrganisationMemberRole
+match: organisationtype and OrganisationType
+match: readstatus and ReadStatus
+match: recipientrole and RecipientRole
+match: role and Role
+match: sendstatus and SendStatus
+match: signingstatus and SigningStatus
+match: subscriptionstatus and SubscriptionStatus
+match: teammemberrole and TeamMemberRole
+match: templatetype and TemplateType
+match: usersecurityauditlogtype and UserSecurityAuditLogType
+match: webhookcallstatus and WebhookCallStatus
+match: webhooktriggerevents and WebhookTriggerEvents
+left out: adminrule.exemptorganisationids: a list of any texts (code/packages/prisma/migrations/20261013125730_add_admin_rules/migration.sql:16)
+left out: organisationauthenticationportal.alloweddomains: a list of any texts (code/packages/prisma/migrations/20250807011918_add_organisation_sso_portal/migration.sql:38)
+left out: passkey.transports: a list of any texts (code/packages/prisma/migrations/20240306060259_add_passkeys/migration.sql:27)
+left out: webhook.events: a list of any texts (code/packages/prisma/migrations/20261202120000_add_webhook_version_and_events/migration.sql:2)
+31 match, 0 partly, 0 differ, 0 missing, 195 unnamed, 0 not checked, 4 left out

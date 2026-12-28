@@ -1,0 +1,35 @@
+match: allocation_status and AllocationStatus
+match: event_format and Event$EventFormat
+match: poll_status and Poll$PollStatus
+match: subscription_time_unit and SubscriptionDescriptor$SubscriptionTimeUnit
+match: subscription_usage_type and SubscriptionDescriptor$SubscriptionUsageType
+match: subscription_validity_type and SubscriptionDescriptor$SubscriptionValidityType
+match: ticket_access_type and TicketCategory$TicketAccessType
+left out: configuration_purchase_context: a rule over event_id_fk, subscription_descriptor_id_fk (code/src/main/resources/alfio/db/PGSQL/V205_2.0.0.51__PURCHASE_CONTEXT_CONFIGURATION.sql:26)
+left out: event: a rule over location, format (code/src/main/resources/alfio/db/PGSQL/V202_2.0.0.18.1__SUPPORT_ONLINE_EVENTS.sql:20)
+left out: promo_code: a rule over discount_amount, discount_type (code/src/main/resources/alfio/db/PGSQL/V9_1.2.0__ADD_PROMO_CODE.sql:31)
+left out: promo_code: a rule over code_type, hidden_category_id (code/src/main/resources/alfio/db/PGSQL/V202_2.0.0.11__ADD_PROMO_CODE_FOR_HIDDEN_CATEGORIES.sql:21)
+left out: purchase_context_field_configuration: a rule over event_id_fk, subscription_descriptor_id_fk, context (code/src/main/resources/alfio/db/PGSQL/V205_2.0.0.54__PURCHASE_CONTEXT_FIELD.sql:52)
+left out: purchase_context_field_value: a rule over context, subscription_id_fk (code/src/main/resources/alfio/db/PGSQL/V205_2.0.0.54__PURCHASE_CONTEXT_FIELD.sql:90)
+left out: purchase_context_field_value: a rule over context, ticket_id_fk (code/src/main/resources/alfio/db/PGSQL/V205_2.0.0.54__PURCHASE_CONTEXT_FIELD.sql:92)
+left out: purchase_context_field_value: a rule over context, additional_service_item_id_fk (code/src/main/resources/alfio/db/PGSQL/V205_2.0.0.54__PURCHASE_CONTEXT_FIELD.sql:94)
+left out: subscription: a rule over reservation_id_fk, status (code/src/main/resources/alfio/db/PGSQL/V203_2.0.0.29__SUBSCRIPTION_CONSTRAINTS.sql:19)
+left out: subscription_descriptor: a rule over validity_type, validity_time_unit (code/src/main/resources/alfio/db/PGSQL/V203_2.0.0.25__SUBSCRIPTION_SUPPORT.sql:47)
+left out: subscription_descriptor: a rule over validity_type, validity_units (code/src/main/resources/alfio/db/PGSQL/V203_2.0.0.25__SUBSCRIPTION_SUPPORT.sql:48)
+left out: subscription_descriptor: a rule over validity_type, validity_from (code/src/main/resources/alfio/db/PGSQL/V203_2.0.0.25__SUBSCRIPTION_SUPPORT.sql:49)
+left out: ticket: a rule over status, final_price_cts, vat_status (code/src/main/resources/alfio/db/PGSQL/V204_2.0.0.38.1__REBUILD_TICKET_VALID_VAT_STATUS.sql:24)
+left out: a change of promo_code that cannot be followed: no earlier migration creates the rule unique_promo_code_for_org (code/src/main/resources/alfio/db/PGSQL/V201_2.0.0.3__ADD_ROW_SECURITY.sql:105)
+left out: a change of promo_code that cannot be followed: no earlier migration creates the rule unique_promo_code_for_event (code/src/main/resources/alfio/db/PGSQL/V201_2.0.0.3__ADD_ROW_SECURITY.sql:106)
+left out: a change of ticket that cannot be followed: an earlier migration creates it (code/src/main/resources/alfio/db/PGSQL/V204_2.0.0.38__ADD_TICKET_VAT_STATUS.sql:26)
+differ: billing_document_type and BillingDocument$Type accept different values
+  = value: only Java has `RECEIPT`
+  = example: only Java accepts "RECEIPT"
+differ: vat_status and PriceContainer$VatStatus accept different values
+  = value: only Java has `INCLUDED_NOT_CHARGED`, `NOT_INCLUDED_NOT_CHARGED`
+  = example: only Java accepts "INCLUDED_NOT_CHARGED"
+differ: subscription_descriptor.vat_status and PriceContainer$VatStatus accept different values
+  = value: only Java has `CUSTOM_INCLUDED_EXEMPT`, `CUSTOM_NOT_INCLUDED_EXEMPT`, `INCLUDED_EXEMPT`, `INCLUDED_NOT_CHARGED`, `NOT_INCLUDED_EXEMPT`, `NOT_INCLUDED_NOT_CHARGED`
+  = example: only Java accepts "INCLUDED_EXEMPT"
+missing: the SQL type additional_field_context has no Java type
+missing: the SQL type subscription_descriptor_status has no Java type
+7 match, 0 partly, 3 differ, 2 missing, 241 unnamed, 0 not checked, 16 left out

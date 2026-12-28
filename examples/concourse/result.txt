@@ -1,0 +1,17 @@
+match: build_status and BuildStatus
+match: build_status and BuildStatus
+match: volume_state and VolumeState
+match: worker_state and WorkerState
+left out: check_build_events: columns that a query or another table makes (code/atc/db/migration/migrations/1612457776_add_check_build_events_partition.up.sql:2)
+left out: workers: a rule over addr, baggageclaim_url, state (code/atc/db/migration/migrations/1537197729_change_addr_when_running_constraint.up.sql:4)
+left out: a function that can change tables or types (code/atc/db/migration/migrations/1530823998_create_teams_trigger.up.sql:2)
+left out: a function that can change tables or types (code/atc/db/migration/migrations/1530823998_create_teams_trigger.up.sql:10)
+left out: a function that can change tables or types (code/atc/db/migration/migrations/1530824006_create_pipelines_trigger.up.sql:2)
+left out: a function that can change tables or types (code/atc/db/migration/migrations/1530824006_create_pipelines_trigger.up.sql:10)
+left out: a function that can change tables or types (code/atc/db/migration/migrations/1606068653_build_events_partitions_bigint.up.sql:42)
+left out: a function that can change tables or types (code/atc/db/migration/migrations/1606068653_build_events_partitions_bigint.up.sql:54)
+left out: jobs.tags: a list of any texts (code/atc/db/migration/migrations/1522176230_add_tags_to_jobs.up.sql:3)
+missing: the SQL type container_stage has no Go type
+not checked: cannot read the rule of the Go type ContainerState
+  = SQL refuses "", and no step that can be read refuses it in Go
+4 match, 0 partly, 0 differ, 1 missing, 97 unnamed, 1 not checked, 9 left out

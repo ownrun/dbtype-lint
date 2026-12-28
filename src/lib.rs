@@ -507,6 +507,18 @@ impl Pairs {
         partners.into_iter().for_each(|ty| {
             let title = format!("cannot read the rule of the {} type {}", self.code, ty.name);
             match source.values_beside(ty, &sql_values) {
+                // `type Method int` with a `String()` is never read from a text by itself.
+                Ok(rust::Reading {
+                    values: Values::Number(_),
+                    ..
+                }) if self.code == "Go" && matches!(sql_values, Values::Text(_)) => {
+                    let what = "SQL holds a text, and code must turn this number into it";
+                    let err = Unreadable {
+                        what: what.to_owned(),
+                        place: ty.place.clone(),
+                    };
+                    self.findings.push(not_checked(title, err));
+                }
                 Ok(reading) => {
                     let reading = without_line_end(schema, item, reading, self.code);
                     self.compare_pair((name, item), &sql_values, ty, reading);

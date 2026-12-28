@@ -512,7 +512,12 @@ impl Schema {
 
     /// `DROP` of something that was read before.
     fn drop_item(&mut self, file: &File<'_>, start: Span, tokens: &[TokenWithSpan]) {
-        let text: String = tokens.iter().map(|token| token.token.to_string()).collect();
+        // A comment above it can name another table.
+        let words = tokens.iter().map(|token| match &token.token {
+            Token::Whitespace(_) => " ".to_owned(),
+            token => token.to_string(),
+        });
+        let text = words.collect::<String>();
         let text = text.replace(['"', '`'], "").to_lowercase();
         let is_named = |name: &str| text.split([' ', ',', '\n', '\t']).any(|word| word == name);
         let is_dropped = |(name, item): (&String, &Item)| {

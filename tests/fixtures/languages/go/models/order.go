@@ -104,3 +104,15 @@ type Order struct {
 	Unit   Unit
 	Code   Code
 }
+
+// Paint is a number in Go, and SQL has the text.
+type Paint int
+
+const (
+	Red Paint = iota
+	Blue
+)
+
+func (p Paint) String() string {
+	return [...]string{"red", "blue"}[p]
+}

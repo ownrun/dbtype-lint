@@ -1,0 +1,57 @@
+match: accessscope and AccessScope
+match: appcategories and AppCategories
+match: assignmentreasonenum and AssignmentReasonEnum
+match: attributetype and AttributeType
+match: auditactortype and AuditActorType
+match: billingmode and BillingMode
+match: billingperiod and BillingPeriod
+match: billingperiod and BillingPeriod
+match: bookingauditaction and BookingAuditAction
+match: bookingauditsource and BookingAuditSource
+match: bookingaudittype and BookingAuditType
+match: bookingreportreason and BookingReportReason
+match: bookingreportstatus and BookingReportStatus
+match: bookingstatus and BookingStatus
+match: calendarcacheeventstatus and CalendarCacheEventStatus
+match: cancellationreasonrequirement and CancellationReasonRequirement
+match: creationsource and CreationSource
+match: credittype and CreditType
+match: creditusagetype and CreditUsageType
+match: eventtypeautotranslatedfield and EventTypeAutoTranslatedField
+match: eventtypecustominputtype and EventTypeCustomInputType
+match: featuretype and FeatureType
+match: filtersegmentscope and FilterSegmentScope
+match: identityprovider and IdentityProvider
+match: membershiprole and MembershipRole
+match: oauthclientstatus and OAuthClientStatus
+match: oauthclienttype and OAuthClientType
+match: paymentoption and PaymentOption
+match: periodtype and PeriodType
+match: phonenumbersubscriptionstatus and PhoneNumberSubscriptionStatus
+match: prorationstatus and ProrationStatus
+match: redirecttype and RedirectType
+match: remindertype and ReminderType
+match: roletype and RoleType
+match: rrresetinterval and RRResetInterval
+match: rrtimestampbasis and RRTimestampBasis
+match: schedulingtype and SchedulingType
+match: seatchangetype and SeatChangeType
+match: smslockstate and SMSLockState
+match: systemreportstatus and SystemReportStatus
+match: timeunit and TimeUnit
+match: userpermissionrole and UserPermissionRole
+match: watchlistaction and WatchlistAction
+match: watchlistsource and WatchlistSource
+match: watchlisttype and WatchlistType
+match: webhooktriggerevents and WebhookTriggerEvents
+match: wrongassignmentreportstatus and WrongAssignmentReportStatus
+left out: agent: a rule over userid, teamid (code/packages/prisma/migrations/20250807134931_add_cal_ai_self_serve/migration.sql:108)
+left out: calaiphonenumber: a rule over userid, teamid (code/packages/prisma/migrations/20250807134931_add_cal_ai_self_serve/migration.sql:112)
+left out: creditexpenselog: a rule over callduration, creditfor (code/packages/prisma/migrations/20250821141229_add_external_ref_and_duration/migration.sql:22)
+left out: userfiltersegmentpreference: a rule over segmentid, systemsegmentid (code/packages/prisma/migrations/20250812084523_add_system_segment_id/migration.sql:9)
+left out: attributeoption.contains: a list of any texts (code/packages/prisma/migrations/20241126132214_scim_attributes_sync_related_attrs_added/migration.sql:5)
+left out: booking.scheduledjobs: a list of any texts (code/packages/prisma/migrations/20220811234822_add_after_meeting_ends_trigger/migration.sql:5)
+left out: eventtype.instantmeetingparameters: a list of any texts (code/packages/prisma/migrations/20241114174956_add_instant_meeting_parameters/migration.sql:2)
+left out: platformoauthclient.redirecturis: a list of any texts (code/packages/prisma/migrations/20240329084749_platform_snake_case_to_pascal_case/migration.sql:53)
+left out: userholidaysettings.disabledids: a list of any texts (code/packages/prisma/migrations/20251202181340_add_user_holiday_settings/migration.sql:6)
+47 match, 0 partly, 0 differ, 0 missing, 339 unnamed, 0 not checked, 9 left out

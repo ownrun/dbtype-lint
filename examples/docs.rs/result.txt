@@ -1,0 +1,5 @@
+match: build_status and BuildStatus
+match: owner_kind and OwnerKind
+left out: releases.features: no single type feature is in these files (code/crates/lib/docs_rs_database/migrations/20231021111635_initial.up.sql:261)
+not checked: cannot read this Rust file
+2 match, 0 partly, 0 differ, 0 missing, 37 unnamed, 1 not checked, 1 left out

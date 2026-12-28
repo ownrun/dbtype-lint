@@ -1,0 +1,9 @@
+left out: api_tokens.crate_scopes: a list of any texts (code/migrations/2022-11-23-135139_add-token-scopes/up.sql:2)
+left out: api_tokens.endpoint_scopes: a list of any texts (code/migrations/2022-11-23-135139_add-token-scopes/up.sql:7)
+left out: categories.path: no single type ltree is in these files (code/migrations/2017-10-08-193512_category_trees/up.sql:6)
+left out: dependencies.features: a list of any texts (code/migrations/20140930082105_dumped_migration_37/up.sql:8)
+left out: versions.bin_names: a list of any texts (code/migrations/2024-06-14-081653_add-lib-and-bins-columns/up.sql:3)
+left out: versions.categories: a list of any texts (code/migrations/2024-11-26-155931_add-cats-and-keys-to-version/up.sql:2)
+left out: versions.keywords: a list of any texts (code/migrations/2024-11-26-155931_add-cats-and-keys-to-version/up.sql:3)
+not checked: cannot compare versions.num: several structs could hold it, and they do not agree
+0 match, 0 partly, 0 differ, 0 missing, 58 unnamed, 1 not checked, 7 left out

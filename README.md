@@ -60,7 +60,7 @@ The exit code is 1 if there is a finding. Add `--verbose` to see the pairs that 
 After `actions/checkout`, on a runner with Rust, such as `ubuntu-latest`:
 
 ```yaml
-- uses: ownrun/dbtype-lint@v0.8.2
+- uses: ownrun/dbtype-lint@v0.8.3
   with:
     sql: db/types.sql
     rust: shop
@@ -246,7 +246,8 @@ A new `NOT NULL` column without a default is not reported, though old code canno
   sqlx, Diesel and refinery work. `down.sql` and `.down.sql` files are skipped.
 - **Changes:** types, values of enums, tables, columns, rules and defaults can be added, renamed,
   changed and dropped. Rules without a name get the one that the database gives them.
-- **Flyway:** a placeholder before a name, as in `${schema}.orders`, is left away.
+- **Placeholders:** a schema such as `${schema}.orders` or `{{ .Schema }}.orders` is left away.
+- **Order:** files go by their numbers. Folders of Prisma and Diesel go by their names, as in these tools.
 - **Scripts:** a `DO` block without a condition is followed, and so is one that only creates what is
   missing.
 - **Unclear changes:** if a script runs only in some cases, or a statement cannot be read, only what it

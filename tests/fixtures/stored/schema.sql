@@ -18,7 +18,7 @@ CREATE TABLE ${schema}.parcels (
     note text,
     weight bigint NOT NULL
 );
-CREATE TABLE lines (
+CREATE TABLE {{ index .Options "Namespace" }}.lines (
     order_id bigint NOT NULL,
     parcel_id bigint,
     FOREIGN KEY (order_id, parcel_id) REFERENCES parcels (order_id, id) ON DELETE SET NULL (parcel_id)
@@ -26,3 +26,6 @@ CREATE TABLE lines (
 CREATE INDEX lost_orders ON orders (id) WHERE (status = ANY (ARRAY['new'::text, 'lost_too'::text]));
 CREATE INDEX open_orders ON orders (id) WHERE status = 'open';
 CREATE UNIQUE INDEX paid_orders ON orders (id) WHERE status = 'paid';
+
+-- Next to orders and lines
+DROP TABLE IF EXISTS old_notes;

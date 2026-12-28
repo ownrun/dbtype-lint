@@ -1,0 +1,61 @@
+match: custom_oauth_providers.provider_type and ProviderType
+left out: custom_oauth_providers: a rule over provider_type, issuer (code/migrations/20260219120000_add_custom_oauth_providers.up.sql:48)
+left out: custom_oauth_providers: a rule over provider_type, issuer (code/migrations/20260219120000_add_custom_oauth_providers.up.sql:51)
+left out: custom_oauth_providers: a rule over provider_type, discovery_url (code/migrations/20260219120000_add_custom_oauth_providers.up.sql:54)
+left out: custom_oauth_providers: a rule over provider_type, authorization_url, token_url, userinfo_url (code/migrations/20260219120000_add_custom_oauth_providers.up.sql:59)
+left out: oauth_authorizations: a rule over created_at, expires_at (code/migrations/20250804100000_add_oauth_authorizations_consents.up.sql:48)
+left out: oauth_consents: a rule over granted_at, revoked_at (code/migrations/20250804100000_add_oauth_authorizations_consents.up.sql:72)
+left out: scim_tokens: a rule over created_at, expires_at (code/migrations/20260821010000_add_scim_tokens.up.sql:15)
+left out: scim_tokens: a rule over created_at, revoked_at (code/migrations/20260821010000_add_scim_tokens.up.sql:16)
+left out: a change of {{ index .options  that cannot be followed: sql parser error: Expected: ADD, RENAME, PARTITION, SWAP, DROP, REPLICA IDENTITY, SET, or SET TBLPROPERTIES after ALTER TABLE, found: Namespace at Line: 16, Column: 39 (code/migrations/20210710035447_alter_users.up.sql:10)
+left out: a change of {{ index .options  that cannot be followed: sql parser error: Expected: ADD, RENAME, PARTITION, SWAP, DROP, REPLICA IDENTITY, SET, or SET TBLPROPERTIES after ALTER TABLE, found: Namespace at Line: 13, Column: 39 (code/migrations/20210730183235_add_email_change_confirmed.up.sql:7)
+left out: a change of {{ index .options  that cannot be followed: sql parser error: Expected: ADD, RENAME, PARTITION, SWAP, DROP, REPLICA IDENTITY, SET, or SET TBLPROPERTIES after ALTER TABLE, found: Namespace at Line: 12, Column: 39 (code/migrations/20210927181326_add_refresh_token_parent.up.sql:6)
+left out: a change of {{ index .options  that cannot be followed: sql parser error: Expected: ADD, RENAME, PARTITION, SWAP, DROP, REPLICA IDENTITY, SET, or SET TBLPROPERTIES after ALTER TABLE, found: Namespace at Line: 19, Column: 39 (code/migrations/20210927181326_add_refresh_token_parent.up.sql:6)
+left out: a change of {{ index .options  that cannot be followed: sql parser error: Expected: ADD, RENAME, PARTITION, SWAP, DROP, REPLICA IDENTITY, SET, or SET TBLPROPERTIES after ALTER TABLE, found: Namespace at Line: 21, Column: 39 (code/migrations/20220811173540_add_sessions_table.up.sql:15)
+left out: a script that changes tables or types only in some cases (code/migrations/20240115144230_remove_ip_address_from_saml_relay_state.up.sql:1)
+left out: custom_oauth_providers.acceptable_client_ids: a list of any texts (code/migrations/20260219120000_add_custom_oauth_providers.up.sql:17)
+left out: custom_oauth_providers.custom_claims_allowlist: a list of any texts (code/migrations/20260625000000_add_custom_claims_allowlist.up.sql:6)
+left out: custom_oauth_providers.scopes: a list of any texts (code/migrations/20260219120000_add_custom_oauth_providers.up.sql:18)
+left out: mfa_challenges.ip_address: no single type inet is in these files (code/migrations/20221003041349_add_mfa_schema.up.sql:43)
+left out: saml_relay_states.from_ip_address: no single type inet is in these files (code/migrations/20221021082433_add_saml.up.sql:59)
+left out: sessions.ip: no single type inet is in these files (code/migrations/20231027141322_add_session_refresh_columns.up.sql:4)
+differ: audit_log_entries.created_at can be NULL, and AuditLogEntry.CreatedAt cannot
+differ: flow_state.created_at can be NULL, and FlowState.CreatedAt cannot
+differ: flow_state.provider_access_token can be NULL, and FlowState.ProviderAccessToken cannot
+differ: flow_state.provider_refresh_token can be NULL, and FlowState.ProviderRefreshToken cannot
+differ: flow_state.updated_at can be NULL, and FlowState.UpdatedAt cannot
+differ: oauth_clients.client_secret_hash can be NULL, and OAuthServerClient.ClientSecretHash cannot
+differ: refresh_tokens.created_at can be NULL, and RefreshToken.CreatedAt cannot
+differ: refresh_tokens.revoked can be NULL, and RefreshToken.Revoked cannot
+differ: refresh_tokens.token can be NULL, and RefreshToken.Token cannot
+differ: refresh_tokens.updated_at can be NULL, and RefreshToken.UpdatedAt cannot
+differ: saml_providers.created_at can be NULL, and SAMLProvider.CreatedAt cannot
+differ: saml_providers.updated_at can be NULL, and SAMLProvider.UpdatedAt cannot
+differ: saml_relay_states.created_at can be NULL, and SAMLRelayState.CreatedAt cannot
+differ: saml_relay_states.redirect_to can be NULL, and SAMLRelayState.RedirectTo cannot
+differ: saml_relay_states.updated_at can be NULL, and SAMLRelayState.UpdatedAt cannot
+differ: sessions.created_at can be NULL, and Session.CreatedAt cannot
+differ: sessions.updated_at can be NULL, and Session.UpdatedAt cannot
+differ: sso_domains.created_at can be NULL, and SSODomain.CreatedAt cannot
+differ: sso_domains.updated_at can be NULL, and SSODomain.UpdatedAt cannot
+differ: sso_providers.created_at can be NULL, and SSOProvider.CreatedAt cannot
+differ: sso_providers.updated_at can be NULL, and SSOProvider.UpdatedAt cannot
+differ: users.aud can be NULL, and User.Aud cannot
+differ: users.confirmation_token can be NULL, and User.ConfirmationToken cannot
+differ: users.created_at can be NULL, and User.CreatedAt cannot
+differ: users.email_change can be NULL, and User.EmailChange cannot
+differ: users.recovery_token can be NULL, and User.RecoveryToken cannot
+differ: users.role can be NULL, and User.Role cannot
+differ: users.updated_at can be NULL, and User.UpdatedAt cannot
+differ: webauthn_credentials.sign_count holds numbers that do not fit into WebAuthnCredential.SignCount
+  = example: 9223372036854775807
+missing: the SQL type aal_level has no Go type
+missing: the SQL type factor_status has no Go type
+missing: the SQL type factor_type has no Go type
+missing: the SQL type oauth_authorization_status has no Go type
+missing: the SQL type oauth_client_type has no Go type
+missing: the SQL type oauth_registration_type has no Go type
+missing: the SQL type oauth_response_type has no Go type
+not checked: cannot read the rule of the Go type CodeChallengeMethod
+not checked: cannot read the rule of the Go type OneTimeTokenType
+1 match, 0 partly, 29 differ, 7 missing, 91 unnamed, 2 not checked, 20 left out

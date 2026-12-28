@@ -1,0 +1,107 @@
+match: actionexecutionstatus and ActionExecutionStatus
+match: actiontype and ActionType
+match: analyticsintegrationexportsource and AnalyticsIntegrationExportSource
+match: annotationqueueobjecttype and AnnotationQueueObjectType
+match: annotationqueuestatus and AnnotationQueueStatus
+match: apikeyscope and ApiKeyScope
+match: auditlogrecordtype and AuditLogRecordType
+match: blobstorageexportmode and BlobStorageExportMode
+match: blobstorageintegrationfiletype and BlobStorageIntegrationFileType
+match: blobstorageintegrationscope and BlobStorageIntegrationScope
+match: blobstorageintegrationtype and BlobStorageIntegrationType
+match: commentobjecttype and CommentObjectType
+match: commentobjecttype and CommentObjectType
+match: dashboardwidgetcharttype and DashboardWidgetChartType
+match: dashboardwidgetviews and DashboardWidgetViews
+match: datasetstatus and DatasetStatus
+match: encryptionkeystatus and EncryptionKeyStatus
+match: evaltemplatesourcecodelanguage and EvalTemplateSourceCodeLanguage
+match: evaltemplatetype and EvalTemplateType
+match: evaluatorblockreason and EvaluatorBlockReason
+match: evaluatorsourcecodelanguage and EvaluatorSourceCodeLanguage
+match: externalmediastorageintegrationtype and ExternalMediaStorageIntegrationType
+match: gatewayconnectionstatus and GatewayConnectionStatus
+match: gatewayguardrailaction and GatewayGuardrailAction
+match: gatewayguardrailassignmentscope and GatewayGuardrailAssignmentScope
+match: gatewayguardrailscope and GatewayGuardrailScope
+match: gatewayguardrailtarget and GatewayGuardrailTarget
+match: gatewayguardrailtype and GatewayGuardrailType
+match: gatewayingestionmode and GatewayIngestionMode
+match: gatewaymcpauthtype and GatewayMcpAuthType
+match: gatewaymcpcapability and GatewayMcpCapability
+match: gatewaymcpservertype and GatewayMcpServerType
+match: gatewaymodelaccessassignmentscope and GatewayModelAccessAssignmentScope
+match: gatewaypolicyassignmentscope and GatewayPolicyAssignmentScope
+match: gatewaypolicytype and GatewayPolicyType
+match: gatewayprovider and GatewayProvider
+match: gatewayreasoninglevel and GatewayReasoningLevel
+match: gatewayspendlimitalerttype and GatewaySpendLimitAlertType
+match: gatewayspendlimitinterval and GatewaySpendLimitInterval
+match: gatewayspendlimitscope and GatewaySpendLimitScope
+match: groupsource and GroupSource
+match: haloautomationtriggertype and HaloAutomationTriggerType
+match: inappagentconversationvisibilityscope and InAppAgentConversationVisibilityScope
+match: jobconfigstate and JobConfigState
+match: jobexecutionstatus and JobExecutionStatus
+match: jobtype and JobType
+match: mediaassociationorigin and MediaAssociationOrigin
+match: modelscope and ModelScope
+match: monitorseverity and MonitorSeverity
+match: monitorstatus and MonitorStatus
+match: monitorthresholdoperator and MonitorThresholdOperator
+match: monitorview and MonitorView
+match: notificationchannel and NotificationChannel
+match: notificationtype and NotificationType
+match: report_visibility and report_visibility
+match: role and Role
+match: scoreconfigdatatype and ScoreConfigDataType
+match: sessionunmatchedtraces and SessionUnmatchedTraces
+match: sessionviewmode and SessionViewMode
+match: sessionviewownership and SessionViewOwnership
+match: storageintegrationauthtype and StorageIntegrationAuthType
+match: surveyname and SurveyName
+match: systemrole and SystemRole
+left out: blob_storage_integrations: a rule over project_id, scope, org_id (code/packages/shared/prisma/migrations/20261217120000_add_blob_storage_integration_scope/migration.sql:36)
+left out: blob_storage_integrations: a rule over export_source, scope (code/packages/shared/prisma/migrations/20261221090000_allow_org_blob_storage_field_groups/migration.sql:5)
+left out: gateway_guardrail_assignments: a rule over scope, api_key_id, user_id, group_id (code/packages/shared/prisma/migrations/20261203090000_add_gateway_group_budgets_and_guardrails/migration.sql:58)
+left out: gateway_model_access_policy_assignments: a rule over scope, api_key_id, user_id, group_id (code/packages/shared/prisma/migrations/20261203140000_add_gateway_model_access_policies/migration.sql:60)
+left out: gateway_policy_assignments: a rule over scope, api_key_id, user_id, group_id (code/packages/shared/prisma/migrations/20261215150000_add_gateway_policies/migration.sql:67)
+left out: gateway_spend_limits: a rule over scope, api_key_id, user_id, group_id (code/packages/shared/prisma/migrations/20261203090000_add_gateway_group_budgets_and_guardrails/migration.sql:20)
+left out: llm_api_keys: a rule over project_id, organization_id (code/packages/shared/prisma/migrations/20261013120000_add_organization_llm_connections/migration.sql:8)
+left out: models: a rule over project_id, scope, organization_id (code/packages/shared/prisma/migrations/20261120120001_add_models_organization_id/migration.sql:14)
+left out: reports: a rule over owner_id, visibility (code/packages/shared/prisma/migrations/20261217100000_add_report_visibility/migration.sql:16)
+left out: role_assignments: a rule over owner_org_id, owner_project_id (code/packages/shared/prisma/migrations/20260924213305_add_role_assignments/migration.sql:16)
+left out: role_assignments: a rule over org_id, project_id, owner_id (code/packages/shared/prisma/migrations/20261008120000_reshape_role_assignments/migration.sql:117)
+left out: role_assignments: a rule over system_role, role_id (code/packages/shared/prisma/migrations/20261008120000_reshape_role_assignments/migration.sql:128)
+left out: role_assignments: a rule over org_id, principal_user_id, principal_api_key_id, owner_org_id, owner_project_id, project_id, user_id, api_key_id (code/packages/shared/prisma/migrations/20261008120000_reshape_role_assignments/migration.sql:131)
+left out: role_assignments: a rule over principal_user_id, principal_api_key_id, group_id (code/packages/shared/prisma/migrations/20261124120000_add_groups/migration.sql:60)
+left out: role_assignments: a rule over user_id, api_key_id, principal_id, group_id (code/packages/shared/prisma/migrations/20261124120000_add_groups/migration.sql:65)
+left out: topic_configs: a rule over project_id, organization_id (code/packages/shared/prisma/migrations/20261222150000_organization_topic_configs/migration.sql:6)
+left out: annotation_queues.score_config_ids: a list of any texts (code/packages/shared/prisma/migrations/20241009113245_add_annotation_queue/migration.sql:12)
+left out: blob_storage_integrations.export_field_groups: a list of any texts (code/packages/shared/prisma/migrations/20260506000000_add_blob_storage_export_field_groups/migration.sql:3)
+left out: comments.path: a list of any texts (code/packages/shared/prisma/migrations/20260106130000_add_inline_comment_columns/migration.sql:8)
+left out: eval_templates.vars: a list of any texts (code/packages/shared/prisma/migrations/20240408133037_add_objects_for_evals/migration.sql:21)
+left out: evaluation_rules.time_scope: a list of any texts (code/packages/shared/prisma/migrations/20260821121000_add_evaluator_v2/migration.sql:88)
+left out: evaluator_versions.vars: a list of any texts (code/packages/shared/prisma/migrations/20260821121000_add_evaluator_v2/migration.sql:58)
+left out: gateway_ai_connections.extra_header_keys: a list of any texts (code/packages/shared/prisma/migrations/20261105120000_add_gateway_connection_base_url_and_headers/migration.sql:3)
+left out: in_app_agent_conversations.always_allowed_tools: a list of any texts (code/packages/shared/prisma/migrations/20260806120000_add_in_app_agent_conversation_always_allowed_tools/migration.sql:2)
+left out: job_configurations.time_scope: a list of any texts (code/packages/shared/prisma/migrations/20250214173309_add_timescope_to_configs/migration.sql:2)
+left out: llm_api_keys.custom_models: a list of any texts (code/packages/shared/prisma/migrations/20240611105521_llm_api_keys_custom_endpoints/migration.sql:6)
+left out: llm_api_keys.extra_header_keys: a list of any texts (code/packages/shared/prisma/migrations/20250122152102_add_llm_api_keys_extra_headers/migration.sql:3)
+left out: monitors.tags: a list of any texts (code/packages/shared/prisma/migrations/20260518092907_add_monitors/migration.sql:40)
+left out: monitors.trigger_ids: a list of any texts (code/packages/shared/prisma/migrations/20260522113010_add_paused_monitor_severity/migration.sql:30)
+left out: organizations.feature_flag_org_defaults: a list of any texts (code/packages/shared/prisma/migrations/20260825120000_add_organization_feature_flag_defaults/migration.sql:2)
+left out: prompts.labels: a list of any texts (code/packages/shared/prisma/migrations/20240429124411_add_prompt_version_labels/migration.sql:5)
+left out: prompts.tags: a list of any texts (code/packages/shared/prisma/migrations/20240408134328_prompt_table_add_tags/migration.sql:2)
+left out: role_assignments.tags: a list of any texts (code/packages/shared/prisma/migrations/20261114120000_add_role_assignment_expires_at_and_tags/migration.sql:3)
+left out: skills.labels: a list of any texts (code/packages/shared/prisma/migrations/20260924174440_skill_management/migration.sql:13)
+left out: skills.tags: a list of any texts (code/packages/shared/prisma/migrations/20260924174440_skill_management/migration.sql:12)
+left out: topic_clustering_runs.topic_version_ids: a list of any texts (code/packages/shared/prisma/migrations/20261002120000_add_topic_clustering_runs/migration.sql:13)
+left out: triggers.eventactions: a list of any texts (code/packages/shared/prisma/migrations/20250704170658_add_automations/migration.sql:26)
+left out: users.feature_flags: a list of any texts (code/packages/shared/prisma/migrations/20230717190411_users_feature_flags/migration.sql:2)
+left out: web_callout_endpoints.request_header_keys: a list of any texts (code/packages/shared/prisma/migrations/20260610000000_add_web_callout_endpoints/migration.sql:12)
+not checked: cannot read the rule of the TypeScript type MonitorSeverity
+not checked: cannot read the rule of the TypeScript type MonitorStatus
+not checked: cannot read the rule of the TypeScript type MonitorThresholdOperator
+not checked: cannot read the rule of the TypeScript type MonitorView
+63 match, 0 partly, 0 differ, 0 missing, 370 unnamed, 4 not checked, 39 left out
