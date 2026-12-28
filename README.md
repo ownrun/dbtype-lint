@@ -1,10 +1,10 @@
 # dbtype-lint
 
-**Check that your database and your Rust types accept the same values.** It reads the SQL of
-PostgreSQL, MySQL and SQLite.
+**Check that your database and your code accept the same values.** It reads the SQL of PostgreSQL,
+MySQL and SQLite, and types in Rust, Go and TypeScript.
 
-A server often checks a value in Rust, and the database checks it again. When the two rules
-differ, the database refuses values that Rust accepted, or allows values that Rust never would.
+A server often checks a value in its code, and the database checks it again. When the two rules
+differ, the database refuses values that the code accepted, or allows values that it never would.
 dbtype-lint reads both sources and shows every difference. It needs no running database and no
 changes in your code.
 
@@ -46,6 +46,9 @@ dbtype-lint --migrations migrations --rust shop
 For MySQL or SQLite, add `--database mysql` or `--database sqlite`. More is in
 [MySQL and SQLite](#mysql-and-sqlite).
 
+For Go or TypeScript, write `--go store` or `--typescript src` instead of `--rust`. More is in
+[Go and TypeScript](#go-and-typescript).
+
 The exit code is 1 if there is a finding. Add `--verbose` to see the pairs that match.
 
 ### GitHub Actions
@@ -53,7 +56,7 @@ The exit code is 1 if there is a finding. Add `--verbose` to see the pairs that 
 After `actions/checkout`, on a runner with Rust, such as `ubuntu-latest`:
 
 ```yaml
-- uses: ownrun/dbtype-lint@v0.7.0
+- uses: ownrun/dbtype-lint@v0.8.0
   with:
     sql: db/types.sql
     rust: shop
@@ -61,6 +64,7 @@ After `actions/checkout`, on a runner with Rust, such as `ubuntu-latest`:
 
 For a folder with migrations, write `migrations: migrations` instead of `sql`. Each one takes several
 paths, with spaces between them. For another database, add `database: mysql` or `database: sqlite`.
+For another language, write `go: store` or `typescript: src` instead of `rust`.
 
 ### Start with an old project
 
@@ -219,6 +223,34 @@ So is a rule such as `name <> 'admin'`, because it refuses `Admin` too. `REGEXP`
 so is `length(name) <= 20` in MySQL, where it counts bytes.
 
 A `CHECK` needs MySQL 8.0.16 or newer. Older ones read it and forget it, and the linter cannot know that.
+
+## Go and TypeScript
+
+Types and columns are paired [by name](#types-match-by-name) and [by field](#columns-match-by-field), as
+in Rust. The linter reads lists of values, and no functions that check a text.
+
+**Go**
+
+- **Values:** the constants of a type, such as `const Paid Status = "paid"`, also with `iota`.
+- **Columns:** the fields of a struct such as `Order`, or of one with a `TableName` method. The tags
+  `db`, `gorm`, `bun`, `boil` and `pg` name a column. Pointers, `sql.Null[Status]` and the
+  `NullStatus` of sqlc work too.
+- **Free texts:** Go can turn any text into a `Status`. If the column has no list of values either, only
+  the constants that the database refuses are reported.
+- **Not checked:** types with a `Value` method that writes other texts, and numbers with a constant such
+  as `StatusCount`, which can be a value or not.
+
+**TypeScript**
+
+- **Values:** unions such as `'new' | 'paid'`, enums, lists and objects with `as const`, `z.enum`, and
+  the enums of Drizzle.
+- **Columns:** the properties of an interface, type or class such as `Order`, `OrderRow` or
+  `OrdersTable`, the tables of Drizzle, `@Entity('orders')` of TypeORM, and the `Database` interface of
+  Kysely. `roleName` fits the column `role_name`.
+- **Not checked:** types that are calculated, such as `Exclude<Status, 'new'>`.
+
+Test files, `vendor` and `node_modules` are skipped. Prisma generates its types in `node_modules`, so
+the linter does not see them there.
 
 ## What it reads
 

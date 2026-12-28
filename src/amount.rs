@@ -119,7 +119,7 @@ impl Amounts {
 }
 
 /// Every difference between the two rules in words. Empty if they accept the same values.
-pub fn differences(what: &str, sql: &Amounts, rust: &Amounts) -> Vec<String> {
+pub fn differences(what: &str, sql: &Amounts, rust: &Amounts, code: &str) -> Vec<String> {
     if sql == rust {
         return Vec::new();
     }
@@ -127,12 +127,12 @@ pub fn differences(what: &str, sql: &Amounts, rust: &Amounts) -> Vec<String> {
         value.map(|value| format!("example: only {side} accepts {value}"))
     };
     std::iter::once(format!(
-        "{what}: SQL allows {}, Rust allows {}",
+        "{what}: SQL allows {}, {code} allows {}",
         sql.describe(),
         rust.describe()
     ))
     .chain(example("SQL", sql.beyond(rust)))
-    .chain(example("Rust", rust.beyond(sql)))
+    .chain(example(code, rust.beyond(sql)))
     .collect()
 }
 
@@ -173,7 +173,7 @@ mod tests {
                     only_a.and_then(|at| i128::try_from(at).ok()),
                     "{a:?} {b:?}"
                 );
-                assert_eq!(differences("number", a, b).is_empty(), in_a == in_b);
+                assert_eq!(differences("number", a, b, "Rust").is_empty(), in_a == in_b);
             });
         });
     }

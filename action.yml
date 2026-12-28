@@ -1,5 +1,5 @@
 name: dbtype-lint
-description: Find database columns and Rust types that accept different values, without a running database
+description: Find database columns and types in Rust, Go or TypeScript that accept different values, without a running database
 branding:
   icon: check-square
   color: blue
@@ -12,8 +12,11 @@ inputs:
     description: The database that the SQL is for, which is postgres, mysql or sqlite
     default: postgres
   rust:
-    description: Rust crates, folders or files, with spaces between them
-    required: true
+    description: Rust crates, folders or files, with spaces between them. Give this, or go, or typescript
+  go:
+    description: Go folders or files, with spaces between them
+  typescript:
+    description: TypeScript folders or files, with spaces between them
   known:
     description: A file with columns that may go without a type or a comparison for now, or with the name of their type, one on each line. An SQL type can have such a line too
 runs:
@@ -43,6 +46,8 @@ runs:
         MIGRATIONS: ${{ inputs.migrations }}
         DATABASE: ${{ inputs.database }}
         RUST: ${{ inputs.rust }}
+        GO: ${{ inputs.go }}
+        TYPESCRIPT: ${{ inputs.typescript }}
         KNOWN: ${{ inputs.known }}
       # shellcheck disable=SC2086 # The paths are split at spaces.
-      run: ~/.dbtype-lint/bin/dbtype-lint --database "$DATABASE" ${SQL:+--sql $SQL} ${MIGRATIONS:+--migrations $MIGRATIONS} --rust $RUST ${KNOWN:+--known "$KNOWN"}
+      run: ~/.dbtype-lint/bin/dbtype-lint --database "$DATABASE" ${SQL:+--sql $SQL} ${MIGRATIONS:+--migrations $MIGRATIONS} ${RUST:+--rust $RUST} ${GO:+--go $GO} ${TYPESCRIPT:+--typescript $TYPESCRIPT} ${KNOWN:+--known "$KNOWN"}

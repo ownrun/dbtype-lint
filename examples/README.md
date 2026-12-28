@@ -21,6 +21,8 @@ linter prints, and a test keeps it up to date.
 | [demo-numbers](demo-numbers) | Whole numbers and bytes |
 | [demo-mysql](demo-mysql) | MySQL: an `enum` column, and a `CHECK` on an unsigned number |
 | [demo-sqlite](demo-sqlite) | SQLite: `GLOB`, and a migration that builds a table again |
+| [demo-go](demo-go) | Go: constants, `iota` and struct tags |
+| [demo-typescript](demo-typescript) | TypeScript: a list with `as const`, and a union in an interface |
 | [demo-links](demo-links) | A struct that holds plain texts, so `known.txt` names the types. |
 
 ## Public projects

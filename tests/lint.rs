@@ -481,7 +481,7 @@ fn demos_print_what_their_files_say() -> anyhow::Result<()> {
         .into_iter()
         .filter(|path| path.join("output.txt").exists())
         .collect();
-    assert_eq!(folders.len(), 6);
+    assert_eq!(folders.len(), 8);
     // The scripts run the installed linter. Here that is this one.
     let own = Path::new(env!("CARGO_BIN_EXE_dbtype-lint")).with_file_name("");
     let others = std::env::var_os("PATH").unwrap_or_default();

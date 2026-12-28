@@ -4,12 +4,13 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use dbtype_lint::check;
+use dbtype_lint::code::Language;
 use dbtype_lint::database::Database;
 use dbtype_lint::report::{Kind, Printer};
 
 /// Check that SQL types and columns accept the same values as their Rust types.
 #[derive(Debug, Parser)]
-#[command(version)]
+#[command(version, group = clap::ArgGroup::new("code").required(true))]
 struct Arguments {
     /// SQL files or folders with the tables and types as they are now.
     /// The output of `pg_dump --schema-only` works too.
@@ -25,8 +26,16 @@ struct Arguments {
     database: Database,
 
     /// Rust crates, folders or files.
-    #[arg(long, required = true, num_args = 1..)]
+    #[arg(long, num_args = 1.., group = "code")]
     rust: Vec<PathBuf>,
+
+    /// Go folders or files, instead of Rust.
+    #[arg(long, num_args = 1.., group = "code")]
+    go: Vec<PathBuf>,
+
+    /// TypeScript folders or files, instead of Rust.
+    #[arg(long, num_args = 1.., group = "code")]
+    typescript: Vec<PathBuf>,
 
     /// A file with columns that may go without a type or a comparison for now, one on each line, such as
     /// `shop.orders.note`. Lines that are not needed anymore are errors. With a type, such as
@@ -42,11 +51,19 @@ struct Arguments {
 
 fn main() -> anyhow::Result<ExitCode> {
     let arguments = Arguments::parse();
+    let (language, code) = if !arguments.go.is_empty() {
+        (Language::Go, &arguments.go)
+    } else if !arguments.typescript.is_empty() {
+        (Language::TypeScript, &arguments.typescript)
+    } else {
+        (Language::Rust, &arguments.rust)
+    };
     let report = check(
         arguments.database,
         &arguments.sql,
         &arguments.migrations,
-        &arguments.rust,
+        language,
+        code,
         arguments.known.as_deref(),
     )?;
     let printer = Printer::new(report.sources, std::io::stdout().is_terminal());

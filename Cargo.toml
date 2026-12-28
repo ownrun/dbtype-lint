@@ -1,10 +1,10 @@
 [package]
 name = "dbtype-lint"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/ownrun/dbtype-lint"
-description = "Checks that PostgreSQL, MySQL and SQLite columns and types accept the same values as their Rust types"
+description = "Checks that PostgreSQL, MySQL and SQLite columns and types accept the same values as their Rust, Go or TypeScript types"
 publish = false
 
 [dependencies]
@@ -16,6 +16,9 @@ regex-syntax = "0.8"
 sqlparser = { version = "0.64", default-features = false, features = ["std", "visitor"] }
 syn = { version = "2", features = ["extra-traits", "full"] }
 thiserror = "2"
+tree-sitter = "0.27.3"
+tree-sitter-go = "0.25.0"
+tree-sitter-typescript = "0.23.2"
 
 [lints.rust]
 unsafe_code = "forbid"

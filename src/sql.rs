@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::ops::ControlFlow;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -9,7 +10,7 @@ use regex_syntax::hir::{Class, ClassUnicode, ClassUnicodeRange, Hir, HirKind, Lo
 use sqlparser::ast::{
     AlterTableOperation, ArrayElemTypeDef, BinaryOperator, CharacterLength, CheckConstraint,
     ColumnOption, DataType, Expr, Ident, InTarget, ObjectName, Spanned as _, Statement,
-    TableConstraint, UserDefinedTypeRepresentation, Value,
+    TableConstraint, UserDefinedTypeRepresentation, Value, visit_expressions_mut,
 };
 use sqlparser::dialect::PostgreSqlDialect;
 use sqlparser::keywords::Keyword;
@@ -589,8 +590,18 @@ fn checked(file: &File<'_>, check: &CheckConstraint) -> (Expr, Place) {
     located(file, &check.expr)
 }
 
+/// The rule and its place. A rule can only use its own table, so `orders.status` is `status`.
 fn located(file: &File<'_>, expr: &Expr) -> (Expr, Place) {
-    (expr.clone(), file.place(expr.span()))
+    let mut short = expr.clone();
+    let _ = visit_expressions_mut(&mut short, |expr| {
+        if let Expr::CompoundIdentifier(parts) = expr
+            && let Some(last) = parts.pop()
+        {
+            *expr = Expr::Identifier(last);
+        }
+        ControlFlow::<()>::Continue(())
+    });
+    (short, file.place(expr.span()))
 }
 
 /// The type of the values, and whether there is a list of them.

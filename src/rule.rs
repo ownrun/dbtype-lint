@@ -706,8 +706,8 @@ pub fn quoted(text: &str) -> String {
 }
 
 /// What differs between two rules, in words. Empty if they accept the same texts.
-pub fn differences(sql: &Rule, rust: &Rule) -> Vec<String> {
-    let examples: Vec<_> = [("SQL", beyond(sql, rust)), ("Rust", beyond(rust, sql))]
+pub fn differences(sql: &Rule, rust: &Rule, code: &str) -> Vec<String> {
+    let examples: Vec<_> = [("SQL", beyond(sql, rust)), (code, beyond(rust, sql))]
         .into_iter()
         .filter_map(|(side, text)| Some(format!("example: only {side} accepts {}", quoted(&text?))))
         .collect();
@@ -719,7 +719,7 @@ pub fn differences(sql: &Rule, rust: &Rule) -> Vec<String> {
     }
     let mut found = match (&sql.0[..], &rust.0[..]) {
         ([sql], [rust]) if sql.patterns.is_empty() && rust.patterns.is_empty() => {
-            describe(&sql.clone().normal(), &rust.clone().normal())
+            describe(&sql.clone().normal(), &rust.clone().normal(), code)
         }
         // The examples say more than a description of several cases or of a pattern.
         _ => Vec::new(),
@@ -728,21 +728,21 @@ pub fn differences(sql: &Rule, rust: &Rule) -> Vec<String> {
     found
 }
 
-fn describe(sql: &Normal, rust: &Normal) -> Vec<String> {
+fn describe(sql: &Normal, rust: &Normal, code: &str) -> Vec<String> {
     let (sql, rust) = match (sql, rust) {
         (Normal::Shape(sql), Normal::Shape(rust)) => (sql, rust),
         (Normal::List(sql), Normal::List(rust)) => {
-            return words("value", "has", sql, rust);
+            return words("value", "has", sql, rust, code);
         }
         (Normal::List(sql), Normal::Shape(_)) => {
             return vec![format!(
-                "SQL has a closed list ({}), Rust does not",
+                "SQL has a closed list ({}), {code} does not",
                 join(sql)
             )];
         }
         (Normal::Shape(_), Normal::List(rust)) => {
             return vec![format!(
-                "Rust has a closed list ({}), SQL does not",
+                "{code} has a closed list ({}), SQL does not",
                 join(rust)
             )];
         }
@@ -754,7 +754,7 @@ fn describe(sql: &Normal, rust: &Normal) -> Vec<String> {
             min => format!("needs at least {min}"),
         };
         found.push(format!(
-            "shortest text: SQL {}, Rust {}",
+            "shortest text: SQL {}, {code} {}",
             least(sql.min),
             least(rust.min)
         ));
@@ -764,14 +764,19 @@ fn describe(sql: &Normal, rust: &Normal) -> Vec<String> {
             max.map_or_else(|| "has no limit".to_owned(), |max| format!("allows {max}"))
         };
         found.push(format!(
-            "longest text: SQL {}, Rust {}",
+            "longest text: SQL {}, {code} {}",
             most(sql.max),
             most(rust.max)
         ));
     }
     let (more_sql, more_rust) = (sql.rest.minus(&rust.rest), rust.rest.minus(&sql.rest));
     let place = |name: &str, a: &Set, b: &Set, known: (&Set, &Set)| {
-        sides(name, &a.minus(b).minus(known.0), &b.minus(a).minus(known.1))
+        sides(
+            name,
+            &a.minus(b).minus(known.0),
+            &b.minus(a).minus(known.1),
+            code,
+        )
     };
     let none = Set::none();
     let known = (&more_sql, &more_rust);
@@ -783,8 +788,8 @@ fn describe(sql: &Normal, rust: &Normal) -> Vec<String> {
         found.extend(place("single character", &sql.single, &rust.single, known));
     }
     found.extend(blank("SQL", sql, rust));
-    found.extend(blank("Rust", rust, sql));
-    found.extend(words("word", "forbids", &sql.except, &rust.except));
+    found.extend(blank(code, rust, sql));
+    found.extend(words("word", "forbids", &sql.except, &rust.except, code));
     found
 }
 
@@ -807,16 +812,22 @@ fn blank(side: &str, shape: &Shape, other: &Shape) -> Vec<String> {
         .collect()
 }
 
-fn sides(name: &str, only_sql: &Set, only_rust: &Set) -> Vec<String> {
-    [("SQL", only_sql), ("Rust", only_rust)]
+fn sides(name: &str, only_sql: &Set, only_rust: &Set, code: &str) -> Vec<String> {
+    [("SQL", only_sql), (code, only_rust)]
         .into_iter()
         .filter(|(_, set)| !set.is_empty())
         .map(|(side, set)| format!("{name}: only {side} allows {}", set.describe()))
         .collect()
 }
 
-fn words(name: &str, verb: &str, sql: &BTreeSet<String>, rust: &BTreeSet<String>) -> Vec<String> {
-    [("SQL", sql, rust), ("Rust", rust, sql)]
+fn words(
+    name: &str,
+    verb: &str,
+    sql: &BTreeSet<String>,
+    rust: &BTreeSet<String>,
+    code: &str,
+) -> Vec<String> {
+    [("SQL", sql, rust), (code, rust, sql)]
         .into_iter()
         .map(|(side, a, b)| (side, a.difference(b).cloned().collect::<BTreeSet<_>>()))
         .filter(|(_, only)| !only.is_empty())

@@ -19,6 +19,7 @@ use syn::{
 
 use crate::amount::Amounts;
 use crate::bytes::Bytes;
+use crate::code::Language;
 use crate::pattern::Pattern;
 use crate::report::{Finding, Kind, Place, Unreadable};
 use crate::rule::{Rule, Set};
@@ -27,9 +28,46 @@ use crate::{Values, plain};
 type FilePath = Arc<Path>;
 
 #[derive(Debug)]
-enum Definition {
+pub enum Definition {
     Struct(ItemStruct),
     Enum(ItemEnum),
+    /// All values of a type in another language.
+    Given(Result<Values, Unreadable>),
+    /// The constants of a Go type. Code can make other values too.
+    Constants(Values),
+    /// A type without a rule.
+    Free,
+    /// A method writes other texts than the constants.
+    ByHand,
+    /// A struct or an interface in another language.
+    Row {
+        table: Option<String>,
+        columns: Vec<Column>,
+    },
+}
+
+/// A field in another language than Rust.
+#[derive(Debug, Clone)]
+pub struct Column {
+    /// For messages, with its type.
+    pub field: String,
+    pub name: String,
+    /// The code names the column. Otherwise it is the name of the field.
+    pub is_explicit: bool,
+    pub place: Place,
+    pub holds: Holds,
+}
+
+#[derive(Debug, Clone)]
+pub enum Holds {
+    /// Whether a type of this file or package can be meant.
+    Named {
+        name: String,
+        is_own: bool,
+    },
+    Plain,
+    Bool,
+    Unclear(&'static str),
 }
 
 #[derive(Debug)]
@@ -112,6 +150,24 @@ pub struct Field<'a> {
 }
 
 impl RustType {
+    pub fn new(name: String, place: Place, definition: Definition) -> Self {
+        Self {
+            name,
+            path: Arc::clone(&place.path),
+            place,
+            definition,
+        }
+    }
+
+    pub const fn is_row(&self) -> bool {
+        matches!(self.definition, Definition::Row { .. })
+    }
+
+    /// Whether code can make other values than those that are known.
+    pub const fn is_open(&self) -> bool {
+        matches!(self.definition, Definition::Constants(_))
+    }
+
     /// The table that Diesel writes this struct to: `diesel(table_name = users)`.
     fn table(&self) -> Option<String> {
         let Definition::Struct(item) = &self.definition else {
@@ -124,7 +180,16 @@ impl RustType {
 
     /// Whether the name is the one of the table, or its singular: `User` for `users`.
     fn is_named_after(&self, table: &str) -> bool {
-        let (name, table) = (plain(&self.name), plain(table));
+        let (mut name, table) = (plain(&self.name), plain(table));
+        if self.is_row() {
+            // Such as `OrderRow` or `OrdersTable`.
+            let ends = ["row", "table", "entity", "model", "record"];
+            let short = ends.iter().find_map(|end| name.strip_suffix(end));
+            name = short
+                .filter(|short| !short.is_empty())
+                .unwrap_or(&name)
+                .to_owned();
+        }
         let is_plural = |ending: &str, plural: &str| {
             let start = name.strip_suffix(ending);
             start.is_some_and(|start| table.strip_prefix(start) == Some(plural))
@@ -134,8 +199,31 @@ impl RustType {
 
     /// The fields that hold the column. Several only if the code is wrong.
     fn fields<'a>(&'a self, source: &'a Crate, table: &str, column: &str) -> Vec<Field<'a>> {
-        let Definition::Struct(item) = &self.definition else {
-            return Vec::new();
+        let item = match &self.definition {
+            Definition::Struct(item) => item,
+            Definition::Row {
+                table: own,
+                columns,
+            } => {
+                let is_row = match own {
+                    Some(name) => plain(name) == plain(table),
+                    None => self.is_named_after(table),
+                };
+                let is_meant = |one: &&Column| match one.is_explicit {
+                    true => one.name.to_lowercase() == column,
+                    false => plain(&one.name) == plain(column),
+                };
+                let found = columns.iter().filter(|_| is_row).filter(is_meant);
+                return found
+                    .map(|one| Field {
+                        name: one.field.clone(),
+                        place: one.place.clone(),
+                        held: source.held_in(&one.holds, self),
+                        is_certain: own.is_some() || one.is_explicit,
+                    })
+                    .collect();
+            }
+            _ => return Vec::new(),
         };
         let explicit = self.table();
         let is_row = match &explicit {
@@ -204,6 +292,7 @@ pub struct Crate {
     /// Macros can be used before the file that defines them is read.
     calls: Vec<(FilePath, SynPath, TokenStream)>,
     pub findings: Vec<Finding>,
+    pub language: Language,
 }
 
 fn place(path: &FilePath, span: Span) -> Place {
@@ -409,6 +498,29 @@ impl Crate {
     fn read_values(&self, ty: &RustType, outer: &[&str]) -> Result<Reading, Unreadable> {
         let item = match &ty.definition {
             Definition::Struct(item) => item,
+            Definition::Given(values) => return values.clone().map(Reading::exact),
+            Definition::Constants(values) => return Ok(Reading::exact(values.clone())),
+            Definition::Free => {
+                return Ok(Reading {
+                    values: Values::Text(Rule::any()),
+                    unread: Some(Unreadable {
+                        what: "this type has no list of values".to_owned(),
+                        place: ty.place.clone(),
+                    }),
+                    ascii: None,
+                });
+            }
+            Definition::ByHand | Definition::Row { .. } => {
+                let what = if ty.is_row() {
+                    "this type has fields, and not one value"
+                } else {
+                    "this type writes its values with code of its own"
+                };
+                return Err(Unreadable {
+                    what: what.to_owned(),
+                    place: ty.place.clone(),
+                });
+            }
             Definition::Enum(item) if is_numbered(item) => return self.numbered(ty, item),
             Definition::Enum(item) => {
                 let texts = |name: &str| {
@@ -546,6 +658,39 @@ impl Crate {
             .collect()
     }
 
+    /// The type of a field in another language.
+    fn held_in<'a>(&'a self, holds: &Holds, owner: &RustType) -> Held<'a> {
+        let (name, is_own) = match holds {
+            Holds::Named { name, is_own } => (name.as_str(), *is_own),
+            Holds::Plain => return Held::Plain,
+            Holds::Bool => return Held::Bool,
+            Holds::Unclear(why) => return Held::Unclear(why),
+        };
+        let is_near = |ty: &RustType| match self.language {
+            // A folder is a package.
+            Language::Go => ty.path.parent() == owner.path.parent(),
+            _ => ty.path == owner.path,
+        };
+        let find = |name: &str| {
+            let all: Vec<_> = self.types.iter().filter(|ty| ty.name == name).collect();
+            let near: Vec<_> = all.iter().copied().filter(|ty| is_near(ty)).collect();
+            match (&all[..], &near[..]) {
+                (_, [only]) if is_own => Some(*only),
+                ([only], _) => Some(*only),
+                _ => None,
+            }
+        };
+        // sqlc writes a struct `NullStatus` for a `Status` that can be missing.
+        let wrapped = || find(name.strip_prefix("Null")?).filter(|ty| !ty.is_row());
+        match find(name) {
+            Some(ty) if !ty.is_row() => self.stored(ty),
+            _ => wrapped().map_or(
+                Held::Unclear("no single type of this name is in these files"),
+                |ty| self.stored(ty),
+            ),
+        }
+    }
+
     /// The type of a field, without `Option`.
     ///
     /// shortcut: a type of another crate with the name of one in these files is taken for it. Read
@@ -610,6 +755,10 @@ impl Crate {
         match &ty.definition {
             Definition::Enum(item) if is_unnamed(item) || by_hand.into_iter().any(writes) => {
                 Held::Unclear("the type of this field writes its texts with code of its own")
+            }
+            Definition::Free => Held::Plain,
+            Definition::ByHand => {
+                Held::Unclear("the type of this field writes its values with code of its own")
             }
             _ => Held::Type(ty),
         }

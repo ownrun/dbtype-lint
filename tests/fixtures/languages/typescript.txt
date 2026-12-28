@@ -1,0 +1,96 @@
+match: public.orders.color and Color
+match: public.orders.kind and OrderRow["kind"]
+match: public.orders.level and Level
+match: public.orders.size and Size
+match: public.user_accounts.plan and Plan
+match: public.user_accounts.role_name and userAccounts["role"]
+match: public.user_accounts.state and userAccounts["state"]
+differ: public.order_status and OrderStatus accept different values
+ --> schema.sql:1:13
+  |
+1 | CREATE TYPE public.order_status AS ENUM ('new', 'paid', 'sent');
+  |             ^^^^^^^^^^^^^^^^^^^ the SQL type
+ --> typescript/order.ts:3:13
+  |
+3 | export type OrderStatus = "new" | "paid";
+  |             ^^^^^^^^^^^ the TypeScript type
+  = value: only SQL has `sent`
+  = example: only SQL accepts "sent"
+
+differ: public.user_accounts.theme and userAccounts["theme"] accept different values
+  --> schema.sql:21:5
+   |
+21 |     theme text CHECK (theme IN ('dark', 'light')),
+   |     ^^^^^ the SQL column
+  --> typescript/shared.ts:25:3
+   |
+25 |   theme: varchar("theme", { length: 10, enum: ["dark", "light", "blue"] }),
+   |   ^^^^^ the TypeScript type
+  --> typescript/shared.ts:25:3
+   |
+25 |   theme: varchar("theme", { length: 10, enum: ["dark", "light", "blue"] }),
+   |   ^^^^^ userAccounts.theme holds userAccounts["theme"]
+  = value: only TypeScript has `blue`
+  = example: only TypeScript accepts "blue"
+
+differ: public.user_accounts.tier and Tier accept different values
+  --> schema.sql:22:5
+   |
+22 |     tier integer NOT NULL CHECK (tier IN (1, 2))
+   |     ^^^^ the SQL column
+  --> typescript/shared.ts:11:6
+   |
+11 | enum Tier {
+   |      ^^^^ the TypeScript type
+  --> typescript/shared.ts:26:3
+   |
+26 |   tier: integer("tier").$type<Tier>(),
+   |   ^^^^ userAccounts.tier holds Tier
+  = numbers: SQL allows 1 to 2, TypeScript allows 1 to 3
+  = example: only TypeScript accepts 3
+
+unnamed: public.orders.code needs a type of its own
+  --> schema.sql:14:5
+   |
+14 |     code text NOT NULL CHECK (length(code) <= 2)
+   |     ^^^^ this column has a rule of its own
+
+unnamed: public.orders.flags needs a type of its own
+  --> schema.sql:10:5
+   |
+10 |     flags integer NOT NULL CHECK (flags >= 0),
+   |     ^^^^^ this column has a rule of its own
+  --> typescript/order.ts:24:3
+   |
+24 |   flags: number;
+   |   ^^^^^ OrderRow.flags has a type without a rule
+
+unnamed: public.orders.label needs a type of its own
+ --> schema.sql:9:5
+  |
+9 |     label varchar(3) NOT NULL,
+  |     ^^^^^ this column takes any text
+
+unnamed: public.orders.note needs a type of its own
+ --> schema.sql:8:5
+  |
+8 |     note varchar(5) NOT NULL,
+  |     ^^^^ this column takes any text
+
+unnamed: public.orders.unit needs a type of its own
+  --> schema.sql:13:5
+   |
+13 |     unit text NOT NULL CHECK (length(unit) <= 2),
+   |     ^^^^ this column has a rule of its own
+
+not checked: cannot compare public.orders.source: the type of its field is unclear
+  --> schema.sql:11:5
+   |
+11 |     source text NOT NULL CHECK (source IN ('web', 'app')),
+   |     ^^^^^^ the SQL column
+  --> typescript/order.ts:25:3
+   |
+25 |   source: Source;
+   |   ^^^^^^ the linter does not know the type of this field
+
+7 match, 0 partly, 3 differ, 0 missing, 5 unnamed, 1 not checked, 0 left out
