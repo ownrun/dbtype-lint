@@ -23,8 +23,7 @@ differ: shop.order_code and OrderCode accept different values
   = example: only Rust accepts "A00000"
 ```
 
-[examples](examples) has small projects to try, and [projects](projects) shows the results for
-whole public projects.
+[examples](examples) has small demos to try, and the results for whole public projects.
 
 ## Use
 

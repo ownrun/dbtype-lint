@@ -435,12 +435,16 @@ fn a_type_in_the_list_has_to_exist() -> anyhow::Result<()> {
 
 /// The README of the examples promises these outputs.
 #[test]
-fn examples_print_what_their_files_say() -> anyhow::Result<()> {
+fn demos_print_what_their_files_say() -> anyhow::Result<()> {
     let folders = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/examples"))?
         .map(|entry| Ok(entry?.path()))
         .collect::<anyhow::Result<Vec<_>>>()?;
-    let folders: Vec<_> = folders.into_iter().filter(|path| path.is_dir()).collect();
-    assert!(!folders.is_empty());
+    // The others are public projects, for examples/check.sh.
+    let folders: Vec<_> = folders
+        .into_iter()
+        .filter(|path| path.join("output.txt").exists())
+        .collect();
+    assert_eq!(folders.len(), 4);
     for folder in folders {
         let mut command = Command::new(env!("CARGO_BIN_EXE_dbtype-lint"));
         command
