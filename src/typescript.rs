@@ -729,7 +729,9 @@ impl<'a> TypeScript<'a> {
             let definition = match self.resolve(&Shape::Name(name.clone()), &place.path, 0) {
                 Found::Plain(base) => self.ruled(name, base, place),
                 Found::Values(values) => given(&values, place),
-                Found::Nothing | Found::Bool | Found::Unknown => unread(place),
+                Found::Nothing | Found::Bool | Found::Unknown => self
+                    .object_row(name, place, &mut found)
+                    .unwrap_or_else(|| unread(place)),
             };
             found.push(RustType::new(name.clone(), place.clone(), definition));
         }
@@ -770,6 +772,87 @@ impl<'a> TypeScript<'a> {
         (found, self.findings)
     }
 
+    /// `type Order = z.infer<typeof orderSchema>`, with a `z.object` in the constant.
+    fn object_row(
+        &self,
+        name: &str,
+        place: &Place,
+        types: &mut Vec<RustType>,
+    ) -> Option<Definition> {
+        let (path, Shape::Inferred(schema)) = Self::one(&self.types, name, &place.path)? else {
+            return None;
+        };
+        let source = self.source(schema, path)?;
+        let file = source.file;
+        let tree = file.parse_part(&file.typescript(), source.range)?;
+        let value = part(find(file, tree.root_node(), schema)?, "value")?;
+        let call = without(
+            file,
+            value,
+            &["strict", "strip", "passthrough", "loose", "describe"],
+        );
+        // The chain can start on a new line.
+        let function: String = file
+            .text(part(call, "function")?)
+            .split_whitespace()
+            .collect();
+        if !["z.object", "z.strictObject", "z.looseObject"].contains(&function.as_str()) {
+            return None;
+        }
+        let fields = children(part(call, "arguments")?).first().copied()?;
+        let mut columns = Vec::new();
+        for pair in children(fields) {
+            let (Some(own), Some(value)) = (part(pair, "key"), part(pair, "value")) else {
+                continue;
+            };
+            let own_name = key(file, own);
+            let mut column = Column {
+                field: format!("{name}.{own_name}"),
+                name: own_name,
+                is_explicit: false,
+                place: file.place(own),
+                holds: Holds::Plain,
+            };
+            column.holds = self.object_field(file, value, &column, types);
+            columns.push(column);
+        }
+        let table = self.tables.get(name).cloned();
+        Some(Definition::Row { table, columns })
+    }
+
+    fn object_field(
+        &self,
+        file: File<'a>,
+        value: Node<'_>,
+        column: &Column,
+        types: &mut Vec<RustType>,
+    ) -> Holds {
+        let is_whole = Cell::new(false);
+        let read = |base: &Values| {
+            let body = Body::new(self, file, (&column.field, base), &is_whole);
+            let (steps, own) = body.schema(value).ok()?;
+            Some((own, !steps.is_empty(), body.reading(&steps, value)))
+        };
+        if let Some((base, has_rule, _)) = read(&texts()) {
+            is_whole.set(false);
+            return match read(&base) {
+                Some((_, _, reading)) if has_rule => {
+                    own_type(column, Definition::Given(reading), types)
+                }
+                _ => Holds::Plain,
+            };
+        }
+        let keeps = ["optional", "nullable", "nullish", "default", "describe"];
+        let inner = without(file, value, &keeps);
+        let shape = match value_of(file, inner) {
+            Value::Schema(list) => listed_shape(*list),
+            Value::Name(name) => Shape::Inferred(name),
+            _ if file.text(inner) == "z.boolean()" => Shape::Bool,
+            _ => Shape::Unknown,
+        };
+        self.holds(&shape, column, &BTreeSet::new(), types)
+    }
+
     /// The rule of a type that can hold any text or number.
     fn ruled(&self, name: &str, base: Values, place: &Place) -> Definition {
         let own = Self::one(&self.types, name, &place.path);
@@ -782,7 +865,6 @@ impl<'a> TypeScript<'a> {
         checked.map_or(Definition::Free(base), Definition::Given)
     }
 
-    /// A type that is written in the field gets the name `Order["status"]`.
     fn holds(
         &self,
         shape: &Shape,
@@ -820,24 +902,36 @@ impl<'a> TypeScript<'a> {
                         package: None,
                     };
                 }
-                let name = match column.field.split_once('.') {
-                    Some((owner, field)) => format!("{owner}[\"{field}\"]"),
-                    None => column.field.clone(),
-                };
-                let definition = given(&values, &column.place);
-                types.push(RustType::new(
-                    name.clone(),
-                    column.place.clone(),
-                    definition,
-                ));
-                Holds::Named {
-                    name,
-                    package: None,
-                }
+                own_type(column, given(&values, &column.place), types)
             }
             Found::Nothing | Found::Unknown => Holds::Unclear(UNKNOWN),
         }
     }
+}
+
+/// A type that is written in the field gets the name `Order["status"]`.
+fn own_type(column: &Column, definition: Definition, types: &mut Vec<RustType>) -> Holds {
+    let name = match column.field.split_once('.') {
+        Some((owner, field)) => format!("{owner}[\"{field}\"]"),
+        None => column.field.clone(),
+    };
+    let place = column.place.clone();
+    types.push(RustType::new(name.clone(), place, definition));
+    Holds::Named {
+        name,
+        package: None,
+    }
+}
+
+/// The call without these methods at its end.
+fn without<'n>(file: File<'_>, mut node: Node<'n>, methods: &[&str]) -> Node<'n> {
+    while let Some(function) = part(node, "function")
+        && let (Some(of), Some(method)) = (part(function, "object"), part(function, "property"))
+        && methods.contains(&file.text(method))
+    {
+        node = of;
+    }
+    node
 }
 
 /// Every text.

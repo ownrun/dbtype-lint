@@ -241,10 +241,12 @@ in Rust. The linter reads lists of values, and the functions that check one.
 - **Columns:** the fields of a struct such as `Order`, or of one with a `TableName` method. The tags
   `db`, `gorm`, `bun`, `boil` and `pg` name a column. Pointers, `sql.Null[Status]` and the
   `NullStatus` of sqlc work too.
+- **Tags of `validator`:** `validate:"oneof=new paid"` or `binding:"max=20"`, if another tag of the same
+  field names the column. Only `required` is no rule.
 - **Free texts:** Go can turn any text into a `Status`. If the column has no list of values either, only
   the constants that the database refuses are reported.
 - **Not checked:** types with a `Value` method that writes other texts, and numbers with a constant such
-  as `StatusCount`, which can be a value or not. Tags such as `validate:"max=20"` are not read.
+  as `StatusCount`, which can be a value or not.
 
 **TypeScript**
 
@@ -256,10 +258,12 @@ in Rust. The linter reads lists of values, and the functions that check one.
 - **Columns:** the properties of an interface, type or class such as `Order`, `OrderRow` or
   `OrdersTable`, the tables of Drizzle, `@Entity('orders')` of TypeORM, and the `Database` interface of
   Kysely. `roleName` fits the column `role_name`.
+- **`z.object`:** its fields are columns if the type has the name of the table:
+  `type Order = z.infer<typeof orderSchema>`.
 - **Prisma:** the enums and models of `*.prisma` files, with `@map` and `@@map`. Give the folder of the
   schema too: `--typescript src prisma`.
-- **Not checked:** other calculated types, such as `Uppercase<Status>`. The fields of a `z.object` are no
-  columns, because it often describes a request.
+- **Not checked:** other calculated types, such as `Uppercase<Status>`, and a `z.object` with
+  `.partial()`, `.omit()` or `.extend()`.
 
 `len(s)` in Go counts bytes, and `value.length` in TypeScript counts an emoji twice. SQL counts
 characters. Such a check is `partly` read, unless the texts can only be ASCII.

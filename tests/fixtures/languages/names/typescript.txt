@@ -10,9 +10,13 @@ match: prisma_owners.state and State
 match: prismathing.state and State
 match: typeorm_rows.kind and Kind
 match: typeorm_rows.state and State
+match: zod_orders.state and ZodOrder["state"]
 differ: prisma_size and prisma_size accept different values
 differ: prismathing.kindname and Kind accept different values
+differ: zod_orders.kind and ZodOrder["kind"] accept different values
 unnamed: kysely_rows.amount needs a type of its own
 unnamed: prismathing.note needs a type of its own
+unnamed: zod_orders.note needs a type of its own
+unnamed: zod_orders.size needs a type of its own
 not checked: cannot read this TypeScript code
 not checked: cannot compare prismathing.tags: the type of its field is unclear

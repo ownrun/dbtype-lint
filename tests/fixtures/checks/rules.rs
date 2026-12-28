@@ -537,3 +537,109 @@ impl PartGuarded {
         }
     }
 }
+
+#[derive(sqlx::Type)]
+#[sqlx(type_name = "text", rename_all = "lowercase")]
+pub enum Lowercase {
+    InReview,
+    #[sqlx(rename = "a")]
+    First,
+}
+
+#[derive(sqlx::Type)]
+#[sqlx(type_name = "text", rename_all = "UPPERCASE")]
+pub enum UppercaseUpper {
+    InReview,
+    #[sqlx(rename = "a")]
+    First,
+}
+
+#[derive(sqlx::Type)]
+#[sqlx(type_name = "text", rename_all = "PascalCase")]
+pub enum Pascalcase {
+    InReview,
+    #[sqlx(rename = "a")]
+    First,
+}
+
+#[derive(sqlx::Type)]
+#[sqlx(type_name = "text", rename_all = "camelCase")]
+pub enum Camelcase {
+    InReview,
+    #[sqlx(rename = "a")]
+    First,
+}
+
+#[derive(sqlx::Type)]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+pub enum SnakeCase {
+    InReview,
+    #[sqlx(rename = "a")]
+    First,
+}
+
+#[derive(sqlx::Type)]
+#[sqlx(type_name = "text", rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ScreamingSnakeCaseUpper {
+    InReview,
+    #[sqlx(rename = "a")]
+    First,
+}
+
+#[derive(sqlx::Type)]
+#[sqlx(type_name = "text", rename_all = "kebab-case")]
+pub enum KebabCase {
+    InReview,
+    #[sqlx(rename = "a")]
+    First,
+}
+
+pub struct Fielded {
+    text: String,
+}
+impl Fielded {
+    pub fn new(value: &str) -> Result<Self, Bad> {
+        if value.trim().is_empty() || value.ends_with(['a', 'b']) {
+            return Err("empty".into());
+        }
+        Ok(Self {
+            text: String::from(value),
+        })
+    }
+}
+
+pub struct PartChained(String);
+impl PartChained {
+    pub fn new(value: String) -> Result<Self, Bad> {
+        let is_short = value.chars().count() < 4;
+        (value.contains('b') && !value.starts_with(char::is_uppercase))
+            .then_some(Self(value))
+            .ok_or("bad".to_string())
+            .and_then(|one| {
+                if is_short {
+                    Ok(one)
+                } else {
+                    Err("long".into())
+                }
+            })
+    }
+}
+
+pub struct Kept(String);
+impl Kept {
+    pub fn new(value: String) -> Result<Self, Bad> {
+        (value.ends_with(['c', '1']) && value.contains('b'))
+            .then_some(Self(value))
+            .ok_or_else(|| "bad".to_string())
+    }
+}
+
+pub struct Lowest(i32);
+impl Lowest {
+    pub fn new(value: i32) -> Result<Self, Bad> {
+        if value == i32::MIN || value > (LARGEST as i32) + 1 {
+            return Err("amount".into());
+        }
+        Ok(Self(value))
+    }
+}

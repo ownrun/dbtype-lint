@@ -65,7 +65,7 @@ fn tags_and_decorators_name_the_column() -> anyhow::Result<()> {
         assert_eq!(lines.join("\n") + "\n", expected, "{output}");
         Ok(())
     };
-    of("go", &["bun_rows", "gorm_rows", "boils"])?;
+    of("go", &["bun_rows", "gorm_rows", "boils", "tagged_orders"])?;
     of(
         "typescript",
         &[
@@ -76,6 +76,7 @@ fn tags_and_decorators_name_the_column() -> anyhow::Result<()> {
             "prismathing",
             "prisma_owners",
             "prisma_size",
+            "zod_orders",
         ],
     )
 }

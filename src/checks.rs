@@ -574,12 +574,16 @@ mod tests {
         for (language, file, answers) in [
             (Language::Go, "rules.go", "go.answers"),
             (Language::Rust, "rules.rs", "rust.answers"),
+            (Language::Go, "tags.go", "tags.answers"),
+            (Language::TypeScript, "rows.ts", "rows.answers"),
             (Language::TypeScript, "rules.ts", "typescript.answers"),
         ] {
             let files = [(Arc::from(Path::new(file)), read(file)?)];
             let source = read_code(language, &files);
             ensure!(source.findings.is_empty(), "{:?}", source.findings);
-            for line in read(answers)?.lines() {
+            let answers = read(answers)?;
+            ensure!(!answers.is_empty(), "no answers for {file}");
+            for line in answers.lines() {
                 let (name, answers) = line.split_once(' ').context("no answers")?;
                 let ty = source.named(name).map_err(anyhow::Error::msg)?;
                 let reading = match source.values(ty) {
@@ -594,7 +598,8 @@ mod tests {
                         continue;
                     }
                 };
-                let is_part = name.starts_with("Part");
+                let is_part =
+                    name.starts_with("Part") || name.contains(".Part") || name.contains("[\"part");
                 if reading.unread.is_some() != is_part {
                     wrong.push(format!("{file} {name}: unread {:?}", reading.unread));
                 }

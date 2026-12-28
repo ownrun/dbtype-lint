@@ -101,7 +101,7 @@ fn every_kind_of_miss_is_shown_with_its_place() -> anyhow::Result<()> {
         "this column has a rule of its own",
         "not checked: cannot read the rule of the SQL type app.lower",
         "not checked: cannot read the rule of the Rust type Changing",
-        "cannot tell if this changes the value",
+        "this changes a text after a check",
         "not checked: cannot read the rule of the Rust type Reader",
         "not checked: cannot read a change of a table",
         "differ: app.version and Version accept different values",

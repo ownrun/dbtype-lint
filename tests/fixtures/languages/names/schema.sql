@@ -41,3 +41,15 @@ CREATE TABLE "PrismaThing" (
     is_on boolean NOT NULL
 );
 CREATE TABLE prisma_owners (state text NOT NULL CHECK (state IN ('a', 'b')));
+CREATE TABLE tagged_orders (
+    state TEXT NOT NULL CHECK (state IN ('new', 'done')),
+    kind TEXT NOT NULL CHECK (kind IN ('a', 'b')),
+    size TEXT NOT NULL CHECK (size IN ('S', 'M')),
+    note TEXT NOT NULL
+);
+CREATE TABLE zod_orders (
+    state TEXT NOT NULL CHECK (state IN ('new', 'done')),
+    kind TEXT NOT NULL CHECK (kind IN ('a', 'b')),
+    size TEXT NOT NULL CHECK (size IN ('S', 'M')),
+    note TEXT NOT NULL
+);

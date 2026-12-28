@@ -11,7 +11,7 @@ use crate::amount::Amounts;
 use crate::bytes::Bytes;
 use crate::checks;
 use crate::code::{File, Language, Literal, Source, children, unescaped, values_of, whole_number};
-use crate::go_checks::{Body, Returns};
+use crate::go_checks::{self, Body, Returns};
 use crate::report::{Finding, Place, Unreadable};
 use crate::rule::Rule;
 use crate::rust::{Column, Definition, Holds, Reading, RustType};
@@ -55,6 +55,8 @@ struct Struct {
     place: Place,
     table: Option<String>,
     columns: Vec<Column>,
+    /// The fields with a rule in a tag, as types of their own.
+    ruled: Vec<(Column, Result<Reading, Unreadable>)>,
 }
 
 #[derive(Debug, Default)]
@@ -186,13 +188,7 @@ impl<'a> Package<'a> {
         let place = file.place(name);
         let name = file.text(name).to_owned();
         if ty.kind() == "struct_type" {
-            let (table, columns) = fields(file, imports, &name, ty);
-            return self.rows.push(Struct {
-                name,
-                place,
-                table,
-                columns,
-            });
+            return self.rows.push(fields(file, imports, (name, place), ty));
         }
         let text = file.text(ty);
         let base = match (basic(text), ty.kind()) {
@@ -308,6 +304,11 @@ impl<'a> Package<'a> {
             found.push(RustType::new(name.clone(), place.clone(), definition));
         }
         for row in &self.rows {
+            for (column, reading) in &row.ruled {
+                let definition = Definition::Given(reading.clone());
+                let place = column.place.clone();
+                found.push(RustType::new(column.field.clone(), place, definition));
+            }
             let method = self.bodies.get(&(row.name.clone(), "TableName".to_owned()));
             let table = row.table.clone().or_else(|| {
                 let text = method?.strip_prefix("{return\"")?.strip_suffix("\"}")?;
@@ -603,11 +604,11 @@ fn folder_of<'b>(imports: &'b Imports, package: &'b str) -> &'b str {
 fn fields(
     file: File<'_>,
     imports: &Imports,
-    owner: &str,
+    (owner, place): (String, Place),
     node: Node<'_>,
-) -> (Option<String>, Vec<Column>) {
+) -> Struct {
     let mut table = None;
-    let mut columns = Vec::new();
+    let (mut columns, mut ruled) = (Vec::new(), Vec::new());
     let lists = children(node).into_iter();
     let all = lists.flat_map(children);
     for field in all.filter(|node| node.kind() == "field_declaration") {
@@ -633,16 +634,39 @@ fn fields(
         }
         for name in field.children_by_field_name("name", &mut field.walk()) {
             let own = file.text(name);
-            columns.push(Column {
+            let mut column = Column {
                 field: format!("{owner}.{own}"),
                 name: explicit.unwrap_or(own).to_owned(),
                 is_explicit: explicit.is_some(),
                 place: file.place(name),
                 holds: holds(file, imports, ty),
-            });
+            };
+            // Without the name of a column, the struct can be the body of a request.
+            if let (Holds::Basic(base), true, true) = (
+                &column.holds,
+                column.is_explicit,
+                ty.kind() != "pointer_type",
+            ) {
+                let rules = ["validate", "binding"].map(|key| option(tag, key));
+                let rules: Vec<_> = rules.into_iter().flatten().collect();
+                if let Some(reading) = go_checks::tag(&rules, base, &column.place) {
+                    column.holds = Holds::Named {
+                        name: column.field.clone(),
+                        package: None,
+                    };
+                    ruled.push((column.clone(), reading));
+                }
+            }
+            columns.push(column);
         }
     }
-    (table, columns)
+    Struct {
+        name: owner,
+        place,
+        table,
+        columns,
+        ruled,
+    }
 }
 
 /// `db` is for sqlx, scany and pgx.

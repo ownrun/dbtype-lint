@@ -53,10 +53,12 @@ python3 -I - "$work/rust/src/main.rs" <<'PY'
 import json, re, sys
 code = open("rules.rs").read()
 calls = {}
-for ty, held in re.findall(r"^pub struct (\w+)\((\w+)\);", code, re.M):
+for ty in re.findall(r"^pub enum (\w+)", code, re.M):
+    calls[ty] = f'show("{ty}", TEXTS, |v| [{ty}::InReview, {ty}::First].iter().map(written).find(|one| one == v));'
+for ty, field, held in re.findall(r"^pub struct (\w+)(?:\(| \{\s*(\w+): )(\w+)", code, re.M):
     kind = "text" if held in ("String", "Length") else "number"
     nutype = re.search(rf"#\[nutype\([^\n]*\n+pub struct {ty}\(", code)
-    body = code.split(f"pub struct {ty}(")[1].split("\npub struct ")[0]
+    body = re.split(rf"pub struct {ty}\b", code)[1].split("\npub struct ")[0]
     makers = re.findall(r"pub fn (\w+)\((?:mut )?\w+: ([&\w]+)\) -> (\w+)", body) or [("try_from", "i32" if kind == "number" else "&str", "Result")]
     if "FromStr" in body:
         makers = [("from_str", "&str", "Result")]
@@ -68,7 +70,7 @@ for ty, held in re.findall(r"^pub struct (\w+)\((\w+)\);", code, re.M):
     if name == "try_from" and kind == "text":
         given = "v.to_string()"
     made = f"{ty}::{name}({given})" + {"Result": ".ok()?", "Option": "?", "Self": ""}[gives]
-    inner = "into_inner()" if nutype else "0.0" if held == "Length" else "0"
+    inner = "into_inner()" if nutype else "0.0" if held == "Length" else field or "0"
     calls[ty] = f'show("{ty}", {"TEXTS" if kind == "text" else "NUMBERS"}, |v| Some(({made}).{inner}.to_string()));'
 probes = [json.loads(line) for line in open("probes.txt")]
 texts = ", ".join('"' + "".join(f"\\u{{{ord(c):x}}}" for c in p) + '"' for p in probes if isinstance(p, str))
@@ -82,13 +84,76 @@ fn show<T: Copy + ToString>(name: &str, all: &[T], make: impl Fn(T) -> Option<St
     let answers: String = all.iter().map(|one| if made.contains(&one.to_string()) { '1' } else { '0' }).collect();
     println!("{name} {answers}{}", if std::mem::size_of::<T>() == 4 { "0".repeat(%d) } else { String::new() });
 }
+/// The text that `sqlx` sends to PostgreSQL.
+fn written<'q, T: sqlx::Encode<'q, sqlx::Postgres>>(value: &T) -> String {
+    let mut sent = sqlx::postgres::PgArgumentBuffer::default();
+    let _ = value.encode_by_ref(&mut sent).unwrap();
+    String::from_utf8(sent.to_vec()).unwrap()
+}
 fn main() {
 %s
 }
 """ % (texts, numbers, large, "\n".join(calls[ty] for ty in sorted(calls))))
 PY
-printf '[package]\nname = "rules"\nversion = "0.0.0"\nedition = "2024"\n[dependencies]\nregex = "1"\nnutype = { version = "0.6", features = ["regex"] }\n' > "$work/rust/Cargo.toml"
+printf '[package]\nname = "rules"\nversion = "0.0.0"\nedition = "2024"\n[dependencies]\nregex = "1"\nsqlx = { version = "0.8", default-features = false, features = ["derive", "postgres"] }\nnutype = { version = "0.6", features = ["regex"] }\n' > "$work/rust/Cargo.toml"
 cargo run --quiet --manifest-path "$work/rust/Cargo.toml" > rust.answers
+
+# The package `validator`, one field at a time.
+mkdir -p "$work/tags"
+cp tags.go "$work/tags/"
+cat > "$work/tags/main.go" <<'GO'
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"os"
+	"reflect"
+	"strings"
+
+	"github.com/go-playground/validator/v10"
+)
+
+func main() {
+	file, _ := os.Open(os.Args[1])
+	var probes []any
+	for lines := bufio.NewScanner(file); lines.Scan(); {
+		var probe any
+		if err := json.Unmarshal(lines.Bytes(), &probe); err != nil {
+			panic(err)
+		}
+		probes = append(probes, probe)
+	}
+	check := validator.New()
+	for _, field := range reflect.VisibleFields(reflect.TypeOf(Tags{})) {
+		rule := field.Tag.Get("validate") + field.Tag.Get("binding")
+		answers := ""
+		for _, probe := range probes {
+			number, isNumber := probe.(float64)
+			if isNumber != (field.Type.Kind() == reflect.Int32) {
+				continue
+			}
+			value := probe
+			if isNumber {
+				if value = int32(number); float64(int32(number)) != number {
+					answers += "0"
+					continue
+				}
+			}
+			if check.Var(value, rule) == nil {
+				answers += "1"
+			} else {
+				answers += "0"
+			}
+		}
+		fmt.Println("Tags."+field.Name, strings.TrimSpace(answers))
+	}
+}
+GO
+(cd "$work/tags" && go mod init tags && go get github.com/go-playground/validator/v10@v10.26.0) 2> "$work/tags.log" || { cat "$work/tags.log"; exit 1; }
+probes=$PWD/probes.txt
+(cd "$work/tags" && go run . "$probes") > tags.answers
 
 # `zod` and `typescript` come from the folder in NODE_PATH.
 cat > "$work/run.cjs" <<'JS'
@@ -126,6 +191,24 @@ for (const [, ty] of code.matchAll(/^export (?:type|class) (\w+)/gm)) {
 process.stdout.write(lines.join(""));
 JS
 node "$work/run.cjs" > typescript.answers
+
+# zod, one field at a time.
+cat > "$work/rows.cjs" <<'JS'
+const fs = require("node:fs");
+const ts = require("typescript");
+const { z } = require("zod");
+const code = fs.readFileSync("rows.ts", "utf8").replace(/^import .*$/m, "");
+const own = {};
+new Function("z", "exports", ts.transpile(code, { module: ts.ModuleKind.CommonJS }))(z, own);
+const { shape } = own.rowSchema;
+const probes = fs.readFileSync("probes.txt", "utf8").trim().split("\n").map((line) => JSON.parse(line));
+for (const [name, field] of Object.entries(shape)) {
+  const kind = ["amount", "partHalf"].includes(name) ? "number" : "string";
+  const answers = probes.filter((probe) => typeof probe === kind).map((probe) => (field.safeParse(probe).success ? 1 : 0));
+  console.log(`Row["${name}"] ${answers.join("")}`);
+}
+JS
+node "$work/rows.cjs" > rows.answers
 
 # The compiler lists the values of the types in `values.ts`, without `null`.
 cat > "$work/values.cjs" <<'JS'
