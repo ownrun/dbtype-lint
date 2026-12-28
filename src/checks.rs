@@ -504,7 +504,9 @@ mod tests {
 
     use anyhow::{Context as _, ensure};
 
+    use crate::amount::Amounts;
     use crate::code::Language;
+    use crate::rule::Rule;
     use crate::{Values, read_code};
 
     /// A line of `probes.txt`: a number, or a text as JSON writes it.
@@ -519,7 +521,11 @@ mod tests {
                 units.push(u16::from_str_radix(&code[..4], 16)?);
                 rest = &code[4..];
             } else if let Some(after) = rest.strip_prefix('\\') {
-                units.push(if after.starts_with('n') { 10 } else { 9 });
+                units.push(match after.as_bytes()[0] {
+                    b'n' => 10,
+                    b't' => 9,
+                    other => other.into(),
+                });
                 rest = &after[1..];
             } else {
                 units.push(u16::try_from(u32::from(c))?);
@@ -591,6 +597,44 @@ mod tests {
                         wrong.push(format!("{file} {name}: {probe:?} is {answer} in ASCII"));
                     }
                 }
+            }
+        }
+        ensure!(wrong.is_empty(), "{}", wrong.join("\n"));
+        Ok(())
+    }
+
+    /// The TypeScript compiler lists the values of these types, see `run.sh` there.
+    #[test]
+    fn values_are_read_as_the_compiler_does() -> anyhow::Result<()> {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/checks");
+        let read = |name: &str| std::fs::read_to_string(folder.join(name));
+        let files = [(Arc::from(Path::new("values.ts")), read("values.ts")?)];
+        let source = read_code(Language::TypeScript, &files);
+        ensure!(source.findings.is_empty(), "{:?}", source.findings);
+        let mut wrong = Vec::new();
+        for line in read("values.answers")?.lines() {
+            let (name, wanted) = line.split_once(' ').context("no values")?;
+            let ty = source.named(name).map_err(anyhow::Error::msg)?;
+            let reading = source.values(ty).ok();
+            let found = reading.filter(|reading| reading.unread.is_none());
+            let is_list = wanted != "other" && !name.starts_with("Not");
+            let Some(found) = found.filter(|_| is_list) else {
+                if is_list || source.values(ty).is_ok_and(|one| one.unread.is_none()) {
+                    wrong.push(format!("{name} is read: {}", !is_list));
+                }
+                continue;
+            };
+            let wanted: Vec<_> = wanted.split(' ').map(probe).collect::<Result<_, _>>()?;
+            let numbers = wanted.iter().filter_map(|one| one.as_ref().err());
+            let all = match &found.values {
+                Values::Number(_) => {
+                    Values::Number(Amounts::new(numbers.map(|number| (*number, *number))))
+                }
+                _ => Values::Text(Rule::listed(wanted.iter().flatten().cloned())),
+            };
+            let notes = all.differences(&found.values, "the linter");
+            if !notes.is_empty() {
+                wrong.push(format!("{name}: {notes:?}"));
             }
         }
         ensure!(wrong.is_empty(), "{}", wrong.join("\n"));

@@ -32,6 +32,10 @@ pub enum Shape {
     TypeOf(String),
     /// `X[number]`
     Elements(Box<Shape>),
+    /// `(typeof X)[number]['key']`
+    Each(String, String),
+    /// `${Scope}:read`, as texts and types
+    Template(Vec<Shape>),
     /// `keyof X`
     Keys(Box<Shape>),
     /// `X[keyof X]`
@@ -70,6 +74,8 @@ struct Constant {
     value: Value,
     /// `as const`
     is_fixed: bool,
+    /// `const X = 'new'`, without a type and not with `let`.
+    is_exact: bool,
 }
 
 /// What a type comes down to.
@@ -109,6 +115,8 @@ struct Row {
     columns: Vec<(Column, Shape)>,
 }
 
+/// A longer list is no list that somebody wrote down.
+const MOST_TEXTS: usize = 1000;
 const UNKNOWN: &str = "the linter does not know the type of this field";
 
 impl<'a> TypeScript<'a> {
@@ -305,16 +313,25 @@ impl<'a> TypeScript<'a> {
         self.sources.entry(own.clone()).or_default().push(source);
         let mut is_fixed = false;
         let mut inner = value;
-        while ["as_expression", "satisfies_expression"].contains(&inner.kind()) {
-            is_fixed |= file.text(inner).trim_end().ends_with("as const");
-            let Some(first) = inner.named_child(0) else {
-                break;
+        loop {
+            let next = match inner.kind() {
+                "as_expression" | "satisfies_expression" => inner.named_child(0),
+                "call_expression" if file.text(inner).starts_with("Object.freeze(") => {
+                    let list = part(inner, "arguments").map(children).unwrap_or_default();
+                    list.first().copied()
+                }
+                _ => None,
             };
-            inner = first;
+            is_fixed |= file.text(inner).trim_end().ends_with("as const");
+            match next {
+                Some(next) => inner = next,
+                None => break,
+            }
         }
         let constant = Constant {
             value: value_of(file, value),
             is_fixed,
+            is_exact: file.text(whole).starts_with("const") && part(node, "type").is_none(),
         };
         let found = self.constants.entry(own).or_default();
         found.push((Arc::clone(file.path), constant));
@@ -503,7 +520,45 @@ impl<'a> TypeScript<'a> {
                     listed(members.collect())
                 }
             },
-            Shape::TypeOf(_) => Found::Unknown,
+            Shape::TypeOf(name) => match Self::one(&self.constants, name, path) {
+                Some((path, constant)) if constant.is_exact => {
+                    let literal = self.literal(&constant.value, path, depth + 1);
+                    listed(literal.map(|literal| BTreeSet::from([literal])))
+                }
+                _ => Found::Unknown,
+            },
+            Shape::Template(parts) => {
+                let mut all = vec![String::new()];
+                for part in parts {
+                    let Found::Values(values) = next(part) else {
+                        return Found::Unknown;
+                    };
+                    let longer = all.iter().flat_map(|start| {
+                        values.iter().map(move |value| match value {
+                            Literal::Text(text) => format!("{start}{text}"),
+                            Literal::Number(number) => format!("{start}{number}"),
+                        })
+                    });
+                    all = longer.take(MOST_TEXTS + 1).collect();
+                }
+                if all.len() > MOST_TEXTS {
+                    return Found::Unknown;
+                }
+                Found::Values(all.into_iter().map(Literal::Text).collect())
+            }
+            Shape::Each(name, key) => match Self::one(&self.constants, name, path) {
+                Some((path, constant)) if constant.is_fixed => {
+                    let Value::List(items) = &constant.value else {
+                        return Found::Unknown;
+                    };
+                    let values = items.iter().map(|item| {
+                        let (_, value) = object(item)?.iter().find(|(own, _)| own == key)?;
+                        self.literal(value, path, depth + 1)
+                    });
+                    listed(values.collect())
+                }
+                _ => Found::Unknown,
+            },
             Shape::Field(owner, name) => {
                 let rows = || self.rows.iter().filter(|row| row.name == *owner);
                 let near = rows().find(|row| row.place.path == *path);
@@ -902,6 +957,17 @@ fn shape_of(file: File<'_>, node: Node<'_>) -> Shape {
                 _ => Shape::Unknown,
             },
         },
+        "template_literal_type" => {
+            let parts = inner.into_iter().map(|part| match part.kind() {
+                "template_type" => children(part)
+                    .first()
+                    .map_or(Shape::Unknown, |ty| shape_of(file, *ty)),
+                // A text, or an escape such as `\n`.
+                _ => unescaped(file.text(part))
+                    .map_or(Shape::Unknown, |text| Shape::Literal(Literal::Text(text))),
+            });
+            Shape::Template(parts.collect())
+        }
         "predefined_type" => match text {
             "string" => Shape::Plain(texts()),
             "number" => Shape::Plain(numbers()),
@@ -937,6 +1003,10 @@ fn shape_of(file: File<'_>, node: Node<'_>) -> Shape {
                 let index_text = file.text(*index);
                 match (&of, shape_of(file, *index)) {
                     _ if index_text == "number" => Shape::Elements(Box::new(of)),
+                    (Shape::Elements(list), Shape::Literal(Literal::Text(key))) => match &**list {
+                        Shape::TypeOf(list) => Shape::Each(list.clone(), key),
+                        _ => Shape::Unknown,
+                    },
                     (Shape::Name(owner), Shape::Literal(Literal::Text(name))) => {
                         Shape::Field(owner.clone(), name)
                     }

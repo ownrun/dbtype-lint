@@ -83,3 +83,22 @@ for (const [, ty] of code.matchAll(/^export (?:type|class) (\w+)/gm)) {
 process.stdout.write(lines.join(""));
 JS
 node "$work/run.cjs" > typescript.answers
+
+# The compiler lists the values of the types in `values.ts`, without `null`.
+cat > "$work/values.cjs" <<'JS'
+const ts = require("typescript");
+const paths = { zod: [require.resolve("zod").replace(/\.c?js$/, ".d.ts")] };
+const program = ts.createProgram(["values.ts"], { noEmit: true, strict: true, types: [], paths });
+const checker = program.getTypeChecker();
+const visit = (node) => {
+  if (ts.isEnumDeclaration(node) || (ts.isTypeAliasDeclaration(node) && !node.typeParameters)) {
+    const type = checker.getNonNullableType(checker.getTypeAtLocation(node.name));
+    const all = type.isUnion() ? type.types : [type];
+    const isList = all.every((one) => one.isStringLiteral() || one.isNumberLiteral());
+    console.log(node.name.text, isList ? all.map((one) => JSON.stringify(one.value).replace(/ /g, "\\u0020")).join(" ") : "other");
+  }
+  ts.forEachChild(node, visit);
+};
+visit(program.getSourceFile("values.ts"));
+JS
+node "$work/values.cjs" > values.answers
