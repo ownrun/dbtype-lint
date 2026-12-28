@@ -439,21 +439,21 @@ fn demos_print_what_their_files_say() -> anyhow::Result<()> {
     let folders = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/examples"))?
         .map(|entry| Ok(entry?.path()))
         .collect::<anyhow::Result<Vec<_>>>()?;
-    // The others are public projects, for examples/check.sh.
+    // The others are public projects, which only CI downloads.
     let folders: Vec<_> = folders
         .into_iter()
         .filter(|path| path.join("output.txt").exists())
         .collect();
     assert_eq!(folders.len(), 4);
+    // The scripts run the installed linter. Here that is this one.
+    let own = Path::new(env!("CARGO_BIN_EXE_dbtype-lint")).with_file_name("");
+    let others = std::env::var_os("PATH").unwrap_or_default();
+    let path = std::env::join_paths(std::iter::once(own).chain(std::env::split_paths(&others)))?;
     for folder in folders {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_dbtype-lint"));
-        command
-            .current_dir(&folder)
-            .args(["--sql", "schema.sql", "--rust", "src", "--verbose"]);
-        if folder.join("known.txt").exists() {
-            command.args(["--known", "known.txt"]);
-        }
-        let output = String::from_utf8(command.output()?.stdout)?;
+        let output = Command::new(folder.join("run.sh"))
+            .env("PATH", &path)
+            .output()?;
+        let output = String::from_utf8(output.stdout)?;
         let expected = std::fs::read_to_string(folder.join("output.txt"))?;
         assert_eq!(output, expected, "{}", folder.display());
     }

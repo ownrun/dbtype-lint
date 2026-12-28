@@ -1,34 +1,33 @@
 # Examples
 
+Each folder has a `run.sh`. It runs the installed linter and builds nothing:
+
+```sh
+cargo install --locked --git https://github.com/ownrun/dbtype-lint
+examples/demo-columns/run.sh
+```
+
+Each example has something to find, so the exit code is 1.
+
 ## Demos
 
 Each `demo` folder is a small project with one or two differences to find. `output.txt` is what the
-linter prints, and a test keeps it up to date. Run one from its folder:
-
-```sh
-cd examples/demo-columns
-dbtype-lint --sql schema.sql --rust src --verbose
-```
+linter prints, and a test keeps it up to date.
 
 | Folder | Shows |
 | --- | --- |
 | [demo-types](demo-types) | SQL types and Rust types with the same name: a pattern, a length and an enum |
 | [demo-columns](demo-columns) | Columns with a `CHECK`, compared with the type of the struct field |
 | [demo-numbers](demo-numbers) | Whole numbers and bytes |
-| [demo-links](demo-links) | A struct that holds plain texts, so `known.txt` names the types. Add `--known known.txt` |
+| [demo-links](demo-links) | A struct that holds plain texts, so `known.txt` names the types. |
 
 ## Public projects
 
-The other folders are for whole public projects, each at a fixed commit. `result.txt` is the result,
-and CI checks that it stays the same. A change in the linter that breaks real code shows up here.
+The other folders are for public projects. Their `run.sh` first downloads the code at a fixed commit
+to the folder `code`, only the parts that the linter reads, and never runs it. It needs Git 2.49.
 
-```sh
-examples/check.sh          # all of them
-examples/check.sh scryer   # only one
-```
-
-The script downloads only the files that it reads, to `target/examples`. It never builds or runs
-their code. Nothing of it is copied into this repository.
+`result.txt` has the result without the lines of code, and CI checks that it stays the same. A change
+in the linter that breaks real code shows up here.
 
 | Project | Result |
 | --- | --- |
@@ -41,6 +40,6 @@ Both differences are harmless. They show what the linter finds, and are no bug r
 
 It has to be public, and its tables have to be in files as they are now. Add a folder with:
 
-- `project.sh`: the repository, the commit, and the paths for `--sql` and `--rust`.
+- `run.sh`: download the code at a fixed commit, and run the linter.
 - `known.txt`, if it needs one: the file for `--known`.
-- `result.txt`: run the script, read the result, and copy it from `target/examples`.
+- `result.txt`: the lines of the output that CI compares. Add the folder to `ci.yml` too.
