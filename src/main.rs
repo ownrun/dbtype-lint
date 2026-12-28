@@ -21,7 +21,8 @@ struct Arguments {
 
     /// A file with columns that may go without a type or a comparison for now, one on each line, such as
     /// `shop.orders.note`. Lines that are not needed anymore are errors. With a type, such as
-    /// `shop.orders.status = OrderStatus`, the column is compared with that type.
+    /// `shop.orders.status = OrderStatus`, the column is compared with that type. It can be an SQL
+    /// type instead of a column.
     #[arg(long)]
     known: Option<PathBuf>,
 

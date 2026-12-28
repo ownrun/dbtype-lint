@@ -1,0 +1,14 @@
+migration_items.checksum_source
+migration_items.checksum_target
+migration_items.error_message
+migration_items.source_path
+migration_items.target_path
+migration_jobs.error_summary
+source_connections.name
+source_connections.url
+# These fields hold plain texts.
+source_connections.auth_type = AuthType
+migration_jobs.status = MigrationJobStatus
+migration_jobs.job_type = MigrationJobType
+migration_items.item_type = MigrationItemType
+migration_items.status = MigrationItemStatus

@@ -410,10 +410,12 @@ impl Crate {
             Definition::Struct(item) => item,
             Definition::Enum(item) if is_numbered(item) => return self.numbered(ty, item),
             Definition::Enum(item) => {
-                let texts = self
-                    .function(&(ty.name.clone(), "as_str".to_owned()), &ty.path)
-                    .and_then(texts_of_variants);
-                let rule = enum_rule(&ty.path, item, texts.as_ref())?;
+                let texts = |name: &str| {
+                    self.function(&(ty.name.clone(), name.to_owned()), &ty.path)
+                        .and_then(texts_of_variants)
+                };
+                let (as_str, display) = (texts("as_str"), texts("Display::fmt"));
+                let rule = enum_rule(&ty.path, item, as_str.as_ref(), display.as_ref())?;
                 return Ok(Reading::exact(Values::Text(rule)));
             }
         };
@@ -788,7 +790,7 @@ fn matched_numbers(function: &Function) -> Option<BTreeSet<i128>> {
     numbers.collect()
 }
 
-/// `as_str` with one text for each variant.
+/// `as_str` or `Display::fmt` with one text for each variant.
 fn texts_of_variants(function: &Function) -> Option<BTreeMap<String, String>> {
     let [Stmt::Expr(Expr::Match(test), None)] = &function.block.stmts[..] else {
         return None;
@@ -801,15 +803,27 @@ fn texts_of_variants(function: &Function) -> Option<BTreeMap<String, String>> {
             Pat::Path(path) if arm.guard.is_none() => last_segment(&path.path),
             _ => return None,
         };
-        match &*arm.body {
-            Expr::Lit(value) => match &value.lit {
-                Lit::Str(text) => Some((name, text.value())),
-                _ => None,
-            },
-            _ => None,
-        }
+        written_text(&arm.body).map(|text| (name, text))
     });
     texts.collect()
+}
+
+/// The text of `"ready"`, `write!(f, "ready")` or `f.write_str("ready")`.
+fn written_text(body: &Expr) -> Option<String> {
+    match body {
+        Expr::Lit(value) => match &value.lit {
+            Lit::Str(text) => Some(text.value()),
+            _ => None,
+        },
+        Expr::Macro(call) if call.mac.path.is_ident("write") => {
+            let parts = Punctuated::<Expr, Token![,]>::parse_terminated;
+            let parts = call.mac.parse_body_with(parts).ok()?;
+            let text = written_text(parts.iter().nth(1).filter(|_| parts.len() == 2)?)?;
+            (!text.contains(['{', '}'])).then_some(text)
+        }
+        Expr::MethodCall(call) if call.method == "write_str" => written_text(call.args.first()?),
+        _ => None,
+    }
 }
 
 /// Every token, also inside of brackets.
@@ -1112,11 +1126,13 @@ fn used_variants(item: &ItemEnum) -> impl Iterator<Item = &syn::Variant> {
 }
 
 /// The texts of an enum. `sqlx` and Diesel write to the database, so they decide. Without them,
-/// `as_str`, `strum` and `serde` must agree, and `serde` alone only shows what JSON gets.
+/// `as_str`, `strum` and `serde` must agree, and `serde` alone only shows what JSON gets. `Display`
+/// can be for people, so it only counts next to a `serde` that agrees.
 fn enum_rule(
     path: &FilePath,
     item: &ItemEnum,
     texts: Option<&BTreeMap<String, String>>,
+    display: Option<&BTreeMap<String, String>>,
 ) -> Result<Rule, Unreadable> {
     let refuse = |(span, what): (Span, String)| Unreadable {
         what,
@@ -1133,17 +1149,21 @@ fn enum_rule(
             .map(|naming| Ok((naming.library, naming.words(item).map_err(refuse)?)))
             .collect::<Result<Vec<_>, Unreadable>>()
     };
+    let written = |name: &'static str, texts: &BTreeMap<String, String>| {
+        let words = used_variants(item).map(|variant| {
+            let what = format!("{name} has no text for this variant");
+            let text = texts.get(&variant.ident.to_string()).cloned();
+            text.ok_or_else(|| refuse((variant.span(), what)))
+        });
+        Ok((name, words.collect::<Result<Vec<_>, _>>()?))
+    };
     let mut sources = named(true)?;
     if sources.is_empty() {
-        if let Some(texts) = texts {
-            let words = used_variants(item).map(|variant| {
-                let what = "as_str has no text for this variant".to_owned();
-                let text = texts.get(&variant.ident.to_string()).cloned();
-                text.ok_or_else(|| refuse((variant.span(), what)))
-            });
-            sources.push(("as_str", words.collect::<Result<_, _>>()?));
-        }
+        sources.extend(texts.map(|texts| written("as_str", texts)).transpose()?);
         sources.extend(named(false)?);
+        if let (Some(texts), [("serde", _)]) = (display, &sources[..]) {
+            sources.push(written("Display", texts)?);
+        }
     }
     let (library, words) = match &sources[..] {
         [] => {

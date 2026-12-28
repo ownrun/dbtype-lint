@@ -145,7 +145,7 @@ fn files(path: &Path, extension: &str) -> anyhow::Result<Vec<PathBuf>> {
 
 /// Compare the types and tables below `sql` with the crates, folders or files in `rust`. The file
 /// `known` lists columns that may go without a type, or without a comparison, for now. It can also
-/// name the type of a column: `users.status = Status`.
+/// name the Rust type of a column or of an SQL type: `users.status = Status`.
 pub fn check(sql: &[PathBuf], rust: &[PathBuf], known: Option<&Path>) -> anyhow::Result<Report> {
     let mut sources = BTreeMap::new();
     let mut load = |paths: Vec<PathBuf>| {
@@ -182,13 +182,6 @@ pub fn check(sql: &[PathBuf], rust: &[PathBuf], known: Option<&Path>) -> anyhow:
     source.expand_macros();
 
     let mut findings = [&schema.findings[..], &source.findings[..]].concat();
-    let mut pairs = Pairs::default();
-    schema
-        .items
-        .iter()
-        .filter(|(_, item)| item.is_type)
-        .for_each(|(name, item)| pairs.compare(&schema, &source, name, item));
-    findings.append(&mut pairs.findings);
     let mut unnamed = unnamed(&schema);
     let mut lines = Vec::new();
     if let Some(path) = known {
@@ -197,10 +190,18 @@ pub fn check(sql: &[PathBuf], rust: &[PathBuf], known: Option<&Path>) -> anyhow:
         lines = known_lines(path, &text);
         sources.insert(path.to_owned(), text);
     }
-    // These columns are not known. What their lines find has to be fixed.
-    let (links, kept): (Vec<_>, Vec<_>) = lines
-        .into_iter()
-        .partition(|line| line.ty.is_some() && unnamed.contains_key(&line.column));
+    // These columns and types are not known. What their lines find has to be fixed.
+    let is_type = |name: &str| schema.items.get(name).is_some_and(|item| item.is_type);
+    let (links, kept): (Vec<_>, Vec<_>) = lines.into_iter().partition(|line| {
+        line.ty.is_some() && (unnamed.contains_key(&line.column) || is_type(&line.column))
+    });
+    let mut pairs = Pairs::default();
+    schema
+        .items
+        .iter()
+        .filter(|(name, item)| item.is_type && links.iter().all(|line| line.column != **name))
+        .for_each(|(name, item)| pairs.compare(&schema, &source, name, item));
+    findings.append(&mut pairs.findings);
     links
         .iter()
         .for_each(|line| pairs.compare_link(&schema, &source, line));
@@ -312,11 +313,7 @@ impl Pairs {
         ty: &rust::RustType,
         reading: rust::Reading,
     ) {
-        let label = if item.is_type {
-            "the SQL type"
-        } else {
-            "the SQL column"
-        };
+        let label = label(item);
         let differ = |notes: Vec<String>| Finding {
             kind: Kind::Differ,
             title: format!("{name} and {} accept different values", ty.name),
@@ -414,7 +411,7 @@ impl Pairs {
         self.compare_held(schema, source, (name, item), ty, places().collect())
     }
 
-    /// Compare a column with the type that its line in the list names.
+    /// Compare a column or an SQL type with the Rust type that its line in the list names.
     fn compare_link(&mut self, schema: &sql::Schema, source: &rust::Crate, line: &KnownLine) {
         let name = &line.column;
         let (Some(item), Some(ty)) = (schema.items.get(name), &line.ty) else {
@@ -452,7 +449,7 @@ impl Pairs {
                 let mut finding = not_checked(unread, err);
                 finding
                     .places
-                    .push((item.place.clone(), "the SQL column".to_owned()));
+                    .push((item.place.clone(), label(item).to_owned()));
                 finding.places.extend(places);
                 return Some(finding);
             }
@@ -481,8 +478,16 @@ impl Pairs {
     }
 }
 
+const fn label(item: &sql::Item) -> &'static str {
+    if item.is_type {
+        "the SQL type"
+    } else {
+        "the SQL column"
+    }
+}
+
 fn refused(name: &str, item: &sql::Item, why: &str, places: Vec<(Place, String)>) -> Finding {
-    let place = (item.place.clone(), "the SQL column".to_owned());
+    let place = (item.place.clone(), label(item).to_owned());
     Finding {
         kind: Kind::NotChecked,
         title: format!("cannot compare {name}: {why}"),
@@ -575,6 +580,7 @@ fn is_plain_list(schema: &sql::Schema, item: &sql::Item) -> bool {
 
 /// A line of the list: `app.users.note`, or with its type `app.users.status = Status`.
 struct KnownLine {
+    /// Or an SQL type, if the line names a Rust type.
     column: String,
     ty: Option<String>,
     place: Place,

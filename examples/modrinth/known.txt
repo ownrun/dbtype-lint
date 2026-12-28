@@ -1,0 +1,24 @@
+instance_server_pack_state.version_id
+instance_server_projection_entries.position
+instance_server_projection_entries.server_id
+instance_servers.id
+instance_servers.position
+instance_sync_checkpoints.expected_sha1
+instance_sync_checkpoints.link_mode
+instance_sync_checkpoints.source_revision
+instance_sync_checkpoints.status
+instance_sync_checkpoints.variant
+instance_sync_preferences.enabled
+sync_feature_settings.feature
+sync_feature_settings.globally_enabled
+sync_feature_settings.new_instance_default
+synced_hotbar_state.revision
+synced_hotbar_state.schema_version
+synced_hotbar_state.singleton
+synced_server_state.revision
+synced_server_state.singleton
+synced_servers.id
+synced_servers.position
+instance_servers.source = ServerSource
+# The code turns these into text itself.
+instance_server_projection_entries.owner = ProjectionOwner

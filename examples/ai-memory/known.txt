@@ -1,0 +1,3 @@
+sessions_new.cwd
+# The migration builds the table under this name and renames it to sessions.
+sessions_new.agent_kind = AgentKind

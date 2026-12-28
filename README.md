@@ -42,7 +42,7 @@ The exit code is 1 if there is a finding. Add `--verbose` to see the pairs that 
 After `actions/checkout`, on a runner with Rust, such as `ubuntu-latest`:
 
 ```yaml
-- uses: ownrun/dbtype-lint@v0.4.0
+- uses: ownrun/dbtype-lint@v0.5.0
   with:
     sql: db/types.sql
     rust: shop
@@ -70,7 +70,7 @@ accepting it.
 ## Types match by name
 
 `order_code` in SQL and `OrderCode` in Rust are a pair. The schema, underscores and capitals do
-not count.
+not count. If the names differ, [name the type](#name-the-type-of-a-column).
 
 | Finding | Meaning |
 | --- | --- |
@@ -164,6 +164,7 @@ differ: emails.reason and EmailReason accept different values
 - The name is the one in Rust, without a path. If no type or several types have it, the column is
   `not checked`.
 - Such a column has to be compared. The file does not accept it if it differs or is `not checked`.
+- An SQL type whose Rust type has another name gets a line too: `sort_type_enum = SortType`.
 
 ### Lengths
 
@@ -179,8 +180,9 @@ without a `CHECK`, is not compared.
 - **Rust enums:** the texts come from `sqlx` or
   [diesel-derive-enum](https://docs.rs/diesel-derive-enum), also inside of `cfg_attr`. Without them,
   `as_str`, `strum` and `serde` have to agree. `serde` alone is `not checked`, because it shows what
-  JSON gets and not what the database gets. An enum with `#[repr(i16)]` and a number for each variant
-  is read as numbers, if its `TryFrom` accepts the same ones.
+  JSON gets and not what the database gets, unless `Display` writes the same texts. An enum with
+  `#[repr(i16)]` and a number for each variant is read as numbers, if its `TryFrom` accepts the same
+  ones.
 - **Rust newtypes:** [nutype](https://docs.rs/nutype), and types around a text, a whole number, bytes
   or another newtype. The linter reads every public function that makes the type. The checks have to
   be steps such as `if ... { return Err(...) }` or `ensure!(...)` over the length, the characters,
