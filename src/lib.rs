@@ -9,6 +9,7 @@ pub mod code;
 pub mod database;
 pub mod go;
 mod go_checks;
+mod java;
 pub mod migrations;
 mod order;
 pub mod pattern;
@@ -342,6 +343,7 @@ fn read(
         Language::Rust => |path| Language::Rust.skips(path),
         Language::Go => |path| Language::Go.skips(path),
         Language::TypeScript => |path| Language::TypeScript.skips(path),
+        Language::Java | Language::Kotlin => |path| Language::Java.skips(path),
     };
     let mut all = Vec::new();
     for path in code {
@@ -409,6 +411,11 @@ fn read_code(language: Language, files: &[(Arc<Path>, String)]) -> rust::Crate {
             });
             (source.types, source.findings) = typescript.finish();
             source.types.extend(prisma.finish());
+        }
+        Language::Java | Language::Kotlin => {
+            let mut java = java::Java::default();
+            files.for_each(|(path, text)| java.read(path, text));
+            (source.types, source.findings) = java.finish();
         }
     }
     source
@@ -481,7 +488,7 @@ impl Pairs {
         let partners: Vec<_> = source
             .types
             .iter()
-            .filter(|ty| !ty.is_row() && plain(&ty.name) == plain(name))
+            .filter(|ty| !ty.is_row() && ty.is_called(name))
             .collect();
         if partners.is_empty() && !schema.is_known(item) {
             return;
@@ -499,7 +506,7 @@ impl Pairs {
         }
         partners.into_iter().for_each(|ty| {
             let title = format!("cannot read the rule of the {} type {}", self.code, ty.name);
-            match source.values(ty) {
+            match source.values_beside(ty, &sql_values) {
                 Ok(reading) => {
                     let reading = without_line_end(schema, item, reading, self.code);
                     self.compare_pair((name, item), &sql_values, ty, reading);
@@ -548,7 +555,7 @@ impl Pairs {
                 .differences(&rust, self.code);
             if !notes.is_empty() {
                 let what = match self.code {
-                    "TypeScript" => "an emoji twice",
+                    "TypeScript" | "Java" | "Kotlin" => "an emoji twice",
                     _ => "bytes",
                 };
                 let code = self.code;
@@ -681,7 +688,7 @@ impl Pairs {
             }
         };
         let unread = format!("cannot compare {name}: cannot read the rule of {}", ty.name);
-        let mut reading = match source.values(ty) {
+        let mut reading = match source.values_beside(ty, &sql_values) {
             Ok(reading) => reading,
             Err(err) => {
                 let mut finding = not_checked(unread, err);

@@ -1,0 +1,4 @@
+left out: page_component: a rule over type, monitor_id (code/packages/db/drizzle/0098_page_component_public.sql:20)
+left out: page_component: a rule over type, public (code/packages/db/drizzle/0098_page_component_public.sql:21)
+left out: page_subscriber: a rule over email, channel_type, webhook_url, slack_channel_id (code/packages/db/drizzle/0078_yellow_thor_girl.sql:19)
+0 match, 0 partly, 0 differ, 0 missing, 297 unnamed, 0 not checked, 3 left out

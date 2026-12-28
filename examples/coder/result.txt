@@ -1,0 +1,184 @@
+match: agent_key_scope_enum and AgentKeyScopeEnum
+match: ai_model_price_source and AIModelPriceSource
+match: ai_model_price_source and AIModelPriceSource
+match: ai_provider_type and AIProviderType
+match: ai_provider_type and AIProviderType
+match: ai_seat_usage_reason and AISeatUsageReason
+match: aibridge_interception_error_type and AIBridgeInterceptionErrorType
+match: aibridge_interception_organization_source and AIBridgeInterceptionOrganizationSource
+match: aibridge_interception_organization_source and AIBridgeInterceptionOrganizationSource
+match: api_key_scope and APIKeyScope
+match: app_sharing_level and AppSharingLevel
+match: audit_action and AuditAction
+match: audit_action and AuditAction
+match: automatic_updates and AutomaticUpdates
+match: automatic_updates and AutomaticUpdates
+match: build_reason and BuildReason
+match: chat_automation_event_delivery and ChatAutomationEventDelivery
+match: chat_automation_inbox_kind and ChatAutomationInboxKind
+match: chat_automation_kind and ChatAutomationKind
+match: chat_automation_kind and ChatAutomationKind
+match: chat_automation_run_outcome and ChatAutomationRunOutcome
+match: chat_automation_run_outcome and ChatAutomationRunOutcome
+match: chat_automation_subscription_state and ChatAutomationSubscriptionState
+match: chat_automation_target_mode and ChatAutomationTargetMode
+match: chat_automation_target_mode and ChatAutomationTargetMode
+match: chat_busy_behavior and ChatBusyBehavior
+match: chat_busy_behavior and ChatBusyBehavior
+match: chat_client_type and ChatClientType
+match: chat_client_type and ChatClientType
+match: chat_message_role and ChatMessageRole
+match: chat_message_role and ChatMessageRole
+match: chat_message_search_tsv_config and ChatMessageSearchTsvConfig
+match: chat_message_visibility and ChatMessageVisibility
+match: chat_mode and ChatMode
+match: chat_plan_mode and ChatPlanMode
+match: chat_plan_mode and ChatPlanMode
+match: chat_reasoning_effort and ChatReasoningEffort
+match: chat_status and ChatStatus
+match: chat_status and ChatStatus
+match: chat_title_source and ChatTitleSource
+match: chat_title_source and ChatTitleSource
+match: connection_log_method and ConnectionLogMethod
+match: connection_log_method and ConnectionLogMethod
+match: connection_status and ConnectionStatus
+match: cors_behavior and CorsBehavior
+match: cors_behavior and CORSBehavior
+match: credential_kind and CredentialKind
+match: crypto_key_feature and CryptoKeyFeature
+match: crypto_key_feature and CryptoKeyFeature
+match: display_app and DisplayApp
+match: display_app and DisplayApp
+match: group_source and GroupSource
+match: group_source and GroupSource
+match: inbox_notification_read_status and InboxNotificationReadStatus
+match: log_level and LogLevel
+match: log_level and LogLevel
+match: log_source and LogSource
+match: log_source and LogSource
+match: login_type and LoginType
+match: notification_message_status and NotificationMessageStatus
+match: notification_method and NotificationMethod
+match: notification_template_kind and NotificationTemplateKind
+match: parameter_destination_scheme and ParameterDestinationScheme
+match: parameter_form_type and ParameterFormType
+match: parameter_form_type and ParameterFormType
+match: parameter_scope and ParameterScope
+match: parameter_source_scheme and ParameterSourceScheme
+match: parameter_type_system and ParameterTypeSystem
+match: port_share_protocol and PortShareProtocol
+match: prebuild_status and PrebuildStatus
+match: provisioner_daemon_status and ProvisionerDaemonStatus
+match: provisioner_daemon_status and ProvisionerDaemonStatus
+match: provisioner_job_status and ProvisionerJobStatus
+match: provisioner_job_status and ProvisionerJobStatus
+match: provisioner_job_timing_stage and ProvisionerJobTimingStage
+match: provisioner_job_type and ProvisionerJobType
+match: provisioner_job_type and ProvisionerJobType
+match: provisioner_storage_method and ProvisionerStorageMethod
+match: provisioner_storage_method and ProvisionerStorageMethod
+match: provisioner_type and ProvisionerType
+match: provisioner_type and ProvisionerType
+match: resource_type and ResourceType
+match: resource_type and ResourceType
+match: shareable_workspace_owners and ShareableWorkspaceOwners
+match: shareable_workspace_owners and ShareableWorkspaceOwners
+match: startup_script_behavior and StartupScriptBehavior
+match: tailnet_status and TailnetStatus
+match: user_status and UserStatus
+match: user_status and UserStatus
+match: workspace_agent_context_body_kind and WorkspaceAgentContextBodyKind
+match: workspace_agent_context_resource_status and WorkspaceAgentContextResourceStatus
+match: workspace_agent_lifecycle_state and WorkspaceAgentLifecycleState
+match: workspace_agent_monitor_state and WorkspaceAgentMonitorState
+match: workspace_agent_script_timing_stage and WorkspaceAgentScriptTimingStage
+match: workspace_agent_script_timing_status and WorkspaceAgentScriptTimingStatus
+match: workspace_agent_subsystem and WorkspaceAgentSubsystem
+match: workspace_app_health and WorkspaceAppHealth
+match: workspace_app_health and WorkspaceAppHealth
+match: workspace_app_open_in and WorkspaceAppOpenIn
+match: workspace_app_status_state and WorkspaceAppStatusState
+match: workspace_app_status_state and WorkspaceAppStatusState
+match: workspace_build_deadline_reason and WorkspaceBuildDeadlineReason
+match: workspace_build_deadline_reason and WorkspaceBuildDeadlineReason
+match: workspace_secret_source and WorkspaceSecretSource
+match: workspace_transition and WorkspaceTransition
+match: workspace_transition and WorkspaceTransition
+left out: aibridge_interceptions: a rule over organization_id, organization_source (code/coderd/database/dump.sql:2078)
+left out: chat_automation_event_inbox: a rule over kind, event_id, occurred_at, data (code/coderd/database/dump.sql:2327)
+left out: chat_automation_mcp_subscriptions: a rule over delivery, next_poll_at (code/coderd/database/dump.sql:2362)
+left out: chat_automation_mcp_subscriptions: a rule over delivery, state, renew_at (code/coderd/database/dump.sql:2363)
+left out: chat_automations: a rule over last_run_at, last_run_outcome (code/coderd/database/dump.sql:2417)
+left out: chat_automations: a rule over target_mode, project_id (code/coderd/database/dump.sql:2419)
+left out: chat_automations: a rule over kind, schedule_cron, schedule_time_zone (code/coderd/database/dump.sql:2420)
+left out: chat_automations: a rule over target_mode, target_chat_id, new_chat_model_config_id (code/coderd/database/dump.sql:2421)
+left out: chat_model_configs: a rule over deleted, ai_provider_id (code/coderd/database/dump.sql:2650)
+left out: chat_projects: a rule over default_template_version_preset_id, default_parameters (code/coderd/database/dump.sql:2739)
+left out: chat_user_model_overrides: a rule over mode, model_config_id (code/coderd/database/dump.sql:2831)
+left out: chats: a rule over parent_chat_id, root_chat_id, user_acl, group_acl (code/coderd/database/dump.sql:2884)
+left out: chats: a rule over archived, pin_order (code/coderd/database/dump.sql:2887)
+left out: chats: a rule over parent_chat_id, pin_order (code/coderd/database/dump.sql:2888)
+left out: users: a rule over hashed_one_time_passcode, one_time_passcode_expires_at (code/coderd/database/dump.sql:2938)
+left out: users: a rule over email, is_service_account (code/coderd/database/dump.sql:2940)
+left out: users: a rule over login_type, is_service_account (code/coderd/database/dump.sql:2941)
+left out: skills: a rule over organization_id, group_acl, user_acl (code/coderd/database/dump.sql:3809)
+left out: skills: a rule over project_id, action (code/coderd/database/dump.sql:3810)
+left out: skills: a rule over project_id, display_name (code/coderd/database/dump.sql:3814)
+left out: skills: a rule over user_id, organization_id, project_id (code/coderd/database/dump.sql:3818)
+left out: usage_events: a rule over event_type, created_at (code/coderd/database/dump.sql:4210)
+left out: user_secrets: a rule over env_name, file_path, enabled (code/coderd/database/dump.sql:4311)
+left out: workspace_build_orchestrations: a rule over child_template_version_id, child_template_version_preset_id (code/coderd/database/dump.sql:4728)
+left out: workspace_build_orchestrations: a rule over child_build_id, status (code/coderd/database/dump.sql:4729)
+left out: workspace_build_orchestrations: a rule over next_retry_after, status (code/coderd/database/dump.sql:4730)
+left out: workspace_builds: a rule over deadline, max_deadline (code/coderd/database/dump.sql:4778)
+left out: workspace_builds: a rule over deadline_reason, deadline_changed_at, deadline_changed_by, deadline_sources (code/coderd/database/dump.sql:4779)
+left out: workspace_secrets: a rule over env_name, file_path (code/coderd/database/dump.sql:5031)
+left out: workspace_secrets: a rule over value, cleared_at (code/coderd/database/dump.sql:5032)
+left out: api_keys.allow_list: a rule about a list (code/coderd/database/dump.sql:2209)
+left out: chat_model_configs.group_acl: a rule about this kind of value (code/coderd/database/dump.sql:2653)
+left out: chat_model_configs.user_acl: a rule about this kind of value (code/coderd/database/dump.sql:2654)
+left out: chat_projects.group_acl: a rule about this kind of value (code/coderd/database/dump.sql:2741)
+left out: chat_projects.user_acl: a rule about this kind of value (code/coderd/database/dump.sql:2745)
+left out: chat_usage_limit_config.singleton: a rule about this kind of value (code/coderd/database/dump.sql:2809)
+left out: chats.group_acl: a rule about this kind of value (code/coderd/database/dump.sql:2885)
+left out: chats.user_acl: a rule about this kind of value (code/coderd/database/dump.sql:2886)
+left out: custom_roles.organization_id: a rule about this kind of value (code/coderd/database/dump.sql:3090)
+left out: mcp_server_configs.group_acl: a rule about this kind of value (code/coderd/database/dump.sql:3339)
+left out: mcp_server_configs.user_acl: a rule about this kind of value (code/coderd/database/dump.sql:3342)
+left out: skills.group_acl: a rule about this kind of value (code/coderd/database/dump.sql:3815)
+left out: skills.user_acl: a rule about this kind of value (code/coderd/database/dump.sql:3819)
+left out: workspace_agent_scripts.dependencies: a rule about this kind of value (code/coderd/database/dump.sql:4483)
+left out: workspace_agents.subsystems: a rule about a list (code/coderd/database/dump.sql:4562)
+left out: workspace_build_orchestrations.child_rich_parameter_values: a rule about this kind of value (code/coderd/database/dump.sql:4727)
+left out: workspace_builds.deadline_sources: a rule about this kind of value (code/coderd/database/dump.sql:4780)
+left out: workspaces.group_acl: a rule about this kind of value (code/coderd/database/dump.sql:4845)
+left out: workspaces.user_acl: a rule about this kind of value (code/coderd/database/dump.sql:4846)
+left out: api_keys.ip_address: no single type inet is in these files (code/coderd/database/dump.sql:2205)
+left out: audit_logs.ip: no single type inet is in these files (code/coderd/database/dump.sql:2219)
+left out: chat_mcp_servers.tool_allow_list: a list of any texts (code/coderd/database/dump.sql:2567)
+left out: chat_mcp_servers.tool_deny_list: a list of any texts (code/coderd/database/dump.sql:2568)
+left out: connection_logs.ip: no single type inet is in these files (code/coderd/database/dump.sql:3033)
+left out: database_migration_attempts.transaction_id: no single type xid8 is in these files (code/coderd/database/dump.sql:3113)
+left out: mcp_server_configs.tool_allow_list: a list of any texts (code/coderd/database/dump.sql:3318)
+left out: mcp_server_configs.tool_deny_list: a list of any texts (code/coderd/database/dump.sql:3319)
+left out: oauth2_provider_apps.contacts: a list of any texts (code/coderd/database/dump.sql:3518)
+left out: oauth2_provider_apps.grant_types: a list of any texts (code/coderd/database/dump.sql:3514)
+left out: oauth2_provider_apps.redirect_uris: a list of any texts (code/coderd/database/dump.sql:3509)
+left out: oauth2_provider_apps.response_types: a list of any texts (code/coderd/database/dump.sql:3515)
+left out: organization_members.roles: a list of any texts (code/coderd/database/dump.sql:3218)
+left out: organizations.default_org_member_roles: a list of any texts (code/coderd/database/dump.sql:3605)
+left out: users.rbac_roles: a list of any texts (code/coderd/database/dump.sql:2925)
+differ: api_key_scope and APIKeyScope accept different values
+  = value: only Go has `all`, `application_connect`
+  = example: only Go accepts "all"
+differ: build_reason and BuildReason accept different values
+  = value: only SQL has `failedstop`
+  = example: only SQL accepts "failedstop"
+differ: login_type and LoginType accept different values
+  = value: only Go has ``
+  = example: only Go accepts ""
+differ: workspace_app_open_in and WorkspaceAppOpenIn accept different values
+  = value: only SQL has `window`
+  = example: only SQL accepts "window"
+differ: the default of users.username breaks its own rule
+106 match, 0 partly, 5 differ, 0 missing, 390 unnamed, 0 not checked, 64 left out

@@ -1,6 +1,6 @@
 #!/bin/sh
-# Ask Go, Rust and Node which probes the types accept, and write their answers down. Only needed after a
-# change to the files here.
+# Ask Go, Rust, Java and Node which probes the types accept, and write their answers down. Only needed
+# after a change to the files here.
 set -eu
 cd "$(dirname "$0")"
 work=$(mktemp -d)
@@ -154,6 +154,58 @@ GO
 (cd "$work/tags" && go mod init tags && go get github.com/go-playground/validator/v10@v10.26.0) 2> "$work/tags.log" || { cat "$work/tags.log"; exit 1; }
 probes=$PWD/probes.txt
 (cd "$work/tags" && go run . "$probes") > tags.answers
+
+# Hibernate Validator, one field at a time. Its files and those that it needs are in JAVA_LIB.
+cp Rules.java "$work"
+cat > "$work/Main.java" <<'JAVA'
+import jakarta.validation.Validation;
+import java.nio.file.*;
+import java.util.*;
+
+public class Main {
+    static String text(String line) {
+        var found = new StringBuilder();
+        for (int at = 1; at < line.length() - 1; at++) {
+            char c = line.charAt(at);
+            if (c != '\\') { found.append(c); continue; }
+            c = line.charAt(++at);
+            switch (c) {
+                case 'n' -> found.append('\n');
+                case 'r' -> found.append('\r');
+                case 't' -> found.append('\t');
+                case 'f' -> found.append('\f');
+                case 'b' -> found.append('\b');
+                case 'u' -> { found.append((char) Integer.parseInt(line.substring(at + 1, at + 5), 16)); at += 4; }
+                default -> found.append(c);
+            }
+        }
+        return found.toString();
+    }
+
+    public static void main(String[] arguments) throws Exception {
+        var check = Validation.buildDefaultValidatorFactory().getValidator();
+        var probes = Files.readAllLines(Path.of(arguments[0]));
+        for (var field : Rules.class.getDeclaredFields()) {
+            if (java.lang.reflect.Modifier.isStatic(field.getModifiers())) continue;
+            boolean isNumber = field.getType() == int.class;
+            var answers = new StringBuilder();
+            for (var probe : probes) {
+                if (probe.startsWith("\"") == isNumber) continue;
+                Object value = isNumber ? null : text(probe);
+                if (isNumber) {
+                    var number = new java.math.BigInteger(probe);
+                    if (number.bitLength() > 31) { answers.append('0'); continue; }
+                    value = number.intValue();
+                }
+                answers.append(check.validateValue(Rules.class, field.getName(), value).isEmpty() ? '1' : '0');
+            }
+            System.out.println("Rules." + field.getName() + " " + answers);
+        }
+    }
+}
+JAVA
+javac -cp "$JAVA_LIB/*" -d "$work/java" "$work/Rules.java" "$work/Main.java"
+java -cp "$work/java:$JAVA_LIB/*" Main probes.txt 2> /dev/null > java.answers
 
 # `zod` and `typescript` come from the folder in NODE_PATH.
 cat > "$work/run.cjs" <<'JS'

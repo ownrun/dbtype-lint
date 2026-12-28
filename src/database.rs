@@ -56,6 +56,7 @@ impl Database {
     pub fn tokens(self, text: &str) -> Result<Vec<TokenWithSpan>, (Location, String)> {
         // Drizzle writes this between statements. MySQL has no comment that starts with `-->`.
         let text = text.replace("--> statement-breakpoint", "--  statement-breakpoint");
+        let text = without_placeholders(&text);
         Tokenizer::new(self.dialect(), &text)
             .tokenize_with_location()
             .map_err(|err| (err.location, err.message))
@@ -75,7 +76,7 @@ impl Database {
             .cloned()
             .collect();
         match self {
-            Self::Postgres => with_known_not_null(&tokens),
+            Self::Postgres => with_known_not_null(&without_lists(&tokens)),
             Self::Cockroach => cockroach_words(&tokens),
             Self::Mysql | Self::Mariadb => mysql_words(&tokens),
             Self::Sqlite => sqlite_words(&with_short_types(&tokens)),
@@ -404,6 +405,68 @@ fn cockroach_words(tokens: &[TokenWithSpan]) -> Vec<TokenWithSpan> {
         }
         kept.push(tokens[at].clone());
         at += 1;
+    }
+    kept
+}
+
+/// Flyway puts the name of a schema into `${schema}.orders`. The places stay the same.
+fn without_placeholders(text: &str) -> String {
+    let mut kept = String::new();
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once("${") {
+        kept.push_str(before);
+        let is_name = |name: &&str| {
+            name.chars()
+                .all(|c| c.is_alphanumeric() || "_-:.".contains(c))
+        };
+        let named = after.split_once("}.").filter(|(name, _)| is_name(name));
+        rest = match named {
+            Some((name, after)) => {
+                kept.extend(std::iter::repeat_n(' ', name.chars().count() + 4));
+                after
+            }
+            None => {
+                kept.push_str("${");
+                after
+            }
+        };
+    }
+    kept + rest
+}
+
+/// `ON DELETE SET NULL (one, two)`, which the parser reads as if it had no list, and `AS IDENTITY
+/// (SEQUENCE NAME ids)`, as `pg_dump` writes it, which it cannot read.
+/// shortcut: these columns are taken as never emptied. Keep the list when somebody has one with a
+/// column that is `NOT NULL`.
+fn without_lists(tokens: &[TokenWithSpan]) -> Vec<TokenWithSpan> {
+    let mut kept: Vec<TokenWithSpan> = Vec::new();
+    let mut at = 0;
+    while let Some(token) = tokens.get(at) {
+        let word = |more: usize, text: &str| {
+            let token = tokens.get(at + more);
+            token.is_some_and(|token| is_word(token, text))
+        };
+        let has_list = word(0, "DELETE")
+            && word(1, "SET")
+            && (word(2, "NULL") || word(2, "DEFAULT"))
+            && tokens
+                .get(at + 3)
+                .is_some_and(|one| one.token == Token::LParen);
+        let has_options = word(0, "IDENTITY")
+            && tokens
+                .get(at + 1)
+                .is_some_and(|one| one.token == Token::LParen);
+        kept.push(token.clone());
+        at += 1;
+        if has_list {
+            kept.push(with(token, Token::make_keyword("NO")));
+            kept.push(with(token, Token::make_keyword("ACTION")));
+        }
+        if has_list || has_options {
+            let rest = tokens.iter().skip(at);
+            let list = rest.take_while(|one| one.token != Token::RParen).count();
+            at += list + 1;
+        }
     }
     kept
 }

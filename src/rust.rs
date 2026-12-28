@@ -40,6 +40,8 @@ pub enum Definition {
     Constants(Values),
     /// A type without a rule, that holds all of these.
     Free(Values),
+    /// All ways in which code could write an enum of Java or Kotlin.
+    Ways(Vec<Values>),
     /// A method writes other texts than the constants.
     ByHand,
     /// A struct or an interface in another language.
@@ -170,6 +172,14 @@ impl RustType {
 
     pub const fn is_row(&self) -> bool {
         matches!(self.definition, Definition::Row { .. })
+    }
+
+    /// Whether an SQL type has this name. `Order$Status` in Java can be `status` or `order_status`.
+    pub fn is_called(&self, sql: &str) -> bool {
+        let last = self.name.rsplit('$').next().unwrap_or(&self.name);
+        [&self.name, last]
+            .iter()
+            .any(|name| plain(name) == plain(sql))
     }
 
     /// Whether code can make other values than those that are known.
@@ -591,6 +601,22 @@ impl Crate {
         self.read_values(ty, &[])
     }
 
+    /// The values of the type next to these in SQL. They show how the code writes an enum.
+    pub fn values_beside(&self, ty: &RustType, sql: &Values) -> Result<Reading, Unreadable> {
+        let Definition::Ways(ways) = &ty.definition else {
+            return self.values(ty);
+        };
+        let shares = |way: &&Values| {
+            let both = way.and(sql);
+            way.kind() == sql.kind() && both.none().beyond_missing(&both).is_some()
+        };
+        let mut near = ways.iter().filter(shares);
+        match (near.next(), near.next()) {
+            (Some(only), None) => Ok(Reading::exact(only.clone())),
+            _ => self.values(ty),
+        }
+    }
+
     /// `outer` are the types that are being read already.
     fn read_values(&self, ty: &RustType, outer: &[&str]) -> Result<Reading, Unreadable> {
         let item = match &ty.definition {
@@ -605,6 +631,12 @@ impl Crate {
                         place: ty.place.clone(),
                     }),
                     ascii: None,
+                });
+            }
+            Definition::Ways(_) => {
+                return Err(Unreadable {
+                    what: "cannot tell how the code writes this enum".to_owned(),
+                    place: ty.place.clone(),
                 });
             }
             Definition::ByHand | Definition::Row { .. } => {
@@ -844,6 +876,7 @@ impl Crate {
             }
             (Language::TypeScript, Some(PRISMA)) => is_prisma(&ty.path),
             (Language::Go, None) => ty.path.parent() == owner.path.parent(),
+            (Language::Java | Language::Kotlin, Some(path)) => *ty.path == *Path::new(path),
             _ => ty.path == owner.path,
         };
         let find = |name: &str| {

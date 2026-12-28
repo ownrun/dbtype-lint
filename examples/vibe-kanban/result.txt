@@ -1,0 +1,15 @@
+match: execution_processes.run_reason and ExecutionProcessRunReason
+match: execution_processes.status and ExecutionProcessStatus
+match: tasks.status and TaskStatus
+left out: merges: a rule over merge_type, merge_commit, pr_number, pr_url, pr_status (code/crates/db/migrations/20250819000000_move_merge_commit_to_merges_table.sql:22)
+3 match, 0 partly, 0 differ, 0 missing, 90 unnamed, 0 not checked, 1 left out
+left out: attachments: a rule over issue_id, comment_id (code/crates/remote/migrations/20260204000000_issue_attachments.sql:31)
+left out: issue_relationships: a rule over issue_id, related_issue_id (code/crates/remote/migrations/20260112000000_remote-projects.sql:151)
+left out: reviews.ip_address: no single type inet is in these files (code/crates/remote/migrations/20251212000000_create_reviews_table.sql:5)
+missing: the SQL type invitation_status has no Rust type
+missing: the SQL type issue_priority has no Rust type
+missing: the SQL type issue_relationship_type has no Rust type
+missing: the SQL type member_role has no Rust type
+missing: the SQL type notification_type has no Rust type
+missing: the SQL type pull_request_status has no Rust type
+0 match, 0 partly, 0 differ, 6 missing, 69 unnamed, 0 not checked, 3 left out

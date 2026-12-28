@@ -1,0 +1,43 @@
+match: orders.status and Order$Status by name
+differ: orders.code and Order.code accept different values
+ --> schema.sql:5:5
+  |
+5 |     code text NOT NULL CHECK (code ~ '^[A-Z]{2}[0-9]{4}$'),
+  |     ^^^^ the SQL column
+  --> src/Order.java:20:20
+   |
+20 |     private String code;
+   |                    ^^^^ the Java type
+  --> src/Order.java:20:20
+   |
+20 |     private String code;
+   |                    ^^^^ Order.code holds Order.code
+  = example: only Java accepts "AA00000"
+
+differ: orders.priority and Order$Priority by number accept different values
+ --> schema.sql:4:5
+  |
+4 |     priority smallint NOT NULL CHECK (priority BETWEEN 0 AND 2),
+  |     ^^^^^^^^ the SQL column
+  --> src/Order.java:27:17
+   |
+27 |     public enum Priority { LOW, NORMAL, HIGH, URGENT }
+   |                 ^^^^^^^^ the Java type
+  --> src/Order.java:17:22
+   |
+17 |     private Priority priority;
+   |                      ^^^^^^^^ Order.priority holds Order$Priority by number
+  = numbers: SQL allows 0 to 2, Java allows 0 to 3
+  = example: only Java accepts 3
+
+differ: orders.weight can be NULL, and Order.weight cannot
+ --> schema.sql:6:5
+  |
+6 |     weight integer
+  |     ^^^^^^ the SQL column has no `NOT NULL`
+  --> src/Order.java:23:17
+   |
+23 |     private int weight;
+   |                 ^^^^^^ this is a primitive type
+
+1 match, 0 partly, 3 differ, 0 missing, 0 unnamed, 0 not checked, 0 left out

@@ -17,6 +17,7 @@ use tree_sitter::Node;
 
 use crate::Values;
 use crate::code::{File, Language, children, unescaped};
+use crate::java;
 use crate::report::{Finding, Kind, Place};
 use crate::sql::{Schema, key, place};
 
@@ -365,8 +366,9 @@ fn texts(language: Language, file: File<'_>) -> Vec<Text> {
                 rust_texts(tokens.collect(), file.path, &mut found);
             }
         }
-        Language::Go | Language::TypeScript => {
+        _ => {
             let grammar = match language {
+                Language::Java | Language::Kotlin => java::grammar(file.path),
                 Language::Go => tree_sitter_go::LANGUAGE.into(),
                 _ => file.typescript(),
             };
@@ -429,6 +431,29 @@ fn rust_texts(tokens: TokenStream, path: &Arc<Path>, found: &mut Vec<Text>) {
     }
 }
 
+/// JPA has a language of its own, with classes in place of tables.
+fn is_jpql(file: File<'_>, node: Node<'_>) -> bool {
+    let is_jpa = || file.text.contains(".persistence.") || file.text.contains(".data.jpa.");
+    let text = || file.text(node);
+    let is_query = match node.kind() {
+        "annotation" => {
+            let name = text()
+                .trim_start_matches('@')
+                .split('(')
+                .next()
+                .unwrap_or_default();
+            ["Query", "NamedQuery", "NamedQueries"].contains(&name)
+                && !text().contains("nativeQuery")
+        }
+        "method_invocation" | "call_expression" => {
+            let before = text().split(['"']).next().unwrap_or_default();
+            before.contains("createQuery(")
+        }
+        _ => false,
+    };
+    is_query && is_jpa()
+}
+
 fn tree_texts(file: File<'_>, node: Node<'_>, found: &mut Vec<Text>) {
     let mut open = vec![node];
     while let Some(node) = open.pop() {
@@ -437,25 +462,33 @@ fn tree_texts(file: File<'_>, node: Node<'_>, found: &mut Vec<Text>) {
             "raw_string_literal",
             "string",
             "template_string",
+            "string_literal",
+            "multiline_string_literal",
         ];
+        if is_jpql(file, node) {
+            continue;
+        }
         if !is_text.contains(&node.kind()) {
             open.extend(children(node));
             continue;
         }
         let raw = file.text(node);
-        let inner = raw.get(1..raw.len().max(2) - 1).unwrap_or_default();
-        let is_raw = node.kind() == "raw_string_literal";
+        let quotes = if raw.starts_with("\"\"\"") { 3 } else { 1 };
+        let end = raw.len().saturating_sub(quotes);
+        let inner = raw.get(quotes..end).unwrap_or_default();
+        let is_raw = ["raw_string_literal", "multiline_string_literal"].contains(&node.kind());
         // `${status}` is a value that only the running code knows.
-        let has_parts = children(node)
-            .iter()
-            .any(|one| one.kind() == "template_substitution");
+        let has_parts = java::has_variable(file, node)
+            || children(node)
+                .iter()
+                .any(|one| one.kind() == "template_substitution");
         let sql = match is_raw {
+            _ if has_parts => None,
             true => Some(inner.to_owned()),
-            false if has_parts => None,
             false => unescaped(inner),
         };
         let mut start = file.place(node);
-        start.column += 1;
+        start.column += quotes;
         found.extend(sql.map(|sql| Text {
             sql,
             start,

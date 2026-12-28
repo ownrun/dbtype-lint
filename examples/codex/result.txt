@@ -1,0 +1,2 @@
+left out: session_model_ids: a rule over ordinal, initial_state (code/codex-rs/state/migrations/0063_session_model_ids.sql:9)
+0 match, 0 partly, 0 differ, 0 missing, 75 unnamed, 0 not checked, 1 left out

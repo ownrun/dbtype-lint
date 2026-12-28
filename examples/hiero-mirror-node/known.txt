@@ -1,0 +1,4 @@
+airdrop_state = TokenAirdropStateEnum
+token_pause_status = TokenPauseStatusEnum
+token_supply_type = TokenSupplyTypeEnum
+token_type = TokenTypeEnum

@@ -1,7 +1,8 @@
 # dbtype-lint
 
 **Check that your database and your code accept the same values.** It reads the SQL of PostgreSQL,
-MySQL, SQLite, MariaDB and CockroachDB, and types in Rust, Go and TypeScript.
+MySQL, SQLite, MariaDB and CockroachDB, and types in Rust, Go,
+TypeScript, Java and Kotlin.
 
 A server often checks a value in its code, and the database checks it again. When the two rules
 differ, the database refuses values that the code accepted, or allows values that it never would.
@@ -46,8 +47,8 @@ dbtype-lint --migrations migrations --rust shop
 For another database, add `--database mysql`, `sqlite`, `mariadb` or `cockroach`. More is in
 [Databases](#databases).
 
-For Go or TypeScript, write `--go store` or `--typescript src` instead of `--rust`. More is in
-[Go and TypeScript](#go-and-typescript).
+For another language, write `--go`, `--typescript`, `--java` or `--kotlin` instead of `--rust`, such as
+`--go store`. More is in [Other languages](#other-languages).
 
 Before a release, add `--since origin/main` to see [what has to come first](#the-order-of-a-change), the
 migration or the new code.
@@ -59,7 +60,7 @@ The exit code is 1 if there is a finding. Add `--verbose` to see the pairs that 
 After `actions/checkout`, on a runner with Rust, such as `ubuntu-latest`:
 
 ```yaml
-- uses: ownrun/dbtype-lint@v0.8.1
+- uses: ownrun/dbtype-lint@v0.8.2
   with:
     sql: db/types.sql
     rust: shop
@@ -67,7 +68,7 @@ After `actions/checkout`, on a runner with Rust, such as `ubuntu-latest`:
 
 For a folder with migrations, write `migrations: migrations` instead of `sql`. Each one takes several
 paths, with spaces between them. For another database, add `database: mysql`.
-For another language, write `go: store` or `typescript: src` instead of `rust`.
+For another language, write `go: store`, `typescript: src`, `java: src` or `kotlin: src` instead of `rust`.
 
 ### Start with an old project
 
@@ -208,10 +209,11 @@ These checks need no rule and no type with a name. They are about fields that ma
 | `ON DELETE SET NULL can never empty orders.owner_id` | the column is `NOT NULL` |
 
 - **NULL** is only checked where reading it fails or breaks the type: structs with `FromRow`, `Queryable`
-  or `DeriveEntityModel`, Go fields with a `db` tag, and TypeScript types. A column with a default does
+  or `DeriveEntityModel`, Go fields with a `db` tag, TypeScript types, and
+  primitive fields of JPA entities, such as `int` in Java and `Int` in Kotlin. A column with a default does
   not count, and neither does one that the code reads with `COALESCE` or `IFNULL`.
 - **A missing column** is only reported if the code names the table, as Diesel, SeaORM, GORM, Bun, Drizzle,
-  Prisma and TypeORM do, and if every migration of the table could be followed.
+  Prisma, TypeORM, JPA and Exposed do, and if every migration of the table could be followed.
 - **Values in SQL** are looked for in the texts of the code, in partial indexes, and in rules over several
   columns. A query that is put together from parts, or whose columns are not clear, is skipped. So are
   tests, and code in a folder of migrations.
@@ -244,6 +246,7 @@ A new `NOT NULL` column without a default is not reported, though old code canno
   sqlx, Diesel and refinery work. `down.sql` and `.down.sql` files are skipped.
 - **Changes:** types, values of enums, tables, columns, rules and defaults can be added, renamed,
   changed and dropped. Rules without a name get the one that the database gives them.
+- **Flyway:** a placeholder before a name, as in `${schema}.orders`, is left away.
 - **Scripts:** a `DO` block without a condition is followed, and so is one that only creates what is
   missing.
 - **Unclear changes:** if a script runs only in some cases, or a statement cannot be read, only what it
@@ -285,7 +288,7 @@ for `postgres`. It was not tested with a YugabyteDB server.
 
 A `CHECK` needs MySQL 8.0.16 or newer. Older ones read it and forget it, and the linter cannot know that.
 
-## Go and TypeScript
+## Other languages
 
 Types and columns are paired [by name](#types-match-by-name) and [by field](#columns-match-by-field), as
 in Rust. The linter reads lists of values, and the functions that check one.
@@ -323,10 +326,29 @@ in Rust. The linter reads lists of values, and the functions that check one.
 - **Not checked:** other calculated types, such as `Uppercase<Status>`, and a `z.object` with
   `.partial()`, `.omit()` or `.extend()`.
 
-`len(s)` in Go counts bytes, and `value.length` in TypeScript counts an emoji twice. SQL counts
+**Java and Kotlin**
+
+Both are read with `--java` and with `--kotlin`. The option only decides the name in the messages.
+
+- **JPA:** the fields of a class with `@Entity`. `@Enumerated(EnumType.STRING)` stores the names of an enum,
+  and without it JPA stores the positions 0, 1, 2. The messages say `Status by name` or `Status by number`.
+  `@Table` and `@Column` name the table and the column.
+- **Exposed:** objects such as `object Orders : Table("orders")`, with `enumerationByName`, `enumeration`,
+  `varchar`, `integer` and the others.
+- **Other enums:** an enum pairs with the SQL type of its name, and a class such as `Order` with the table
+  `orders`, if no class names its table. Code can write the names of an enum, also in small letters, a value of
+  the constructor such as `PAID("paid")`, or `@JsonProperty`. The linter takes the way that shares a value with
+  the SQL. If several do, or none, the enum is `not checked`. So are fields with a converter.
+- **Jakarta Validation:** `@Size`, `@NotBlank`, `@NotEmpty`, `@Pattern`, `@Min`, `@Max`, `@Positive` and
+  `@Negative` on a field of an entity. In a Kotlin constructor, only `@field:Size` checks the field.
+- **SQL in code:** also `@Query` with `nativeQuery = true`. JPQL is skipped.
+- **Not read:** checks in the code of a class, such as `require(...)` in a `value class`, entities with
+  annotations on their methods, fields from a base class, and Room.
+
+`len(s)` in Go counts bytes, and lengths in TypeScript, Java and Kotlin count an emoji twice. SQL counts
 characters. Such a check is `partly` read, unless the texts can only be ASCII.
 
-Test files, `vendor` and `node_modules` are skipped.
+Test files, `vendor`, `node_modules` and `target` are skipped.
 
 ## What it reads
 

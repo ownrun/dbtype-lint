@@ -1,0 +1,184 @@
+match: concurrencylimitstrategy and ConcurrencyLimitStrategy
+match: idempotency_method and IdempotencyMethod
+match: internalqueue and InternalQueue
+match: invitelinkstatus and InviteLinkStatus
+match: jobkind and JobKind
+match: jobrunstatus and JobRunStatus
+match: leasekind and LeaseKind
+match: loglinelevel and LogLineLevel
+match: messagequeueitemstatus and MessageQueueItemStatus
+match: stepexpressionkind and StepExpressionKind
+match: stepratelimitkind and StepRateLimitKind
+match: stepruneventreason and StepRunEventReason
+match: stepruneventseverity and StepRunEventSeverity
+match: steprunstatus and StepRunStatus
+match: stickystrategy and StickyStrategy
+match: tenantmajoruiversion and TenantMajorUIVersion
+match: tenantresourcelimitalerttype and TenantResourceLimitAlertType
+match: v1_audit_log_actor_type and V1AuditLogActorType
+match: v1_cel_evaluation_failure_source and V1CelEvaluationFailureSource
+match: v1_event_type and V1EventType
+match: v1_match_kind and V1MatchKind
+match: v1_operator_kind and V1OperatorKind
+match: v1_operator_leasing_manager and V1OperatorLeasingManager
+match: v1_payload_location and V1PayloadLocation
+match: v1_payload_location_olap and V1PayloadLocationOlap
+match: v1_payload_type and V1PayloadType
+match: v1_status_kind and V1StatusKind
+match: v1_sticky_strategy and V1StickyStrategy
+match: v1_sticky_strategy_olap and V1StickyStrategyOlap
+match: v1_task_event_type and V1TaskEventType
+match: v1_task_initial_state and V1TaskInitialState
+match: v1_user_theme and V1UserTheme
+match: v2_chunk_state and V2ChunkState
+match: v2_concurrency_limit_strategy and V2ConcurrencyLimitStrategy
+match: v2_consumer_role and V2ConsumerRole
+match: v2_idempotency_method and V2IdempotencyMethod
+match: v2_incoming_webhook_auth_type and V2IncomingWebhookAuthType
+match: v2_incoming_webhook_hmac_algorithm and V2IncomingWebhookHmacAlgorithm
+match: v2_incoming_webhook_hmac_encoding and V2IncomingWebhookHmacEncoding
+match: v2_incoming_webhook_source_name and V2IncomingWebhookSourceName
+match: v2_invite_link_status and V2InviteLinkStatus
+match: v2_limit_resource and V2LimitResource
+match: v2_log_line_level and V2LogLineLevel
+match: v2_namespace_state and V2NamespaceState
+match: v2_olap_run_status and V2OlapRunStatus
+match: v2_operator_kind and V2OperatorKind
+match: v2_otel_span_kind and V2OtelSpanKind
+match: v2_otel_status_code and V2OtelStatusCode
+match: v2_paused_queue_behavior and V2PausedQueueBehavior
+match: v2_process_kind and V2ProcessKind
+match: v2_run_active_status and V2RunActiveStatus
+match: v2_run_final_status and V2RunFinalStatus
+match: v2_sandbox_event_kind and V2SandboxEventKind
+match: v2_sandbox_provider_kind and V2SandboxProviderKind
+match: v2_sandbox_status and V2SandboxStatus
+match: v2_serverless_endpoint_event_kind and V2ServerlessEndpointEventKind
+match: v2_serverless_endpoint_kind and V2ServerlessEndpointKind
+match: v2_sticky_strategy and V2StickyStrategy
+match: v2_task_version_wait_kind and V2TaskVersionWaitKind
+match: v2_tenant_member_role and V2TenantMemberRole
+match: v2_tenant_resource_limit_alert_type and V2TenantResourceLimitAlertType
+match: v2_trigger_method and V2TriggerMethod
+match: v2_wait_action and V2WaitAction
+match: v2_wait_kind and V2WaitKind
+match: v2_worker_label_comparator and V2WorkerLabelComparator
+match: v2_worker_sdks and V2WorkerSdks
+match: vcsprovider and VcsProvider
+match: webhookworkerrequestmethod and WebhookWorkerRequestMethod
+match: workerlabelcomparator and WorkerLabelComparator
+match: workersdks and WorkerSDKS
+match: workflowkind and WorkflowKind
+match: workflowrunstatus and WorkflowRunStatus
+left out: workflow: a rule over isPaused, pausedWorkflowCronRunQueueBehavior, pausedWorkflowScheduledRunQueueBehavior, pausedWorkflowQueueTTL (code/sql/schema/v0.sql:942)
+left out: v1_incoming_webhook: a rule over auth_method, auth__basic__username, auth__basic__password, auth__api_key__header_name, auth__api_key__key, auth__hmac__algorithm, auth__hmac__encoding, auth__hmac__signature_header_name, auth__hmac__webhook_signing_secret (code/sql/schema/v1-core.sql:1182)
+left out: v1_stream_message: a rule over payload_id, payload_inserted_at (code/sql/schema/v1-core.sql:2436)
+left out: v1_payload: a rule over location, external_location_key, inline_content (code/sql/schema/v1-core.sql:2521)
+left out: v1_operator: a rule over kind, leasing_manager (code/sql/schema/v1-core.sql:3355)
+left out: shard_identity_write_lock: a rule over state, enrollment_proof (code/sql/schema/v1-core.sql:3819)
+left out: v1_payloads_olap: a rule over location, external_location_key, inline_content (code/sql/schema/v1-olap.sql:458)
+left out: v2_task_version: a rule over batch_max_size, batch_max_interval, batch_group_key, batch_group_max_runs, batch_broadcast_output (code/sql/schema/v2.sql:983)
+left out: v2_task_version: a rule over idempotency_key_expression, idempotency_key_ttl, idempotency_method (code/sql/schema/v2.sql:987)
+left out: v2_task_version: a rule over paused_at, paused_cron_behavior, paused_scheduled_behavior, paused_queue_ttl (code/sql/schema/v2.sql:991)
+left out: v2_task_version_concurrency: a rule over strategy, expression, max_runs, max_runs_expression, shared_strategy_name (code/sql/schema/v2.sql:1019)
+left out: v2_task_version_desired_worker_label: a rule over str_value, int_value (code/sql/schema/v2.sql:1046)
+left out: v2_task_version_wait_condition: a rule over kind, sleep_duration, event_key, parent_readable_id (code/sql/schema/v2.sql:1072)
+left out: v2_durable_task: a rule over snapshot, snapshot_event_id (code/sql/schema/v2.sql:1241)
+left out: v2_wait_condition: a rule over kind, event_key, wait_for_task_id, sleep_until (code/sql/schema/v2.sql:1280)
+left out: v2_incoming_webhook: a rule over auth_method, auth__basic__username, auth__basic__password, auth__api_key__header_name, auth__api_key__key, auth__hmac__algorithm, auth__hmac__encoding, auth__hmac__signature_header_name, auth__hmac__webhook_signing_secret (code/sql/schema/v2.sql:2104)
+left out: v2_worker_label: a rule over str_value, int_value (code/sql/schema/v2.sql:2223)
+left out: v2_dag_step: a rule over parent_readable_ids, is_on_failure (code/sql/schema/v2.sql:2347)
+left out: shard_identity_write_lock.id: a rule about this kind of value (code/sql/schema/v1-core.sql:3817)
+left out: shard_stream_credential.id: a rule about this kind of value (code/sql/schema/v1-core.sql:3790)
+left out: v2_active_runs.id: a rule about this kind of value (code/sql/schema/v2.sql:1180)
+left out: v2_concurrency_strategy.topic_id: a rule about this kind of value (code/sql/schema/v2.sql:1103)
+left out: v2_cron_trigger.topic_id: a rule about this kind of value (code/sql/schema/v2.sql:1693)
+left out: v2_durable_stream.topic_id: a rule about this kind of value (code/sql/schema/v2.sql:1640)
+left out: v2_durable_task.task_id: a rule about this kind of value (code/sql/schema/v2.sql:1240)
+left out: v2_event_filter.topic_id: a rule about this kind of value (code/sql/schema/v2.sql:1742)
+left out: v2_finalized_runs.id: a rule about this kind of value (code/sql/schema/v2.sql:1222)
+left out: v2_log_line.id: a rule about this kind of value (code/sql/schema/v2.sql:1529)
+left out: v2_olap_event.id: a rule about this kind of value (code/sql/schema/v2.sql:1365)
+left out: v2_olap_run.id: a rule about this kind of value (code/sql/schema/v2.sql:1341)
+left out: v2_otel_trace_lookup.run_id: a rule about this kind of value (code/sql/schema/v2.sql:1620)
+left out: v2_rate_limit.topic_id: a rule about this kind of value (code/sql/schema/v2.sql:1765)
+left out: v2_scheduled_trigger.topic_id: a rule about this kind of value (code/sql/schema/v2.sql:1721)
+left out: v2_stream_event.topic_id: a rule about this kind of value (code/sql/schema/v2.sql:864)
+left out: v2_task_version.topic_id: a rule about this kind of value (code/sql/schema/v2.sql:994)
+left out: v2_tenant_namespace.control_topic_id: a rule about this kind of value (code/sql/schema/v2.sql:764)
+left out: v2_worker.topic_id: a rule about this kind of value (code/sql/schema/v2.sql:2196)
+left out: apitoken.capabilities: a list of any texts (code/sql/schema/v0.sql:159)
+left out: eventkey.id: no single type bigserial is in these files (code/sql/schema/v0.sql:222)
+left out: internalqueueitem.id: no single type bigserial is in these files (code/sql/schema/v0.sql:255)
+left out: lease.id: no single type bigserial is in these files (code/sql/schema/v0.sql:319)
+left out: logline.id: no single type bigserial is in these files (code/sql/schema/v0.sql:330)
+left out: queue.id: no single type bigserial is in these files (code/sql/schema/v0.sql:346)
+left out: queueitem.id: no single type bigserial is in these files (code/sql/schema/v0.sql:356)
+left out: retryqueueitem.id: no single type bigserial is in these files (code/sql/schema/v0.sql:1942)
+left out: stepdesiredworkerlabel.id: no single type bigserial is in these files (code/sql/schema/v0.sql:476)
+left out: steprun.order: no single type bigserial is in these files (code/sql/schema/v0.sql:522)
+left out: steprunevent.id: no single type bigserial is in these files (code/sql/schema/v0.sql:550)
+left out: steprunresultarchive.order: no single type bigserial is in these files (code/sql/schema/v0.sql:581)
+left out: streamevent.id: no single type bigserial is in these files (code/sql/schema/v0.sql:598)
+left out: timeoutqueueitem.id: no single type bigserial is in these files (code/sql/schema/v0.sql:768)
+left out: v1_concurrency_slot.next_keys: a list of any texts (code/sql/schema/v1-core.sql:1311)
+left out: v1_durable_event_log_entry.satisfied_keys: a list of any texts (code/sql/schema/v1-core.sql:3295)
+left out: v1_payload_offloaded_block_index.block_external_id_range: no single type uuidrange is in these files (code/sql/schema/v1-core.sql:2740)
+left out: v1_payloads_olap_offloaded_block_index.block_external_id_range: no single type uuidrange is in these files (code/sql/schema/v1-olap.sql:466)
+left out: v1_serverless_endpoint.registered_actions: a list of any texts (code/sql/schema/v1-core.sql:3387)
+left out: v1_serverless_endpoint.stream_actions: a list of any texts (code/sql/schema/v1-core.sql:3391)
+left out: v1_task.concurrency_keys: a list of any texts (code/sql/schema/v1-core.sql:558)
+left out: v2_active_runs.chunk_ranges: no single type int8multirange is in these files (code/sql/schema/v2.sql:1135)
+left out: v2_active_runs.concurrency_keys: a list of any texts (code/sql/schema/v2.sql:1156)
+left out: v2_active_runs.rate_limit_keys: a list of any texts (code/sql/schema/v2.sql:1158)
+left out: v2_concurrency_strategy.chunk_ranges: no single type int8multirange is in these files (code/sql/schema/v2.sql:1093)
+left out: v2_cron_trigger.chunk_ranges: no single type int8multirange is in these files (code/sql/schema/v2.sql:1675)
+left out: v2_dag_step.parent_readable_ids: a list of any texts (code/sql/schema/v2.sql:2344)
+left out: v2_durable_stream.chunk_ranges: no single type int8multirange is in these files (code/sql/schema/v2.sql:1631)
+left out: v2_durable_task.chunk_ranges: no single type int8multirange is in these files (code/sql/schema/v2.sql:1232)
+left out: v2_event_filter.chunk_ranges: no single type int8multirange is in these files (code/sql/schema/v2.sql:1730)
+left out: v2_finalized_runs.chunk_ranges: no single type int8multirange is in these files (code/sql/schema/v2.sql:1201)
+left out: v2_idempotency_key.chunk_ranges: no single type int8multirange is in these files (code/sql/schema/v2.sql:1772)
+left out: v2_rate_limit.chunk_ranges: no single type int8multirange is in these files (code/sql/schema/v2.sql:1756)
+left out: v2_scheduled_trigger.chunk_ranges: no single type int8multirange is in these files (code/sql/schema/v2.sql:1706)
+left out: v2_serverless_endpoint.registered_actions: a list of any texts (code/sql/schema/v2.sql:2378)
+left out: v2_serverless_endpoint.stream_actions: a list of any texts (code/sql/schema/v2.sql:2382)
+left out: v2_task_version.chunk_ranges: no single type int8multirange is in these files (code/sql/schema/v2.sql:923)
+left out: v2_task_version.event_triggers: a list of any texts (code/sql/schema/v2.sql:963)
+left out: v2_wait_condition.chunk_ranges: no single type int8multirange is in these files (code/sql/schema/v2.sql:1265)
+left out: v2_worker.chunk_ranges: no single type int8multirange is in these files (code/sql/schema/v2.sql:2166)
+left out: workerassignevent.id: no single type bigserial is in these files (code/sql/schema/v0.sql:903)
+left out: workerlabel.id: no single type bigserial is in these files (code/sql/schema/v0.sql:912)
+left out: workflowrundedupe.id: no single type bigserial is in these files (code/sql/schema/v0.sql:998)
+left out: workflowrunstickystate.id: no single type bigserial is in these files (code/sql/schema/v0.sql:1009)
+left out: workflowversion.order: no single type bigserial is in these files (code/sql/schema/v0.sql:1131)
+missing: the SQL type hatchet_resource_id has no Go type
+missing: the SQL type limitresource has no Go type
+missing: the SQL type tenantenvironment has no Go type
+missing: the SQL type tenantmajorengineversion has no Go type
+missing: the SQL type tenantmemberrole has no Go type
+missing: the SQL type v1_concurrency_strategy has no Go type
+missing: the SQL type v1_durable_event_log_kind has no Go type
+missing: the SQL type v1_event_type_olap has no Go type
+missing: the SQL type v1_incoming_webhook_auth_type has no Go type
+missing: the SQL type v1_incoming_webhook_hmac_algorithm has no Go type
+missing: the SQL type v1_incoming_webhook_hmac_encoding has no Go type
+missing: the SQL type v1_incoming_webhook_source_name has no Go type
+missing: the SQL type v1_log_line_level has no Go type
+missing: the SQL type v1_match_condition_action has no Go type
+missing: the SQL type v1_otel_span_kind has no Go type
+missing: the SQL type v1_otel_status_code has no Go type
+missing: the SQL type v1_readable_status_olap has no Go type
+missing: the SQL type v1_run_kind has no Go type
+missing: the SQL type v1_sandbox_event_kind has no Go type
+missing: the SQL type v1_sandbox_provider_kind has no Go type
+missing: the SQL type v1_sandbox_status has no Go type
+missing: the SQL type v1_serverless_endpoint_event_kind has no Go type
+missing: the SQL type v1_serverless_endpoint_kind has no Go type
+missing: the SQL type v1_step_match_condition_kind has no Go type
+missing: the SQL type workertype has no Go type
+missing: the SQL type workflowpausequeuebehavior has no Go type
+missing: the SQL type workflowtriggercronrefmethods has no Go type
+missing: the SQL type workflowtriggerscheduledrefmethods has no Go type
+not checked: cannot read the rule of the SQL type hatchet_key
+72 match, 0 partly, 0 differ, 28 missing, 351 unnamed, 1 not checked, 82 left out

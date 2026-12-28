@@ -1,0 +1,9 @@
+differ: orders.amount holds numbers that do not fit into Order.amount
+differ: orders.shipped_at can be NULL, and Order.shippedAt cannot
+differ: the table orders has no column for Order.gone
+differ: ON DELETE SET NULL can never empty orders.owner_id
+differ: orders.status can never hold `payed`
+differ: orders.status can never hold `lost_too`
+differ: orders.status can never hold `open`
+differ: orders.status can never hold `sent`
+differ: orders.status can never hold `lost`

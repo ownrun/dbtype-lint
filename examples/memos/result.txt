@@ -1,0 +1,8 @@
+match: memo.pinned and bool
+match: memo.row_status and RowStatus
+match: memo.visibility and Visibility
+match: space_member.role and SpaceMemberRole
+match: user.row_status and RowStatus
+5 match, 0 partly, 0 differ, 0 missing, 40 unnamed, 0 not checked, 0 left out
+match: space_member.role and SpaceMemberRole
+1 match, 0 partly, 0 differ, 0 missing, 41 unnamed, 0 not checked, 0 left out
