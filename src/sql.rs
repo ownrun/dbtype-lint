@@ -13,7 +13,7 @@ use sqlparser::ast::{
 };
 use sqlparser::dialect::PostgreSqlDialect;
 use sqlparser::keywords::Keyword;
-use sqlparser::parser::Parser;
+use sqlparser::parser::{Parser, ParserError};
 use sqlparser::tokenizer::{Span, Token, TokenWithSpan, Tokenizer};
 
 use crate::Values;
@@ -39,6 +39,48 @@ pub struct Item {
     pub checks: Vec<(Expr, Place)>,
     /// PostgreSQL does not compare it with the rules until a row uses it.
     pub default: Option<(Expr, Place)>,
+    /// A migration that could not be followed can have changed it.
+    pub doubt: Option<Unreadable>,
+}
+
+impl Item {
+    /// An enum.
+    pub fn listed(place: Place, words: impl IntoIterator<Item = String>) -> Self {
+        Self {
+            place,
+            value: "value".to_owned(),
+            is_type: true,
+            data_type: ValueType::Known(Values::Text(Rule::listed(words))),
+            is_array: false,
+            is_reference: false,
+            checks: Vec::new(),
+            default: None,
+            doubt: None,
+        }
+    }
+
+    /// A column, or a domain if there is no name. Each expression comes with its file.
+    pub fn new(
+        place: Place,
+        column: Option<&str>,
+        data_type: &DataType,
+        checks: Vec<(Expr, Arc<Path>)>,
+        default: Option<(Expr, Arc<Path>)>,
+    ) -> Self {
+        let (data_type, is_array) = value_type(data_type);
+        let located = |(expr, path): (Expr, Arc<Path>)| located(&File { path: &path }, &expr);
+        Self {
+            place,
+            value: column.unwrap_or("value").to_owned(),
+            is_type: column.is_none(),
+            data_type,
+            is_array,
+            is_reference: false,
+            checks: checks.into_iter().map(located).collect(),
+            default: default.map(located),
+            doubt: None,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -74,7 +116,7 @@ impl File<'_> {
 /// `length(name)` are not.
 /// shortcut: only the first word of a type is left out. Leave out the others when a column has a
 /// name such as `time`, from `timestamp with time zone`. Until then, its table loses such rules.
-fn values_in(rule: &str) -> Vec<String> {
+pub fn values_in(rule: &str) -> Vec<String> {
     let mut tokens = Tokenizer::new(&PostgreSqlDialect {}, rule)
         .tokenize()
         .unwrap_or_default();
@@ -102,7 +144,7 @@ fn values_in(rule: &str) -> Vec<String> {
         .collect()
 }
 
-fn place(path: &Arc<Path>, span: Span) -> Place {
+pub fn place(path: &Arc<Path>, span: Span) -> Place {
     let (start, end) = (span.start, span.end);
     let width = if end.line == start.line {
         end.column.saturating_sub(start.column)
@@ -180,28 +222,22 @@ impl Schema {
         if !is_relevant {
             return;
         }
-        let parsed = Parser::new(&PostgreSqlDialect {})
-            .with_tokens_with_locations(tokens.to_vec())
-            .parse_statement();
-        match parsed {
+        match parse(tokens.to_vec()) {
             Ok(Statement::CreateDomain(domain)) => {
                 let checks = domain.constraints.iter().filter_map(|constraint| {
                     let TableConstraint::Check(check) = constraint else {
                         return None;
                     };
-                    Some(checked(file, check))
+                    Some(((*check.expr).clone(), Arc::clone(file.path)))
                 });
-                let (data_type, is_array) = value_type(&domain.data_type);
-                let item = Item {
-                    place: file.place(domain.name.span()),
-                    value: "value".to_owned(),
-                    is_type: true,
-                    data_type,
-                    is_array,
-                    is_reference: false,
-                    checks: checks.collect(),
-                    default: domain.default.as_ref().map(|value| located(file, value)),
-                };
+                let default = domain.default.clone();
+                let item = Item::new(
+                    file.place(domain.name.span()),
+                    None,
+                    &domain.data_type,
+                    checks.collect(),
+                    default.map(|value| (value, Arc::clone(file.path))),
+                );
                 self.items.insert(key(&domain.name), item);
             }
             Ok(Statement::CreateType {
@@ -210,16 +246,7 @@ impl Schema {
             }) => {
                 if let Some(UserDefinedTypeRepresentation::Enum { labels }) = representation {
                     let words = labels.into_iter().map(|label| label.value);
-                    let item = Item {
-                        place: file.place(name.span()),
-                        value: "value".to_owned(),
-                        is_type: true,
-                        data_type: ValueType::Known(Values::Text(Rule::listed(words))),
-                        is_array: false,
-                        is_reference: false,
-                        checks: Vec::new(),
-                        default: None,
-                    };
+                    let item = Item::listed(file.place(name.span()), words);
                     self.items.insert(key(&name), item);
                 }
             }
@@ -230,35 +257,34 @@ impl Schema {
                     self.left_out.push((what, file.place(table.name.span())));
                 }
                 table.columns.iter().for_each(|column| {
-                    let (data_type, is_array) = value_type(&column.data_type);
                     let options = column.options.iter().map(|option| &option.option);
+                    let own = |expr: &Expr| (expr.clone(), Arc::clone(file.path));
                     let checks = options.clone().filter_map(|option| match option {
-                        ColumnOption::Check(check) => Some(checked(file, check)),
+                        ColumnOption::Check(check) => Some(own(&check.expr)),
                         _ => None,
                     });
                     let default = options.clone().find_map(|option| match option {
-                        ColumnOption::Default(value) => Some(located(file, value)),
+                        ColumnOption::Default(value) => Some(own(value)),
                         _ => None,
                     });
-                    let item = Item {
-                        place: file.place(column.name.span),
-                        value: column.name.value.to_lowercase(),
-                        is_type: false,
-                        data_type,
-                        is_array,
-                        is_reference: options
-                            .clone()
-                            .any(|option| matches!(option, ColumnOption::ForeignKey(_))),
-                        checks: checks.collect(),
+                    let column_name = column.name.value.to_lowercase();
+                    let mut item = Item::new(
+                        file.place(column.name.span),
+                        Some(&column_name),
+                        &column.data_type,
+                        checks.collect(),
                         default,
-                    };
+                    );
+                    item.is_reference = options
+                        .clone()
+                        .any(|option| matches!(option, ColumnOption::ForeignKey(_)));
                     self.items.insert(column_key(&name, &column.name), item);
                 });
                 let columns: Vec<_> = table.columns.iter().map(|c| c.name.clone()).collect();
                 table
                     .constraints
                     .iter()
-                    .for_each(|constraint| self.constrain(file, &name, &columns, constraint));
+                    .for_each(|constraint| self.constrain(file.path, &name, &columns, constraint));
             }
             Ok(Statement::AlterTable(alter)) => {
                 let name = key(&alter.name);
@@ -274,7 +300,7 @@ impl Schema {
                     .iter()
                     .for_each(|operation| match operation {
                         AlterTableOperation::AddConstraint { constraint, .. } => {
-                            self.constrain(file, &name, &columns, constraint);
+                            self.constrain(file.path, &name, &columns, constraint);
                         }
                         AlterTableOperation::AddColumn { .. }
                         | AlterTableOperation::DropColumn { .. }
@@ -291,13 +317,14 @@ impl Schema {
     }
 
     /// Give the rule of a table to its column, if it is about only one.
-    fn constrain(
+    pub fn constrain(
         &mut self,
-        file: &File<'_>,
+        path: &Arc<Path>,
         table: &str,
         columns: &[Ident],
         constraint: &TableConstraint,
     ) {
+        let file = &File { path };
         match constraint {
             TableConstraint::ForeignKey(key) => key.columns.iter().for_each(|column| {
                 if let Some(item) = self.items.get_mut(&column_key(table, column)) {
@@ -434,6 +461,9 @@ impl Schema {
             what: what.to_owned(),
             place: item.place.clone(),
         };
+        if let Some(doubt) = &item.doubt {
+            return Err(doubt.clone());
+        }
         if let ValueType::OddText(why) = &item.data_type {
             return Err(refuse(why));
         }
@@ -480,8 +510,14 @@ impl Schema {
 const NOT_CURRENT: &str =
     "give the tables and types as they are now, for example from pg_dump --schema-only";
 
+pub fn parse(tokens: Vec<TokenWithSpan>) -> Result<Statement, ParserError> {
+    Parser::new(&PostgreSqlDialect {})
+        .with_tokens_with_locations(tokens)
+        .parse_statement()
+}
+
 /// Words between CREATE and TABLE.
-const MODIFIERS: &[Keyword] = &[
+pub const MODIFIERS: &[Keyword] = &[
     Keyword::UNLOGGED,
     Keyword::TEMP,
     Keyword::TEMPORARY,
@@ -491,7 +527,7 @@ const MODIFIERS: &[Keyword] = &[
 ];
 
 /// Names without quotes and in lower case, as PostgreSQL reads them.
-fn key(name: &ObjectName) -> String {
+pub fn key(name: &ObjectName) -> String {
     name.to_string().replace('"', "").to_lowercase()
 }
 

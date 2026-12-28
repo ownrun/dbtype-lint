@@ -5,8 +5,9 @@ branding:
   color: blue
 inputs:
   sql:
-    description: SQL files or folders with the types and tables as they are now, with spaces between them
-    required: true
+    description: SQL files or folders with the types and tables as they are now, with spaces between them. Give this, or migrations
+  migrations:
+    description: Folders with SQL migrations, with spaces between them
   rust:
     description: Rust crates, folders or files, with spaces between them
     required: true
@@ -36,7 +37,8 @@ runs:
     - shell: bash
       env:
         SQL: ${{ inputs.sql }}
+        MIGRATIONS: ${{ inputs.migrations }}
         RUST: ${{ inputs.rust }}
         KNOWN: ${{ inputs.known }}
       # shellcheck disable=SC2086 # The paths are split at spaces.
-      run: ~/.dbtype-lint/bin/dbtype-lint --sql $SQL --rust $RUST ${KNOWN:+--known "$KNOWN"}
+      run: ~/.dbtype-lint/bin/dbtype-lint ${SQL:+--sql $SQL} ${MIGRATIONS:+--migrations $MIGRATIONS} --rust $RUST ${KNOWN:+--known "$KNOWN"}

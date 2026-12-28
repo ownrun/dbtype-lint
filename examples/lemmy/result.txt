@@ -1,4 +1,8 @@
+left out: comment.path: no single type ltree is in these files (code/migrations/2022-07-07-182650_comment_ltrees/up.sql:48)
 differ: sort_type_enum and SortType accept different values
   = value: only Rust has `Controversial`
   = example: only Rust accepts "Controversial"
-0 match, 0 partly, 1 differ, 0 missing, 0 unnamed, 0 not checked, 0 left out, 0 known, 0 outdated
+not checked: cannot read the rule of the Rust type ListingTypeEnum
+not checked: cannot read the rule of the Rust type PostListingModeEnum
+not checked: cannot read the rule of the Rust type RegistrationModeEnum
+0 match, 0 partly, 1 differ, 0 missing, 0 unnamed, 3 not checked, 1 left out, 99 known, 0 outdated

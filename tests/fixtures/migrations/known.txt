@@ -1,0 +1,13 @@
+people.role = Role
+people.tariff = Plan
+people.color = Color
+people.level_2 = Level
+people.level
+jobs.status = Status
+jobs.kind
+shelves.height = Height
+shelves.depth = Depth
+shelves.width = Width
+boxes.lid = Lid
+owners.name
+tags.word = Word

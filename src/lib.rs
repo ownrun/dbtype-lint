@@ -4,6 +4,7 @@
 
 pub mod amount;
 pub mod bytes;
+pub mod migrations;
 pub mod pattern;
 pub mod report;
 pub mod rule;
@@ -143,10 +144,15 @@ fn files(path: &Path, extension: &str) -> anyhow::Result<Vec<PathBuf>> {
     Ok(nested.concat())
 }
 
-/// Compare the types and tables below `sql` with the crates, folders or files in `rust`. The file
-/// `known` lists columns that may go without a type, or without a comparison, for now. It can also
+/// Compare the types and tables below `sql`, and those that the files below `migrations` leave, with
+/// the crates, folders or files in `rust`. The file `known` lists columns that may go without a type, or without a comparison, for now. It can also
 /// name the Rust type of a column or of an SQL type: `users.status = Status`.
-pub fn check(sql: &[PathBuf], rust: &[PathBuf], known: Option<&Path>) -> anyhow::Result<Report> {
+pub fn check(
+    sql: &[PathBuf],
+    migrations: &[PathBuf],
+    rust: &[PathBuf],
+    known: Option<&Path>,
+) -> anyhow::Result<Report> {
     let mut sources = BTreeMap::new();
     let mut load = |paths: Vec<PathBuf>| {
         paths
@@ -167,6 +173,18 @@ pub fn check(sql: &[PathBuf], rust: &[PathBuf], known: Option<&Path>) -> anyhow:
     load(sql_paths.concat())?
         .iter()
         .for_each(|(path, text)| schema.read(path, text));
+    let mut steps = Vec::new();
+    for path in migrations {
+        let mut found = files(path, "sql")?;
+        found.retain(|path| !migrations::is_down(path));
+        found.sort_by_cached_key(|path| migrations::order(path));
+        steps.extend(found);
+    }
+    let mut followed = migrations::Migrations::default();
+    load(steps)?
+        .iter()
+        .for_each(|(path, text)| followed.read(path, text));
+    followed.finish(&mut schema);
 
     let mut source = rust::Crate::default();
     let rust_paths: Vec<_> = rust

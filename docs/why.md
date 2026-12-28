@@ -44,9 +44,10 @@ To try it, run [this example](../examples/demo-columns).
 
 ```sh
 cargo install --locked --git https://github.com/ownrun/dbtype-lint
-pg_dump --schema-only mydb > schema.sql
-dbtype-lint --sql schema.sql --rust src
+dbtype-lint --migrations migrations --rust src
 ```
+
+If you have a file with the tables instead, use `--sql schema.sql`.
 
 It does not run your code or connect to the database. It also compares lengths, patterns and numbers.
 
@@ -57,5 +58,4 @@ of the columns to skip.
 ## When it does not help
 
 - The database has no rule, only a plain `text` column.
-- You only have migrations. It does not replay them, so use `pg_dump`.
 - The mistake is in a query. It only compares types.
