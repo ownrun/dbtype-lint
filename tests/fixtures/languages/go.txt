@@ -1,0 +1,197 @@
+match: public.orders.color and Color
+match: public.orders.size and Size
+match: public.people.age and Age
+match: public.people.digest and Digest
+match: public.people.handle and Handle
+match: public.people.plan and Plan
+match: public.people.state and State
+partly: public.orders.unit accepts all that Unit accepts, maybe more: code can make other values than the constants (go/models/order.go:81)
+partly: public.people.zip accepts all that Zip accepts, maybe more: cannot read this condition (go/people/person.go:61)
+differ: public.order_status and OrderStatus accept different values
+ --> schema.sql:1:13
+  |
+1 | CREATE TYPE public.order_status AS ENUM ('new', 'paid', 'sent');
+  |             ^^^^^^^^^^^^^^^^^^^ the SQL type
+ --> go/models/order.go:8:6
+  |
+8 | type OrderStatus string
+  |      ^^^^^^^^^^^ the Go type
+  = value: only SQL has `sent`
+  = example: only SQL accepts "sent"
+
+differ: public.orders.code and Code accept different values
+  --> schema.sql:14:5
+   |
+14 |     code text NOT NULL CHECK (length(code) <= 2)
+   |     ^^^^ the SQL column
+  --> go/models/order.go:88:6
+   |
+88 | type Code string
+   |      ^^^^ the Go type
+   --> go/models/order.go:105:2
+    |
+105 | 	Code   Code
+    |  ^^^^ Order.Code holds Code
+  = example: only Go accepts "none"
+
+differ: public.orders.kind and Kind accept different values
+  --> schema.sql:12:5
+   |
+12 |     kind text NOT NULL CHECK (kind IN ('a', 'b')),
+   |     ^^^^ the SQL column
+  --> go/models/order.go:74:6
+   |
+74 | type Kind string
+   |      ^^^^ the Go type
+   --> go/models/order.go:103:2
+    |
+103 | 	Kind   Kind
+    |  ^^^^ Order.Kind holds Kind
+  = value: only SQL has `b`
+  = example: only SQL accepts "b"
+
+differ: public.orders.level and Level accept different values
+ --> schema.sql:7:5
+  |
+7 |     level integer NOT NULL CHECK (level IN (0, 1, 2)),
+  |     ^^^^^ the SQL column
+  --> go/models/order.go:37:6
+   |
+37 | type Level int
+   |      ^^^^^ the Go type
+  --> go/models/order.go:98:2
+   |
+98 | 	Level  sql.Null[Level] `gorm:"not null;column:level"`
+   |  ^^^^^ Order.Level holds Level
+  = numbers: SQL allows 0 to 2, Go allows 0 to 2, 4
+  = example: only Go accepts 4
+
+differ: public.people.motto and Motto accept different values
+  --> schema.sql:27:5
+   |
+27 |     motto text NOT NULL CHECK (length(motto) BETWEEN 1 AND 40),
+   |     ^^^^^ the SQL column
+  --> go/people/person.go:36:6
+   |
+36 | type Motto string
+   |      ^^^^^ the Go type
+  --> go/people/person.go:77:2
+   |
+77 | 	Motto  Motto        `db:"motto"`
+   |  ^^^^^ Person.Motto holds Motto
+  = longest text: SQL allows 40, Go allows 50
+  = example: only Go accepts a text of 41 characters
+
+differ: public.user_accounts.role_name and Role accept different values
+  --> schema.sql:18:5
+   |
+18 |     role_name text NOT NULL CHECK (role_name IN ('admin', 'member')),
+   |     ^^^^^^^^^ the SQL column
+ --> go/other/account.go:5:6
+  |
+5 | type Role string
+  |      ^^^^ the Go type
+  --> go/other/account.go:23:2
+   |
+23 | 	RoleName Role
+   |  ^^^^^^^^ Account.RoleName holds Role
+  = value: only Go has `guest`
+  = example: only Go accepts "guest"
+
+unnamed: public.orders.flags needs a type of its own
+  --> schema.sql:10:5
+   |
+10 |     flags integer NOT NULL CHECK (flags >= 0),
+   |     ^^^^^ this column has a rule of its own
+   --> go/models/order.go:101:2
+    |
+101 | 	Flags  Flags
+    |  ^^^^^ Order.Flags has a type without a rule
+
+unnamed: public.orders.label needs a type of its own
+ --> schema.sql:9:5
+  |
+9 |     label varchar(3) NOT NULL,
+  |     ^^^^^ this column takes any text
+
+unnamed: public.orders.note needs a type of its own
+ --> schema.sql:8:5
+  |
+8 |     note varchar(5) NOT NULL,
+  |     ^^^^ this column takes any text
+
+unnamed: public.people.nick needs a type of its own
+  --> schema.sql:26:5
+   |
+26 |     nick varchar(20) NOT NULL,
+   |     ^^^^ this column takes any text
+
+unnamed: public.user_accounts.plan needs a type of its own
+  --> schema.sql:19:5
+   |
+19 |     plan text NOT NULL CHECK ("user_accounts"."plan" IN ('free', 'pro')),
+   |     ^^^^ this column has a rule of its own
+  --> go/other/account.go:24:2
+   |
+24 | 	Plan     string
+   |  ^^^^ Account.Plan has a type without a rule
+
+not checked: cannot compare public.orders.source: the type of its field is unclear
+  --> schema.sql:11:5
+   |
+11 |     source text NOT NULL CHECK (source IN ('web', 'app')),
+   |     ^^^^^^ the SQL column
+   --> go/models/order.go:102:2
+    |
+102 | 	Source Source
+    |  ^^^^^^ the type of this field writes its values with code of its own
+
+not checked: cannot compare public.people.phone: cannot read the rule of Phone
+  --> go/people/person.go:70:2
+   |
+70 | 	s, err := normalize(s)
+   |  ^^^^^^^^^^^^^^^^^^^^^^ cannot read this step
+  --> schema.sql:33:5
+   |
+33 |     phone text NOT NULL CHECK (length(phone) <= 15)
+   |     ^^^^^ the SQL column
+  --> go/people/person.go:83:2
+   |
+83 | 	Phone  Phone        `db:"phone"`
+   |  ^^^^^ Person.Phone holds Phone
+
+not checked: cannot compare public.user_accounts.state: the type of its field is unclear
+  --> schema.sql:20:5
+   |
+20 |     state text NOT NULL CHECK (state IN ('on', 'off')),
+   |     ^^^^^ the SQL column
+  --> go/other/account.go:25:2
+   |
+25 | 	State    models.State
+   |  ^^^^^ no single type of this name is in these files
+
+not checked: cannot compare public.user_accounts.theme: the type of its field is unclear
+  --> schema.sql:21:5
+   |
+21 |     theme text CHECK (theme IN ('dark', 'light')),
+   |     ^^^^^ the SQL column
+  --> go/other/account.go:26:2
+   |
+26 | 	Theme    []string
+   |  ^^^^^ this field holds a list
+
+not checked: cannot compare public.user_accounts.tier: cannot read the rule of Tier
+  --> go/other/account.go:18:2
+   |
+18 | 	NumTiers
+   |  ^^^^^^^^ cannot tell if this constant is a value or a limit
+  --> schema.sql:22:5
+   |
+22 |     tier integer NOT NULL CHECK (tier IN (1, 2))
+   |     ^^^^ the SQL column
+  --> go/other/account.go:27:2
+   |
+27 | 	Tier     Tier
+   |  ^^^^ Account.Tier holds Tier
+
+7 match, 2 partly, 6 differ, 0 missing, 5 unnamed, 5 not checked, 0 left out

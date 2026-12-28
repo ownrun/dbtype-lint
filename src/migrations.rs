@@ -10,14 +10,14 @@ use std::sync::Arc;
 
 use sqlparser::ast::{
     AlterColumnOperation, AlterTableOperation, AlterTypeOperation, ArrayElemTypeDef, ColumnDef,
-    ColumnOption, CreateTable, DataType, Expr, Ident, ObjectName, ObjectType, RenameTableNameKind,
-    Spanned as _, Statement, TableConstraint, UserDefinedTypeRepresentation, Value,
-    visit_expressions_mut,
+    ColumnOption, CreateTable, CreateTableLikeKind, DataType, Expr, Ident, ObjectName, ObjectType,
+    RenameTableNameKind, Spanned as _, Statement, TableConstraint, UserDefinedTypeRepresentation,
+    Value, visit_expressions_mut,
 };
-use sqlparser::dialect::PostgreSqlDialect;
 use sqlparser::keywords::Keyword;
-use sqlparser::tokenizer::{Location, Span, Token, TokenWithSpan, Tokenizer};
+use sqlparser::tokenizer::{Location, Span, Token, TokenWithSpan};
 
+use crate::database::{Collation, Database, is_word, keyword, parts, table_collation};
 use crate::report::{Place, Unreadable};
 use crate::sql::{self, MODIFIERS, Schema, key, place, values_in};
 
@@ -27,6 +27,7 @@ struct Column {
     place: Place,
     data_type: DataType,
     default: Option<(Expr, Arc<Path>)>,
+    collation: Collation,
     doubt: Option<Unreadable>,
 }
 
@@ -35,6 +36,7 @@ impl Column {
         let default = |column: &Self| column.default.as_ref().map(|(value, _)| value.clone());
         self.data_type == other.data_type
             && default(self) == default(other)
+            && self.collation == other.collation
             && self.doubt.is_some() == other.doubt.is_some()
     }
 }
@@ -63,6 +65,7 @@ struct Table {
     place: Place,
     columns: Vec<Column>,
     constraints: Vec<Constraint>,
+    collation: Option<String>,
     /// Some columns come from a query or from another table.
     has_others: bool,
 }
@@ -72,6 +75,36 @@ impl Table {
         let name = lower(name);
         let found = self.columns.iter_mut().find(|column| column.name == name);
         found.ok_or_else(|| Failure::from("no earlier migration creates the column"))
+    }
+
+    /// The rules use the new name then.
+    fn rename_column(&mut self, path: &Arc<Path>, old: &Ident, new: &Ident) -> Result<(), Failure> {
+        let column = self.column(old)?;
+        column.name = lower(new);
+        column.place = place(path, new.span);
+        let rename = |ident: &mut Ident| {
+            if lower(ident) == lower(old) {
+                ident.value.clone_from(&new.value);
+            }
+        };
+        let rules = self.constraints.iter_mut();
+        rules.for_each(|rule| match &mut rule.rule {
+            TableConstraint::Check(check) => {
+                let _ = visit_expressions_mut(&mut check.expr, |expr| {
+                    match expr {
+                        Expr::Identifier(ident) => rename(ident),
+                        Expr::CompoundIdentifier(parts) => {
+                            parts.last_mut().into_iter().for_each(rename);
+                        }
+                        _ => {}
+                    }
+                    ControlFlow::<()>::Continue(())
+                });
+            }
+            TableConstraint::ForeignKey(key) => key.columns.iter_mut().for_each(rename),
+            _ => {}
+        });
+        Ok(())
     }
 }
 
@@ -103,10 +136,21 @@ impl From<&str> for Failure {
     }
 }
 
+fn default_of<'a>(
+    path: &Arc<Path>,
+    mut options: impl Iterator<Item = &'a ColumnOption>,
+) -> Option<(Expr, Arc<Path>)> {
+    options.find_map(|option| match option {
+        ColumnOption::Default(value) => Some((value.clone(), Arc::clone(path))),
+        _ => None,
+    })
+}
+
 const NOT_CREATED: &str = "no earlier migration creates it";
 
 #[derive(Debug, Clone, Default)]
 pub struct Migrations {
+    database: Database,
     tables: BTreeMap<String, Table>,
     types: BTreeMap<String, Type>,
     /// Tables that are gone after the migration, or that could not be read.
@@ -207,15 +251,13 @@ fn plain_type(data_type: &DataType) -> DataType {
     data_type
 }
 
-fn keyword(token: &TokenWithSpan) -> Option<Keyword> {
-    match &token.token {
-        Token::Word(word) => Some(word.keyword),
-        _ => None,
-    }
-}
-
 const OBJECTS: &[Keyword] = &[Keyword::TABLE, Keyword::TYPE, Keyword::DOMAIN];
-const VERBS: &[Keyword] = &[Keyword::CREATE, Keyword::ALTER, Keyword::DROP];
+const VERBS: &[Keyword] = &[
+    Keyword::CREATE,
+    Keyword::ALTER,
+    Keyword::DROP,
+    Keyword::RENAME,
+];
 /// The words after `ALTER TABLE` that can change which values are accepted.
 const CHANGES: &[Keyword] = &[
     Keyword::ADD,
@@ -223,6 +265,8 @@ const CHANGES: &[Keyword] = &[
     Keyword::RENAME,
     Keyword::TYPE,
     Keyword::DEFAULT,
+    Keyword::MODIFY,
+    Keyword::CHANGE,
 ];
 
 /// Where a statement about a table or a type starts.
@@ -237,6 +281,73 @@ fn start(tokens: &[TokenWithSpan]) -> Option<usize> {
         [(at, verb), (_, object)] if VERBS.contains(verb) && OBJECTS.contains(object) => Some(*at),
         _ => None,
     })
+}
+
+/// The number of tokens in `ALTER TABLE IF EXISTS ONLY app.users`.
+fn head_length(tokens: &[TokenWithSpan]) -> usize {
+    let skipped = [Keyword::IF, Keyword::EXISTS, Keyword::ONLY];
+    let mut at = 2;
+    while tokens
+        .get(at)
+        .and_then(keyword)
+        .is_some_and(|word| skipped.contains(&word))
+    {
+        at += 1;
+    }
+    while tokens
+        .get(at + 1)
+        .is_some_and(|token| token.token == Token::Period)
+    {
+        at += 2;
+    }
+    (at + 1).min(tokens.len())
+}
+
+/// Whether a change that the parser does not know can be about values. Keys and the time of a check
+/// are not.
+fn can_change(operation: &[TokenWithSpan]) -> bool {
+    let words: Vec<_> = operation.iter().filter_map(keyword).collect();
+    let keys = [
+        Keyword::KEY,
+        Keyword::INDEX,
+        Keyword::PRIMARY,
+        Keyword::UNIQUE,
+        Keyword::FULLTEXT,
+        Keyword::SPATIAL,
+        Keyword::PARTITION,
+    ];
+    match words[..] {
+        _ if words.contains(&Keyword::ENFORCED) => true,
+        [Keyword::ADD | Keyword::DROP | Keyword::RENAME, next, ..] if keys.contains(&next) => false,
+        [Keyword::ALTER, Keyword::CONSTRAINT | Keyword::INDEX, ..] => false,
+        _ => words.iter().any(|word| CHANGES.contains(word)),
+    }
+}
+
+/// The names in `IF NOT EXISTS (SELECT ... FROM pg_type WHERE typname = 'mood')`.
+fn names_if_missing(condition: &[TokenWithSpan]) -> Vec<&str> {
+    let end = start(condition).unwrap_or(condition.len());
+    let condition = &condition[..end];
+    let words: Vec<_> = condition.iter().filter_map(keyword).collect();
+    let is_not = words
+        .windows(3)
+        .find(|words| words[0] == Keyword::IF)
+        .is_some_and(|words| words[1..] == [Keyword::NOT, Keyword::EXISTS]);
+    let is_catalog = condition.iter().any(|token| match &token.token {
+        Token::Word(word) => {
+            let word = word.value.to_lowercase();
+            word.starts_with("pg_") || word == "information_schema"
+        }
+        _ => false,
+    });
+    if !is_not || !is_catalog || words.contains(&Keyword::OR) {
+        return Vec::new();
+    }
+    let texts = condition.iter().filter_map(|token| match &token.token {
+        Token::SingleQuotedString(name) => Some(name.as_str()),
+        _ => None,
+    });
+    texts.collect()
 }
 
 /// Texts that a script runs, such as `ALTER TABLE %I DROP CONSTRAINT x`. The result says whether they
@@ -256,7 +367,9 @@ fn dynamic_change(texts: &str) -> Option<Keyword> {
             rest.take_while(|word| !word.contains(';'))
         };
         let is_change = |word: &String| {
-            let changes = ["ADD", "DROP", "RENAME", "TYPE", "DEFAULT"];
+            let changes = [
+                "ADD", "DROP", "RENAME", "TYPE", "DEFAULT", "MODIFY", "CHANGE",
+            ];
             changes.contains(&word.as_str())
         };
         match (pair[0].as_str(), object(&pair[1])) {
@@ -283,58 +396,6 @@ fn is_about_keys(texts: &[&str]) -> bool {
         && !all.contains("DROP TABLE")
 }
 
-/// Without two parts that say nothing about values, and that the parser does not read:
-/// `CONSTRAINT name NOT NULL column` between the columns, which PostgreSQL 18 writes, and
-/// `ALTER CONSTRAINT name NOT DEFERRABLE` after another change.
-fn readable(tokens: &[TokenWithSpan]) -> Vec<TokenWithSpan> {
-    let tokens: Vec<_> = tokens
-        .iter()
-        .filter(|token| !matches!(token.token, Token::Whitespace(_)))
-        .cloned()
-        .collect();
-    let mut kept: Vec<TokenWithSpan> = Vec::new();
-    let mut at = 0;
-    while at < tokens.len() {
-        let rest = &tokens[at..];
-        let word = |at: usize| rest.get(at).and_then(keyword);
-        let named = if word(1) == Some(Keyword::CONSTRAINT) {
-            2
-        } else {
-            0
-        };
-        let is_rule = rest[0].token == Token::Comma
-            && word(named + 1) == Some(Keyword::NOT)
-            && word(named + 2) == Some(Keyword::NULL)
-            && word(named + 3).is_some()
-            && matches!(
-                rest.get(named + 4).map(|token| &token.token),
-                Some(Token::Comma | Token::RParen)
-            );
-        let is_timing = rest[0].token == Token::Comma
-            && word(1) == Some(Keyword::ALTER)
-            && word(2) == Some(Keyword::CONSTRAINT);
-        if is_rule {
-            at += named + 4;
-        } else if is_timing {
-            let mut rest = rest.iter().skip(1);
-            at += rest
-                .position(|t| t.token == Token::Comma)
-                .unwrap_or(rest.len())
-                + 1;
-        } else {
-            kept.push(rest[0].clone());
-            at += 1;
-        }
-    }
-    kept
-}
-
-fn tokens_of(text: &str) -> Result<Vec<TokenWithSpan>, (Location, String)> {
-    Tokenizer::new(&PostgreSqlDialect {}, text)
-        .tokenize_with_location()
-        .map_err(|err| (err.location, err.message))
-}
-
 /// Tools that keep both directions in one file start the second one with such a line.
 fn up_part(text: &str) -> &str {
     let is_down = |line: &str| {
@@ -352,10 +413,17 @@ fn up_part(text: &str) -> &str {
 }
 
 impl Migrations {
+    pub fn new(database: Database) -> Self {
+        Self {
+            database,
+            ..Self::default()
+        }
+    }
+
     /// Apply one file.
     pub fn read(&mut self, path: &Arc<Path>, text: &str) {
         let text = up_part(text);
-        let tokens = match tokens_of(text) {
+        let tokens = match self.database.tokens(text) {
             Ok(tokens) => tokens,
             Err((at, why)) => {
                 let place = place(path, Span::new(at, at));
@@ -365,9 +433,89 @@ impl Migrations {
                 return;
             }
         };
+        let tokens = if self.database == Database::Mysql {
+            self.without_procedures(path, tokens)
+        } else {
+            tokens
+        };
         tokens
             .split(|token| token.token == Token::SemiColon)
             .for_each(|statement| self.read_statement(path, statement));
+    }
+
+    /// MySQL has no conditions outside of procedures, so many migrations make one, call it and drop
+    /// it. The statements in its body do not run on their own.
+    fn without_procedures(
+        &mut self,
+        path: &Arc<Path>,
+        tokens: Vec<TokenWithSpan>,
+    ) -> Vec<TokenWithSpan> {
+        let mut kept = Vec::new();
+        let mut rest = &tokens[..];
+        let kinds = [
+            Keyword::PROCEDURE,
+            Keyword::FUNCTION,
+            Keyword::TRIGGER,
+            Keyword::EVENT,
+        ];
+        while let Some(at) = rest
+            .iter()
+            .position(|t| keyword(t) == Some(Keyword::CREATE))
+        {
+            let statement = &rest[at..];
+            let end = statement.iter().position(|t| t.token == Token::SemiColon);
+            let head = &statement[..end.unwrap_or(statement.len())];
+            let words = || head.iter().filter_map(keyword);
+            let is_routine = words().take(8).any(|word| kinds.contains(&word));
+            let begin = head.iter().position(|t| keyword(t) == Some(Keyword::BEGIN));
+            let Some(begin) = begin.filter(|_| is_routine) else {
+                let end = at + head.len();
+                kept.extend_from_slice(&rest[..end]);
+                rest = &rest[end..];
+                continue;
+            };
+            kept.extend_from_slice(&rest[..at]);
+            let solid: Vec<_> = statement
+                .iter()
+                .enumerate()
+                .skip(begin)
+                .filter(|(_, token)| !matches!(token.token, Token::Whitespace(_)))
+                .collect();
+            let mut depth = 0;
+            let end = solid.iter().enumerate().find_map(|(index, (at, token))| {
+                let word = |index: usize| solid.get(index).and_then(|(_, token)| keyword(token));
+                let ends_block = solid.get(index + 1).is_some_and(|(_, token)| {
+                    ["IF", "LOOP", "WHILE", "REPEAT"]
+                        .iter()
+                        .any(|word| is_word(token, word))
+                });
+                match keyword(token) {
+                    Some(Keyword::BEGIN) => depth += 1,
+                    Some(Keyword::CASE)
+                        if index.checked_sub(1).and_then(word) != Some(Keyword::END) =>
+                    {
+                        depth += 1;
+                    }
+                    Some(Keyword::END) if !ends_block => depth -= 1,
+                    _ => {}
+                }
+                (depth == 0).then_some(*at)
+            });
+            let end = end.map_or(statement.len(), |end| end + 1);
+            let body: String = statement[..end]
+                .iter()
+                .map(|t| t.token.to_string())
+                .collect();
+            let here = place(path, statement[0].span);
+            if dynamic_change(&body).is_some() {
+                self.doubt_words(&body, "a procedure can do it", &here);
+                let what = "a procedure that can change tables".to_owned();
+                self.left_out.push((what, here));
+            }
+            rest = &statement[end..];
+        }
+        kept.extend_from_slice(rest);
+        kept
     }
 
     fn read_statement(&mut self, path: &Arc<Path>, tokens: &[TokenWithSpan]) {
@@ -388,6 +536,11 @@ impl Migrations {
             [Keyword::DO, ..] => bodies.for_each(|(body, start, skipped)| {
                 self.read_script(path, body, start, skipped, &here);
             }),
+            // `SET @change = 'ALTER TABLE ...'; PREPARE statement FROM @change;`
+            [
+                Keyword::SET | Keyword::PREPARE | Keyword::SELECT | Keyword::WITH,
+                ..,
+            ] if self.database == Database::Mysql => self.read_prepared(path, tokens, &here),
             [Keyword::DROP, Keyword::SCHEMA, ..] => self.drop_schemas(tokens),
             [Keyword::CREATE, ..]
                 if words.contains(&Keyword::FUNCTION) || words.contains(&Keyword::PROCEDURE) =>
@@ -463,6 +616,82 @@ impl Migrations {
         self.types.retain(|name, _| is_kept(name));
     }
 
+    /// A text with a statement that a later `PREPARE` and `EXECUTE` run.
+    fn read_prepared(&mut self, path: &Arc<Path>, tokens: &[TokenWithSpan], here: &Place) {
+        let texts: Vec<_> = tokens
+            .iter()
+            .filter_map(|token| match &token.token {
+                Token::SingleQuotedString(text) | Token::DoubleQuotedString(text) => {
+                    Some((text.as_str(), token.span))
+                }
+                _ => None,
+            })
+            .collect();
+        let is_change = |(text, _): &&(&str, Span)| dynamic_change(text).is_some();
+        let changes: Vec<_> = texts.iter().filter(is_change).collect();
+        // A foreign key has no rule for values.
+        let is_key = |(text, _): &&(&str, Span)| {
+            text.to_uppercase().contains(" DROP FOREIGN KEY ") && !text.contains(',')
+        };
+        let (text, span) = match changes[..] {
+            _ if changes.iter().all(is_key) => return,
+            [(text, span)] if !tokens.iter().any(|token| is_word(token, "CONCAT")) => (text, span),
+            _ => {
+                let all: Vec<_> = texts.iter().map(|(text, _)| *text).collect();
+                self.doubt_words(&all.join(" "), "a text has the statement", here);
+                let what = "a text with a statement about tables".to_owned();
+                return self.left_out.push((what, here.clone()));
+            }
+        };
+        let Ok(mut inner) = self.database.tokens(text) else {
+            self.doubt_words(text, "a text has the statement", here);
+            let what = "a text that cannot be read".to_owned();
+            return self.left_out.push((what, here.clone()));
+        };
+        inner.iter_mut().for_each(|token| token.span = *span);
+        let is_open = tokens
+            .iter()
+            .any(|token| is_word(token, "IF") || is_word(token, "CASE"));
+        // `IF((SELECT ... FROM information_schema.columns WHERE column_name = 'note') > 0, ...)` is
+        // there so that the change is made only once.
+        let is_about = |name: &str| {
+            let mut others = texts.iter().filter(|(other, _)| other != text);
+            others.any(|(other, _)| other.eq_ignore_ascii_case(name))
+        };
+        let is_catalog = tokens
+            .iter()
+            .any(|token| is_word(token, "information_schema"));
+        for piece in inner.split(|token| token.token == Token::SemiColon) {
+            let Some(at) = start(piece) else {
+                continue;
+            };
+            let piece = &piece[at..];
+            let table = name_of(piece);
+            let is_named = |token: &TokenWithSpan| match &token.token {
+                Token::Word(word) => {
+                    !word.value.eq_ignore_ascii_case(last(&table)) && is_about(&word.value)
+                }
+                _ => false,
+            };
+            let is_once = is_catalog && is_about(last(&table)) && piece.iter().any(is_named);
+            let drops = piece
+                .iter()
+                .any(|token| keyword(token) == Some(Keyword::DROP));
+            let mut trial = self.clone();
+            match trial.change(path, piece, !is_open) {
+                Err((_, Failure::Exists)) if is_open => continue,
+                Err(_) if is_once && drops && find(&self.tables, &table).is_some() => continue,
+                Err((name, why)) => trial.give_up(&name, why, here),
+                Ok(()) if is_open && !is_once && trial.differs_from(self, here) => {
+                    let what = "a text that changes tables only in some cases".to_owned();
+                    trial.left_out.push((what, here.clone()));
+                }
+                Ok(()) => {}
+            }
+            *self = trial;
+        }
+    }
+
     /// The body of `DO`. Without a condition it is a list of statements.
     fn read_script(
         &mut self,
@@ -472,7 +701,7 @@ impl Migrations {
         skipped: usize,
         here: &Place,
     ) {
-        let Ok(mut tokens) = tokens_of(body) else {
+        let Ok(mut tokens) = self.database.tokens(body) else {
             let why = "this script cannot be read";
             if self.doubt_words(body, why, here) {
                 self.left_out.push((why.to_owned(), here.clone()));
@@ -535,13 +764,35 @@ impl Migrations {
         let controls: Vec<_> = pieces.iter().filter(is_control).collect();
         let is_open = !controls.is_empty() || has(Keyword::RETURN);
 
+        let has_elsif = tokens.iter().any(|token| match &token.token {
+            Token::Word(word) => ["ELSIF", "ELSEIF"].contains(&word.value.to_uppercase().as_str()),
+            _ => false,
+        });
+        let missing = match controls[..] {
+            [only] if !has(Keyword::RETURN) && !has(Keyword::ELSE) && !has_elsif => {
+                names_if_missing(only)
+            }
+            _ => Vec::new(),
+        };
+        let is_named = |name: &str| missing.iter().any(|one| one.eq_ignore_ascii_case(name));
+        let is_there = |piece: &&[TokenWithSpan]| {
+            start(piece).is_none_or(|at| {
+                let name = name_of(&piece[at..]);
+                keyword(&piece[at]) == Some(Keyword::CREATE)
+                    && is_named(last(&name))
+                    && (self.types.contains_key(&name) || self.tables.contains_key(&name))
+            })
+        };
+        // It only makes what is there already.
+        if pieces.iter().all(is_there) {
+            return;
+        }
+
         let mut trial = self.clone();
-        let mut has_change = false;
         for piece in &pieces {
             let Some(at) = start(piece) else {
                 continue;
             };
-            has_change = true;
             let is_handler = first(piece) == Some(Keyword::EXCEPTION);
             // Such as a type that is there already. PostgreSQL takes back the whole script then.
             match trial.change(path, &piece[at..], is_open || !has(Keyword::EXCEPTION)) {
@@ -554,55 +805,13 @@ impl Migrations {
                 Ok(()) => {}
             }
         }
-        if !has_change {
-            return;
-        }
-        let has_elsif = tokens.iter().any(|token| match &token.token {
-            Token::Word(word) => ["ELSIF", "ELSEIF"].contains(&word.value.to_uppercase().as_str()),
-            _ => false,
-        });
-        let is_first_time = match controls[..] {
-            [only] if !has(Keyword::RETURN) && !has(Keyword::ELSE) && !has_elsif => {
-                self.is_missing(only, &trial)
-            }
-            _ => false,
-        };
+        let (before, after) = (self.names(), trial.names());
+        let is_first_time = after.difference(&before).any(|(_, name)| is_named(name));
         if is_open && !is_first_time && trial.differs_from(self, here) {
             let what = "a script that changes tables or types only in some cases";
             trial.left_out.push((what.to_owned(), here.clone()));
         }
         *self = trial;
-    }
-
-    /// `IF NOT EXISTS (SELECT ... FROM pg_type WHERE typname = 'mood')`, for something that the
-    /// script then creates, and that is not there yet.
-    fn is_missing(&self, condition: &[TokenWithSpan], after: &Self) -> bool {
-        let end = start(condition).unwrap_or(condition.len());
-        let condition = &condition[..end];
-        let words: Vec<_> = condition.iter().filter_map(keyword).collect();
-        let position = words.iter().position(|word| *word == Keyword::IF);
-        let is_not = position
-            .is_some_and(|at| words.get(at + 1..at + 3) == Some(&[Keyword::NOT, Keyword::EXISTS]));
-        let is_catalog = condition.iter().any(|token| match &token.token {
-            Token::Word(word) => {
-                let word = word.value.to_lowercase();
-                word.starts_with("pg_") || word == "information_schema"
-            }
-            _ => false,
-        });
-        let is_joined = words.contains(&Keyword::OR);
-        let before = self.names();
-        let after = after.names();
-        let added: Vec<_> = after.difference(&before).map(|(_, name)| *name).collect();
-        is_not
-            && is_catalog
-            && !is_joined
-            && condition.iter().any(|token| match &token.token {
-                Token::SingleQuotedString(name) => {
-                    added.iter().any(|added| added.eq_ignore_ascii_case(name))
-                }
-                _ => false,
-            })
     }
 
     /// Everything that has a name, with what it belongs to.
@@ -703,21 +912,51 @@ impl Migrations {
         tokens: &[TokenWithSpan],
         replaces: bool,
     ) -> Result<(), (String, Failure)> {
-        let mut tokens = readable(tokens);
+        let mut tokens: Vec<_> = tokens
+            .iter()
+            .filter(|token| !matches!(token.token, Token::Whitespace(_)))
+            .cloned()
+            .collect();
         let is_alter = tokens.first().and_then(keyword) == Some(Keyword::ALTER);
         let is_domain = tokens.get(1).and_then(keyword) == Some(Keyword::DOMAIN);
         if is_alter && is_domain {
             // The parser does not know it. Its changes look like those of a table.
             tokens[1].token = Token::make_keyword("TABLE");
+            let at = head_length(&tokens);
+            let word = |at: usize| tokens.get(at).and_then(keyword);
+            // `SET DEFAULT 'a'` is about the value, as it is after `ALTER COLUMN x`.
+            if matches!(word(at), Some(Keyword::SET | Keyword::DROP))
+                && matches!(word(at + 1), Some(Keyword::DEFAULT | Keyword::NOT))
+            {
+                let words = [
+                    Token::make_keyword("ALTER"),
+                    Token::make_keyword("COLUMN"),
+                    Token::make_word("value", None),
+                ];
+                let span = tokens[at].span;
+                tokens.splice(at..at, words.map(|token| TokenWithSpan::new(token, span)));
+            }
         }
-        let statement = match sql::parse(tokens.clone()) {
+        let statement = match self.database.parse(&tokens) {
             Ok(statement) => statement,
             Err(err) => {
-                let mut words = tokens.iter().skip(2).filter_map(keyword);
-                if is_alter && !words.any(|word| CHANGES.contains(&word)) {
-                    return Ok(());
-                }
                 let name = name_of(&tokens);
+                if is_alter {
+                    let all = parts(&tokens);
+                    // The parser can know the other changes.
+                    if let [first, others @ ..] = &all[..]
+                        && !others.is_empty()
+                    {
+                        let length = head_length(first);
+                        self.change(path, first, replaces)?;
+                        return others.iter().try_for_each(|part| {
+                            self.change(path, &[&first[..length], part].concat(), replaces)
+                        });
+                    }
+                    if !can_change(&tokens[head_length(&tokens)..]) {
+                        return Ok(());
+                    }
+                }
                 if !is_alter {
                     self.ignored.insert(name.clone());
                 }
@@ -742,6 +981,13 @@ impl Migrations {
                 let body = Body::Domain(base, domain.default.clone().map(Box::new));
                 self.create_type(path, &domain.name, body, &domain.constraints, replaces)
             }
+            Statement::RenameTable(renames) => renames.iter().try_for_each(|rename| {
+                let old = known(&rename.old_name);
+                let table_name = RenameTableNameKind::To(rename.new_name.clone());
+                let operation = AlterTableOperation::RenameTable { table_name };
+                let result = self.alter_table(path, &old, &operation, false);
+                result.map(|_| ()).map_err(|why| (old, why))
+            }),
             Statement::AlterType(alter) => {
                 let name = known(&alter.name);
                 self.alter_type(&name, alter.operation)
@@ -832,8 +1078,12 @@ impl Migrations {
             place: place(path, table.name.span()),
             columns: Vec::new(),
             constraints: Vec::new(),
+            collation: table_collation(&table.table_options.to_string()),
             has_others: table.query.is_some() || table.like.is_some() || table.inherits.is_some(),
         };
+        if self.copy_table(name, &created, table.like.as_ref()) {
+            return Ok(());
+        }
         self.tables.insert(name.to_owned(), created);
         table
             .columns
@@ -842,7 +1092,61 @@ impl Migrations {
         table
             .constraints
             .iter()
-            .try_for_each(|rule| self.constrain(path, name, rule, None))
+            .try_for_each(|rule| self.constrain(path, name, rule, None))?;
+        if self.database == Database::Mysql {
+            self.count_rules(name, table);
+        }
+        Ok(())
+    }
+
+    /// MySQL counts the rules without a name in the order of the text, also those between the columns.
+    fn count_rules(&mut self, name: &str, table: &CreateTable) {
+        let columns = table.columns.iter().flat_map(|column| &column.options);
+        let own = columns.filter_map(|option| option.name.as_ref());
+        let rules = table.constraints.iter().filter_map(|rule| match rule {
+            TableConstraint::Check(check) => check.name.as_ref(),
+            _ => None,
+        });
+        let named: Vec<_> = own.chain(rules).map(lower).collect();
+        let Some(created) = self.tables.get_mut(name) else {
+            return;
+        };
+        let mut unnamed: Vec<_> = created
+            .constraints
+            .iter_mut()
+            .filter(|rule| !named.contains(&rule.name))
+            .filter_map(|rule| match &rule.rule {
+                TableConstraint::Check(check) => Some((check.expr.span().start, &mut rule.name)),
+                _ => None,
+            })
+            .collect();
+        unnamed.sort_by_key(|(start, _)| *start);
+        let numbers = (1..).zip(unnamed);
+        numbers.for_each(|(at, (_, rule))| *rule = format!("{}_chk_{at}", last(name)));
+    }
+
+    /// `CREATE TABLE a LIKE b` in MySQL has the columns and rules of `b`.
+    fn copy_table(&mut self, name: &str, new: &Table, like: Option<&CreateTableLikeKind>) -> bool {
+        let Some(CreateTableLikeKind::Plain(like)) = like else {
+            return false;
+        };
+        let found = find(&self.tables, &known(&like.name));
+        let Some(table) = found.as_ref().and_then(|found| self.tables.get(found)) else {
+            return false;
+        };
+        let mut copy = Table {
+            place: new.place.clone(),
+            ..table.clone()
+        };
+        let is_check = |rule: &Constraint| matches!(rule.rule, TableConstraint::Check(_));
+        copy.constraints.retain(is_check);
+        // MySQL counts them in the order of their old names.
+        // shortcut: a rule with `NOT ENFORCED` counts too. Keep such rules if a copied table has one.
+        copy.constraints.sort_by(|a, b| a.name.cmp(&b.name));
+        let rules = copy.constraints.iter_mut().enumerate();
+        rules.for_each(|(at, rule)| rule.name = format!("{}_chk_{}", last(name), at + 1));
+        self.tables.insert(name.to_owned(), copy);
+        true
     }
 
     fn table(&mut self, name: &str) -> Result<&mut Table, Failure> {
@@ -857,18 +1161,15 @@ impl Migrations {
         table: &str,
         column: &ColumnDef,
     ) -> Result<(), Failure> {
-        let default = column
-            .options
-            .iter()
-            .find_map(|option| match &option.option {
-                ColumnOption::Default(value) => Some((value.clone(), Arc::clone(path))),
-                _ => None,
-            });
+        let database = self.database;
+        let options = || column.options.iter().map(|option| &option.option);
+        let default = default_of(path, options());
         let added = Column {
             name: lower(&column.name),
             place: place(path, column.name.span),
             data_type: plain_type(&column.data_type),
             default,
+            collation: database.collation(options(), self.table(table)?.collation.as_deref()),
             doubt: None,
         };
         self.table(table)?.columns.push(added);
@@ -893,10 +1194,12 @@ impl Migrations {
         rule: &TableConstraint,
         name: Option<&Ident>,
     ) -> Result<(), Failure> {
-        if !matches!(
-            rule,
-            TableConstraint::Check(_) | TableConstraint::ForeignKey(_)
-        ) {
+        let is_kept = match rule {
+            TableConstraint::Check(check) => check.enforced != Some(false),
+            TableConstraint::ForeignKey(_) => true,
+            _ => false,
+        };
+        if !is_kept {
             return Ok(());
         }
         let columns: Vec<_> = self
@@ -962,6 +1265,15 @@ impl Migrations {
                 .chain(used.iter().map(String::as_str))
                 .chain([suffix])
                 .collect();
+            if self.database == Database::Mysql {
+                // MySQL counts them.
+                let start = if suffix == "check" { "chk" } else { "ibfk" };
+                let start = format!("{}_{start}_", last(owner));
+                let numbers = taken
+                    .iter()
+                    .filter_map(|name| name.strip_prefix(&start)?.parse::<u32>().ok());
+                return format!("{start}{}", numbers.max().unwrap_or(0) + 1);
+            }
             let first = parts.join("_");
             let mut name = first.clone();
             let mut count = 0;
@@ -1081,8 +1393,24 @@ impl Migrations {
             _ => None,
         };
         let ty = self.types.get_mut(&found);
-        let rules = &mut ty.ok_or_else(|| Failure::from(NOT_CREATED))?.constraints;
+        let Type {
+            constraints: rules,
+            body,
+            ..
+        } = ty.ok_or_else(|| Failure::from(NOT_CREATED))?;
         match operation {
+            AlterTableOperation::AlterColumn { op, .. } => {
+                let Body::Domain(_, default) = body else {
+                    return Err("it is no domain".into());
+                };
+                match op {
+                    AlterColumnOperation::SetDefault { value } => {
+                        *default = Some(Box::new(value.clone()));
+                    }
+                    AlterColumnOperation::DropDefault => *default = None,
+                    _ => {}
+                }
+            }
             AlterTableOperation::AddConstraint { .. } => rules.extend(added),
             AlterTableOperation::DropConstraint {
                 name, if_exists, ..
@@ -1114,6 +1442,9 @@ impl Migrations {
                 | Op::RenameTable { .. }
                 | Op::RenameConstraint { .. }
                 | Op::AlterColumn { .. }
+                | Op::ModifyColumn { .. }
+                | Op::ChangeColumn { .. }
+                | Op::DropForeignKey { .. }
         );
         if !is_change || self.ignored.contains(name) {
             return Ok(name.to_owned());
@@ -1126,6 +1457,7 @@ impl Migrations {
                 Err(NOT_CREATED.into())
             };
         };
+        let database = self.database;
         let table = self.table(&name)?;
         let has_column =
             |table: &Table, column: &str| table.columns.iter().any(|c| c.name == column);
@@ -1159,6 +1491,9 @@ impl Migrations {
             Op::DropConstraint {
                 name, if_exists, ..
             } => drop_rule(&mut table.constraints, &lower(name), *if_exists)?,
+            Op::DropForeignKey { name, .. } => {
+                table.constraints.retain(|rule| rule.name != lower(name));
+            }
             Op::RenameConstraint { old_name, new_name } => {
                 rename_rule(&mut table.constraints, old_name, new_name);
             }
@@ -1170,39 +1505,52 @@ impl Migrations {
             | Op::AlterColumn {
                 column_name: column,
                 ..
+            }
+            | Op::ModifyColumn {
+                col_name: column, ..
+            }
+            | Op::ChangeColumn {
+                old_name: column, ..
             } if table.has_others && !has_column(table, &lower(column)) => {}
             Op::RenameColumn {
                 old_column_name,
                 new_column_name,
             } => {
-                let column = table.column(old_column_name)?;
-                column.name = lower(new_column_name);
-                column.place = place(path, new_column_name.span);
-                let old = lower(old_column_name);
-                let rename = |ident: &mut Ident| {
-                    if lower(ident) == old {
-                        ident.value.clone_from(&new_column_name.value);
-                    }
+                table.rename_column(path, old_column_name, new_column_name)?;
+            }
+            Op::ModifyColumn {
+                col_name: old,
+                data_type,
+                options,
+                ..
+            }
+            | Op::ChangeColumn {
+                old_name: old,
+                data_type,
+                options,
+                ..
+            } => {
+                let new = match operation {
+                    Op::ChangeColumn { new_name, .. } => new_name,
+                    _ => old,
                 };
-                table
-                    .constraints
-                    .iter_mut()
-                    .for_each(|rule| match &mut rule.rule {
-                        TableConstraint::Check(check) => {
-                            let _ = visit_expressions_mut(&mut check.expr, |expr| {
-                                match expr {
-                                    Expr::Identifier(ident) => rename(ident),
-                                    Expr::CompoundIdentifier(parts) => {
-                                        parts.last_mut().into_iter().for_each(rename);
-                                    }
-                                    _ => {}
-                                }
-                                ControlFlow::<()>::Continue(())
-                            });
-                        }
-                        TableConstraint::ForeignKey(key) => key.columns.iter_mut().for_each(rename),
-                        _ => {}
-                    });
+                if lower(new) != lower(old) {
+                    table.rename_column(path, old, new)?;
+                }
+                let collation = table.collation.clone();
+                let column = table.column(new)?;
+                column.place = place(path, new.span);
+                column.data_type = plain_type(data_type);
+                column.default = default_of(path, options.iter());
+                column.collation = database.collation(options.iter(), collation.as_deref());
+                column.doubt = None;
+                options.iter().try_for_each(|option| match option {
+                    ColumnOption::Check(check) => {
+                        let rule = TableConstraint::Check(check.clone());
+                        self.constrain(path, &name, &rule, None)
+                    }
+                    _ => Ok(()),
+                })?;
             }
             Op::AlterColumn { column_name, op } => {
                 let column = table.column(column_name)?;
@@ -1223,7 +1571,16 @@ impl Migrations {
                 if self.tables.contains_key(&new) {
                     return Err(Failure::Exists);
                 }
-                if let Some(table) = self.tables.remove(&name) {
+                if let Some(mut table) = self.tables.remove(&name) {
+                    if database == Database::Mysql {
+                        // The names that MySQL made follow the table.
+                        let start = |table: &str| format!("{}_chk_", last(table));
+                        table.constraints.iter_mut().for_each(|rule| {
+                            if let Some(rest) = rule.name.strip_prefix(&start(&name)) {
+                                rule.name = format!("{}{rest}", start(&new));
+                            }
+                        });
+                    }
                     self.tables.insert(new.clone(), table);
                 }
                 let rules = self.tables.values_mut().flat_map(|t| &mut t.constraints);
@@ -1309,7 +1666,7 @@ impl Migrations {
                 Body::Domain(base, default) => {
                     let path = Arc::clone(&ty.place.path);
                     let default = default.map(|value| (*value, path));
-                    sql::Item::new(ty.place, None, &base, checks, default)
+                    sql::Item::new(schema.database, ty.place, None, &base, checks, default)
                 }
             };
             item.doubt = ty.doubt;
@@ -1324,7 +1681,15 @@ impl Migrations {
             table.columns.into_iter().for_each(|column| {
                 let named = Some(column.name.as_str());
                 let (data_type, default) = (&column.data_type, column.default);
-                let mut item = sql::Item::new(column.place, named, data_type, Vec::new(), default);
+                let mut item = sql::Item::new(
+                    schema.database,
+                    column.place,
+                    named,
+                    data_type,
+                    Vec::new(),
+                    default,
+                );
+                item.compare_with(column.collation);
                 item.doubt = column.doubt;
                 let key = format!("{name}.{}", column.name);
                 schema.items.insert(key, item);

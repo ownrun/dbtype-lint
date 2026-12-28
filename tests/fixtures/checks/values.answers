@@ -1,0 +1,53 @@
+Union "new" "paid"
+Lead "a" "b" "c"
+Escaped "" "it's" "tab\t" "a\\b"
+Plain "new" "old"
+Numbers 1 2 -3 16 1000
+Chained "new" "paid" "a" "b" "c" "z"
+Text "new" "paid"
+Count 0 1 5 6 -1
+OneMember "new" "paid"
+OneNumber 5
+MemberName "New" "Paid"
+OfConstant "a" "name"
+OfTwo "two"
+NotOfLet other
+NotOfAnnotated other
+Element "a" "new" "name" "t"
+MoreElement "a" "new" "name" "t" "more"
+FrozenElement "x" "y"
+NotLoose other
+StateValue "name" "on" "off"
+StateKey "On" "is-off" "Named"
+CodeValue 1 9
+NotDeep other
+NotLooseState other
+NotOne "on"
+KindId "a" "b"
+KindSize 1 2
+NotLooseKind other
+Without "new" "t"
+Only "name" "on" "off"
+Always "new" "paid"
+NotCapital "NEW" "PAID"
+Template "a-x" "b-x" "c-x"
+Digit 1 2
+Product "aa/1" "aa/2" "ab/1" "ab/2" "ac/1" "ac/2"
+NotOpen other
+NotMapped "a" "b" "c"
+Status "new" "paid"
+OrderCount 1 2
+NotField "status" "count" "note"
+ZodEnum "a" "b"
+ZodDefault "a" "new" "name" "t"
+ZodNative "new" "paid"
+ZodLiteral "only"
+Option "a" "b"
+EnumValue "on" "off"
+Text2 other
+Number2 other
+Flag other
+Mixed other
+NotBoth "a" 1
+NotGeneric "a" "b"
+Hidden "h" "i"

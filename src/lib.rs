@@ -4,12 +4,20 @@
 
 pub mod amount;
 pub mod bytes;
+mod checks;
+pub mod code;
+pub mod database;
+pub mod go;
+mod go_checks;
 pub mod migrations;
 pub mod pattern;
+pub mod prisma;
 pub mod report;
 pub mod rule;
 pub mod rust;
 pub mod sql;
+pub mod typescript;
+mod typescript_checks;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -18,6 +26,9 @@ use std::sync::Arc;
 use amount::Amounts;
 use anyhow::Context as _;
 use bytes::Bytes;
+use code::Language;
+use database::Database;
+use prisma::{Prisma, is_prisma};
 use report::{Finding, Kind, Place, Unreadable};
 use rule::Rule;
 use rust::{Field, Held};
@@ -31,6 +42,13 @@ pub enum Values {
 }
 
 impl Values {
+    fn without_capitals(&self) -> Self {
+        match self {
+            Self::Text(rule) => Self::Text(rule.without_capitals()),
+            other => other.clone(),
+        }
+    }
+
     /// Every ASCII text. In those, each character is one byte.
     fn ascii() -> Self {
         Self::Text(Rule::every(rule::Set::new([(0, 0x7f)])))
@@ -50,6 +68,32 @@ impl Values {
             Self::Text(_) => Self::Text(Rule::any()),
             Self::Number(_) => Self::Number(Amounts::from(i128::MIN)),
             Self::Bytes(_) => Self::Bytes(Bytes::any()),
+        }
+    }
+
+    /// No value of this kind.
+    fn none(&self) -> Self {
+        let none = Amounts::new([]);
+        match self {
+            Self::Text(_) => Self::Text(Rule::listed([])),
+            Self::Number(_) => Self::Number(none),
+            Self::Bytes(_) => Self::Bytes(Bytes::length(&none)),
+        }
+    }
+
+    /// Whether these are single values, and not a range or a pattern.
+    fn is_short_list(&self) -> bool {
+        const MOST: i128 = 64;
+        match self {
+            Self::Text(rule) => rule.is_list(),
+            Self::Number(amounts) => {
+                let mut count = 0_i128;
+                amounts.ranges().all(|(from, to)| {
+                    count = count.saturating_add(to.saturating_sub(from));
+                    count < MOST
+                })
+            }
+            Self::Bytes(_) => false,
         }
     }
 
@@ -87,13 +131,15 @@ impl Values {
     }
 
     /// Every difference in words. Empty if both accept the same values.
-    fn differences(&self, rust: &Self) -> Vec<String> {
+    fn differences(&self, rust: &Self, code: &str) -> Vec<String> {
         match (self, rust) {
-            (Self::Text(sql), Self::Text(rust)) => rule::differences(sql, rust),
-            (Self::Number(sql), Self::Number(rust)) => amount::differences("numbers", sql, rust),
-            (Self::Bytes(sql), Self::Bytes(rust)) => bytes::differences(sql, rust),
+            (Self::Text(sql), Self::Text(rust)) => rule::differences(sql, rust, code),
+            (Self::Number(sql), Self::Number(rust)) => {
+                amount::differences("numbers", sql, rust, code)
+            }
+            (Self::Bytes(sql), Self::Bytes(rust)) => bytes::differences(sql, rust, code),
             _ => vec![format!(
-                "SQL holds {}, Rust holds {}",
+                "SQL holds {}, {code} holds {}",
                 self.kind(),
                 rust.kind()
             )],
@@ -124,7 +170,11 @@ pub struct Report {
 }
 
 /// Read the files below each path that have the extension. Skip the SQL tests.
-fn files(path: &Path, extension: &str) -> anyhow::Result<Vec<PathBuf>> {
+fn files(
+    path: &Path,
+    extensions: &[&str],
+    skips: fn(&Path) -> bool,
+) -> anyhow::Result<Vec<PathBuf>> {
     if path.is_file() {
         return Ok(vec![path.to_owned()]);
     }
@@ -136,10 +186,11 @@ fn files(path: &Path, extension: &str) -> anyhow::Result<Vec<PathBuf>> {
     let nested: Vec<Vec<PathBuf>> = paths
         .into_iter()
         .filter(|path| {
-            let is_file = path.extension().is_some_and(|found| found == extension);
-            is_file || (path.is_dir() && path.extension().is_none())
+            let extension = path.extension().and_then(|found| found.to_str());
+            let is_file = extension.is_some_and(|found| extensions.contains(&found));
+            !skips(path) && (is_file || (path.is_dir() && path.extension().is_none()))
         })
-        .map(|path| files(&path, extension))
+        .map(|path| files(&path, extensions, skips))
         .collect::<anyhow::Result<_>>()?;
     Ok(nested.concat())
 }
@@ -148,9 +199,11 @@ fn files(path: &Path, extension: &str) -> anyhow::Result<Vec<PathBuf>> {
 /// the crates, folders or files in `rust`. The file `known` lists columns that may go without a type, or without a comparison, for now. It can also
 /// name the Rust type of a column or of an SQL type: `users.status = Status`.
 pub fn check(
+    database: Database,
     sql: &[PathBuf],
     migrations: &[PathBuf],
-    rust: &[PathBuf],
+    language: Language,
+    code: &[PathBuf],
     known: Option<&Path>,
 ) -> anyhow::Result<Report> {
     let mut sources = BTreeMap::new();
@@ -167,37 +220,46 @@ pub fn check(
     };
     let sql_paths: Vec<_> = sql
         .iter()
-        .map(|path| files(path, "sql"))
+        .map(|path| files(path, &["sql"], |_| false))
         .collect::<anyhow::Result<_>>()?;
-    let mut schema = sql::Schema::default();
+    let mut schema = sql::Schema {
+        database,
+        ..sql::Schema::default()
+    };
     load(sql_paths.concat())?
         .iter()
         .for_each(|(path, text)| schema.read(path, text));
     let mut steps = Vec::new();
     for path in migrations {
-        let mut found = files(path, "sql")?;
+        let mut found = files(path, &["sql"], |_| false)?;
         found.retain(|path| !migrations::is_down(path));
         found.sort_by_cached_key(|path| migrations::order(path));
         steps.extend(found);
     }
-    let mut followed = migrations::Migrations::default();
+    let mut followed = migrations::Migrations::new(database);
     load(steps)?
         .iter()
         .for_each(|(path, text)| followed.read(path, text));
     followed.finish(&mut schema);
 
-    let mut source = rust::Crate::default();
-    let rust_paths: Vec<_> = rust
+    let skips: fn(&Path) -> bool = match language {
+        Language::Rust => |path| Language::Rust.skips(path),
+        Language::Go => |path| Language::Go.skips(path),
+        Language::TypeScript => |path| Language::TypeScript.skips(path),
+    };
+    let code_paths: Vec<_> = code
         .iter()
         .map(|path| {
             let source = path.join("src");
-            files(if source.is_dir() { &source } else { path }, "rs")
+            let is_crate = language == Language::Rust && source.is_dir();
+            files(
+                if is_crate { &source } else { path },
+                language.extensions(),
+                skips,
+            )
         })
         .collect::<anyhow::Result<_>>()?;
-    load(rust_paths.concat())?
-        .iter()
-        .for_each(|(path, text)| source.read(path, text));
-    source.expand_macros();
+    let source = read_code(language, &load(code_paths.concat())?);
 
     let mut findings = [&schema.findings[..], &source.findings[..]].concat();
     let mut unnamed = unnamed(&schema);
@@ -213,7 +275,10 @@ pub fn check(
     let (links, kept): (Vec<_>, Vec<_>) = lines.into_iter().partition(|line| {
         line.ty.is_some() && (unnamed.contains_key(&line.column) || is_type(&line.column))
     });
-    let mut pairs = Pairs::default();
+    let mut pairs = Pairs {
+        code: language.name(),
+        ..Pairs::default()
+    };
     schema
         .items
         .iter()
@@ -250,6 +315,34 @@ pub fn check(
     })
 }
 
+fn read_code(language: Language, files: &[(Arc<Path>, String)]) -> rust::Crate {
+    let mut source = rust::Crate::default();
+    source.language = language;
+    let files = files.iter();
+    match language {
+        Language::Rust => {
+            files.for_each(|(path, text)| source.read(path, text));
+            source.expand_macros();
+        }
+        Language::Go => {
+            let mut go = go::Go::default();
+            files.for_each(|(path, text)| go.read(path, text));
+            (source.types, source.findings) = go.finish();
+        }
+        Language::TypeScript => {
+            let mut typescript = typescript::TypeScript::default();
+            let mut prisma = Prisma::default();
+            files.for_each(|(path, text)| match is_prisma(path) {
+                true => prisma.read(path, text),
+                false => typescript.read(path, text),
+            });
+            (source.types, source.findings) = typescript.finish();
+            source.types.extend(prisma.finish());
+        }
+    }
+    source
+}
+
 /// The name without schema, separators and capitals. `context.space_name` and `SpaceName` are equal.
 fn plain(name: &str) -> String {
     let last = name.rsplit('.').next().unwrap_or(name);
@@ -282,6 +375,8 @@ fn not_checked(title: String, err: Unreadable) -> Finding {
 
 #[derive(Debug, Default)]
 struct Pairs {
+    /// The name of the language.
+    code: &'static str,
     matches: Vec<(String, String)>,
     partly: Vec<Partly>,
     findings: Vec<Finding>,
@@ -299,7 +394,7 @@ impl Pairs {
         let partners: Vec<_> = source
             .types
             .iter()
-            .filter(|ty| plain(&ty.name) == plain(name))
+            .filter(|ty| !ty.is_row() && plain(&ty.name) == plain(name))
             .collect();
         if partners.is_empty() && !schema.is_known(item) {
             return;
@@ -313,12 +408,15 @@ impl Pairs {
         };
         if partners.is_empty() {
             self.findings
-                .extend(missing(schema, name, item, &sql_values));
+                .extend(missing(schema, name, item, &sql_values, self.code));
         }
         partners.into_iter().for_each(|ty| {
-            let title = format!("cannot read the rule of the Rust type {}", ty.name);
+            let title = format!("cannot read the rule of the {} type {}", self.code, ty.name);
             match source.values(ty) {
-                Ok(reading) => self.compare_pair((name, item), &sql_values, ty, reading),
+                Ok(reading) => {
+                    let reading = without_line_end(schema, item, reading, self.code);
+                    self.compare_pair((name, item), &sql_values, ty, reading);
+                }
                 Err(err) => self.findings.push(not_checked(title, err)),
             }
         });
@@ -337,15 +435,39 @@ impl Pairs {
             title: format!("{name} and {} accept different values", ty.name),
             places: vec![
                 (item.place.clone(), label.to_owned()),
-                (ty.place.clone(), "the Rust type".to_owned()),
+                (ty.place.clone(), format!("the {} type", self.code)),
             ],
             notes,
         };
+        // Go accepts other values too, so only its constants can be wrong.
+        if ty.is_open() && !sql_values.is_short_list() {
+            let Some(example) = sql_values.beyond_missing(&reading.values) else {
+                return self.partly.push(Partly {
+                    sql: name.to_owned(),
+                    rust: ty.name.clone(),
+                    unread: Unreadable {
+                        what: "code can make other values than the constants".to_owned(),
+                        place: ty.place.clone(),
+                    },
+                });
+            };
+            let note = format!("example: only {} accepts {example}", self.code);
+            return self.findings.push(differ(vec![note]));
+        }
         // Types keep the older answer, which is only that they are not checked.
         if let Some(rust) = reading.ascii.filter(|_| !item.is_type) {
-            let mut notes = sql_values.and(&Values::ascii()).differences(&rust);
+            let mut notes = sql_values
+                .and(&Values::ascii())
+                .differences(&rust, self.code);
             if !notes.is_empty() {
-                notes.push("Rust counts bytes, so this is only about ASCII texts".to_owned());
+                let what = match self.code {
+                    "TypeScript" => "an emoji twice",
+                    _ => "bytes",
+                };
+                let code = self.code;
+                notes.push(format!(
+                    "{code} counts {what}, so this is only about ASCII texts"
+                ));
                 return self.findings.push(differ(notes));
             }
         }
@@ -357,15 +479,16 @@ impl Pairs {
                     unread,
                 });
             };
-            let title = format!("cannot read the rule of the Rust type {}", ty.name);
+            let title = format!("cannot read the rule of the {} type {}", self.code, ty.name);
             let mut finding = not_checked(title, unread);
             finding.places.push((item.place.clone(), label.to_owned()));
             finding.notes.push(format!(
-                "SQL refuses {example}, and no step that can be read refuses it in Rust"
+                "SQL refuses {example}, and no step that can be read refuses it in {}",
+                self.code
             ));
             return self.findings.push(finding);
         }
-        let notes = sql_values.differences(&reading.values);
+        let notes = sql_values.differences(&reading.values, self.code);
         if notes.is_empty() {
             return self.matches.push((name.to_owned(), ty.name.clone()));
         }
@@ -384,13 +507,14 @@ impl Pairs {
         let item = schema.items.get(name)?;
         let (table, column) = name.rsplit_once('.')?;
         let fields = source.fields(table, column);
-        let Some(first) = fields.first().filter(|_| !item.checks.is_empty()) else {
+        let Some(first) = fields.first().filter(|_| item.has_rule()) else {
             return Some(unnamed);
         };
         let places = || {
             let labels = fields.iter().map(|field| match field.held {
                 Held::Type(ty) => format!("{} holds {}", field.name, ty.name),
                 Held::Plain => format!("{} has a type without a rule", field.name),
+                Held::Bool => format!("{} is a bool", field.name),
                 Held::Unclear(why) => why.to_owned(),
             });
             fields.iter().map(|field| field.place.clone()).zip(labels)
@@ -398,7 +522,7 @@ impl Pairs {
         let refuse = |why: &str| Some(refused(name, item, why, places().collect()));
         let is_same = |field: &Field<'_>| match (field.held, first.held) {
             (Held::Type(one), Held::Type(other)) => std::ptr::eq(one, other),
-            (Held::Plain, Held::Plain) => true,
+            (Held::Plain, Held::Plain) | (Held::Bool, Held::Bool) => true,
             _ => false,
         };
         if fields.len() > 1 && !fields.iter().all(is_same) {
@@ -406,7 +530,16 @@ impl Pairs {
         }
         let ty = match first.held {
             Held::Type(ty) => ty,
-            Held::Unclear(_) => return refuse("the type of its field is unclear"),
+            // MySQL and SQLite store a bool as 0 or 1.
+            Held::Bool
+                if schema.database != Database::Postgres
+                    && matches!(schema.values(item), Ok(Values::Number(amounts))
+                        if amounts == Amounts::new([(0, 1)])) =>
+            {
+                self.matches.push((name.to_owned(), "bool".to_owned()));
+                return None;
+            }
+            Held::Unclear(_) | Held::Bool => return refuse("the type of its field is unclear"),
             Held::Plain => {
                 return Some(Finding {
                     places: unnamed.places.into_iter().chain(places()).collect(),
@@ -453,7 +586,7 @@ impl Pairs {
         ty: &rust::RustType,
         places: Vec<(Place, String)>,
     ) -> Option<Finding> {
-        let sql_values = match schema.values(item) {
+        let mut sql_values = match schema.values(item) {
             Ok(values) => values,
             Err(err) => {
                 let title = format!("cannot compare {name}: cannot read its rule");
@@ -461,7 +594,7 @@ impl Pairs {
             }
         };
         let unread = format!("cannot compare {name}: cannot read the rule of {}", ty.name);
-        let reading = match source.values(ty) {
+        let mut reading = match source.values(ty) {
             Ok(reading) => reading,
             Err(err) => {
                 let mut finding = not_checked(unread, err);
@@ -474,10 +607,32 @@ impl Pairs {
         };
         if sql_values.kind() != reading.values.kind() {
             // Other code turns one into the other.
-            let why = sql_values.differences(&reading.values).join(", ");
+            let why = sql_values
+                .differences(&reading.values, self.code)
+                .join(", ");
             return Some(refused(name, item, &why, places));
         }
-        let mut own = Self::default();
+        if item.collation.ignores_capitals
+            && !sql_values
+                .differences(&reading.values, self.code)
+                .is_empty()
+        {
+            sql_values = sql_values.without_capitals();
+            reading.values = reading.values.without_capitals();
+            if reading.unread.is_none()
+                && sql_values
+                    .differences(&reading.values, self.code)
+                    .is_empty()
+            {
+                let why = "only the capitals differ, and the database ignores them";
+                return Some(refused(name, item, why, places));
+            }
+        }
+        let mut own = Self {
+            code: self.code,
+            ..Self::default()
+        };
+        let reading = without_line_end(schema, item, reading, self.code);
         own.compare_pair((name, item), &sql_values, ty, reading);
         own.findings
             .iter_mut()
@@ -494,6 +649,26 @@ impl Pairs {
             ..finding
         })
     }
+}
+
+/// If SQL only accepts more because of a line end after the text, the rules are partly the same.
+fn without_line_end(
+    schema: &sql::Schema,
+    item: &sql::Item,
+    mut reading: rust::Reading,
+    code: &str,
+) -> rust::Reading {
+    let Some((strict, why)) = schema.values_without_line_end(item) else {
+        return reading;
+    };
+    if reading.unread.is_none() && strict.differences(&reading.values, code).is_empty() {
+        reading.unread = Some(why);
+    }
+    let strict = strict.and(&Values::ascii());
+    reading.ascii = reading
+        .ascii
+        .filter(|ascii| !strict.differences(ascii, code).is_empty());
+    reading
 }
 
 const fn label(item: &sql::Item) -> &'static str {
@@ -515,7 +690,13 @@ fn refused(name: &str, item: &sql::Item, why: &str, places: Vec<(Place, String)>
 }
 
 /// A finding for an SQL type without a Rust type, if it needs one.
-fn missing(schema: &sql::Schema, name: &str, item: &sql::Item, values: &Values) -> Option<Finding> {
+fn missing(
+    schema: &sql::Schema,
+    name: &str,
+    item: &sql::Item,
+    values: &Values,
+    code: &str,
+) -> Option<Finding> {
     // A type without a rule is for free text. One that only others build on is not used itself.
     let is_free = match values {
         Values::Text(_) => !values.is_limited(),
@@ -528,10 +709,10 @@ fn missing(schema: &sql::Schema, name: &str, item: &sql::Item, values: &Values) 
         .any(|other| other.is_type && schema.base(other) == Some(name));
     (!is_free && !is_base).then(|| Finding {
         kind: Kind::Missing,
-        title: format!("the SQL type {name} has no Rust type"),
+        title: format!("the SQL type {name} has no {code} type"),
         places: vec![(
             item.place.clone(),
-            format!("there is no Rust type {}", rust_name(name)),
+            format!("there is no {code} type {}", rust_name(name)),
         )],
         notes: Vec::new(),
     })
@@ -657,6 +838,7 @@ fn unnamed(schema: &sql::Schema) -> BTreeMap<String, Finding> {
             let label = match (schema.base(item), &item.checks[..]) {
                 (Some(_), []) => return None,
                 (Some(base), _) => format!("this column adds a rule to {base}"),
+                (None, []) if item.is_list() => "this column lists its values".to_owned(),
                 (None, []) => "this column takes any text".to_owned(),
                 (None, _) => "this column has a rule of its own".to_owned(),
             };

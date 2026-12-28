@@ -80,17 +80,22 @@ impl Bytes {
 }
 
 /// Every difference between the two rules in words. Empty if they accept the same values.
-pub fn differences(sql: &Bytes, rust: &Bytes) -> Vec<String> {
+pub fn differences(sql: &Bytes, rust: &Bytes, code: &str) -> Vec<String> {
     let parts = [
-        amount::differences("number of bytes", &sql.all_lengths(), &rust.all_lengths()),
-        amount::differences("first byte", &sql.first_bytes(), &rust.first_bytes()),
+        amount::differences(
+            "number of bytes",
+            &sql.all_lengths(),
+            &rust.all_lengths(),
+            code,
+        ),
+        amount::differences("first byte", &sql.first_bytes(), &rust.first_bytes(), code),
     ]
     .concat();
     if !parts.is_empty() {
         return parts;
     }
     // The same lengths and first bytes, in other combinations.
-    [("SQL", sql.beyond(rust)), ("Rust", rust.beyond(sql))]
+    [("SQL", sql.beyond(rust)), (code, rust.beyond(sql))]
         .into_iter()
         .filter_map(|(side, value)| Some(format!("example: only {side} accepts {}", value?)))
         .collect()
@@ -129,7 +134,7 @@ mod tests {
                 let same = values
                     .iter()
                     .all(|(length, first)| has(a, *length, *first) == has(b, *length, *first));
-                assert_eq!(differences(a, b).is_empty(), same, "{a:?} {b:?}");
+                assert_eq!(differences(a, b, "Rust").is_empty(), same, "{a:?} {b:?}");
                 assert_eq!(a.beyond(b).is_none() && b.beyond(a).is_none(), same);
                 values.iter().for_each(|(length, first)| {
                     let (in_a, in_b) = (has(a, *length, *first), has(b, *length, *first));

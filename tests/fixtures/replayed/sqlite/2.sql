@@ -1,0 +1,13 @@
+ALTER TABLE users ADD COLUMN level INTEGER NOT NULL DEFAULT 1 CHECK (level IN (1, 2, 3));
+ALTER TABLE users ADD COLUMN color TEXT;
+ALTER TABLE users DROP COLUMN color;
+DROP VIEW admins;
+ALTER TABLE users RENAME TO people;
+ALTER TABLE people RENAME COLUMN "Kind" TO sort;
+CREATE TEMP TABLE helper (role TEXT CHECK (role IN ('z')));
+INSERT INTO helper SELECT role FROM people;
+CREATE TABLE IF NOT EXISTS plain (other TEXT CHECK (other IN ('z')));
+CREATE TABLE plain_new (kind TEXT CHECK (kind GLOB '[a-z]*' AND length(kind) < 9), size INT CHECK (size > 0));
+INSERT INTO plain_new (kind) SELECT kind FROM plain;
+DROP TABLE plain;
+ALTER TABLE plain_new RENAME TO plain;

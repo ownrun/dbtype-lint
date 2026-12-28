@@ -1,0 +1,34 @@
+match: invites.role and Role
+differ: invites.code and InviteCode accept different values
+ --> schema.sql:5:5
+  |
+5 |     code text NOT NULL CHECK (code ~ '^[A-Z0-9]{6}$')
+  |     ^^^^ the SQL column
+ --> src/invite.ts:7:13
+  |
+7 | export type InviteCode = z.infer<typeof inviteCode>;
+  |             ^^^^^^^^^^ the TypeScript type
+  --> src/invite.ts:13:3
+   |
+13 |   code: InviteCode;
+   |   ^^^^ InviteRow.code holds InviteCode
+  = example: only SQL accepts "000000"
+  = example: only TypeScript accepts "00000000"
+
+differ: invites.state and InviteRow["state"] accept different values
+ --> schema.sql:4:5
+  |
+4 |     state text NOT NULL CHECK (state IN ('sent', 'accepted')),
+  |     ^^^^^ the SQL column
+  --> src/invite.ts:12:3
+   |
+12 |   state: "sent" | "accepted" | "expired";
+   |   ^^^^^ the TypeScript type
+  --> src/invite.ts:12:3
+   |
+12 |   state: "sent" | "accepted" | "expired";
+   |   ^^^^^ InviteRow.state holds InviteRow["state"]
+  = value: only TypeScript has `expired`
+  = example: only TypeScript accepts "expired"
+
+1 match, 0 partly, 2 differ, 0 missing, 0 unnamed, 0 not checked, 0 left out

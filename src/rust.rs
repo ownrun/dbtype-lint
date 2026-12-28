@@ -19,7 +19,9 @@ use syn::{
 
 use crate::amount::Amounts;
 use crate::bytes::Bytes;
+use crate::code::Language;
 use crate::pattern::Pattern;
+use crate::prisma::{PRISMA, is_prisma};
 use crate::report::{Finding, Kind, Place, Unreadable};
 use crate::rule::{Rule, Set};
 use crate::{Values, plain};
@@ -27,9 +29,48 @@ use crate::{Values, plain};
 type FilePath = Arc<Path>;
 
 #[derive(Debug)]
-enum Definition {
+pub enum Definition {
     Struct(ItemStruct),
     Enum(ItemEnum),
+    /// All values of a type in another language.
+    Given(Result<Reading, Unreadable>),
+    /// The constants of a Go type. Code can make other values too.
+    Constants(Values),
+    /// A type without a rule, that holds all of these.
+    Free(Values),
+    /// A method writes other texts than the constants.
+    ByHand,
+    /// A struct or an interface in another language.
+    Row {
+        table: Option<String>,
+        columns: Vec<Column>,
+    },
+}
+
+/// A field in another language than Rust.
+#[derive(Debug, Clone)]
+pub struct Column {
+    /// For messages, with its type.
+    pub field: String,
+    pub name: String,
+    /// The code names the column. Otherwise it is the name of the field.
+    pub is_explicit: bool,
+    pub place: Place,
+    pub holds: Holds,
+}
+
+#[derive(Debug, Clone)]
+pub enum Holds {
+    Named {
+        name: String,
+        /// The other package that the code names. If not, a type of this file or package is meant.
+        package: Option<String>,
+    },
+    Plain,
+    /// A type of the language itself, and all its values.
+    Basic(Values),
+    Bool,
+    Unclear(&'static str),
 }
 
 #[derive(Debug)]
@@ -60,7 +101,7 @@ pub struct Reading {
 }
 
 impl Reading {
-    const fn exact(values: Values) -> Self {
+    pub const fn exact(values: Values) -> Self {
         Self {
             values,
             unread: None,
@@ -77,7 +118,7 @@ impl Reading {
     }
 
     /// What a type accepts that can be made in both ways.
-    fn or(self, other: Self) -> Self {
+    pub fn or(self, other: Self) -> Self {
         let ascii = self.on_ascii().zip(other.on_ascii());
         let unread = self.unread.or(other.unread);
         Self {
@@ -96,6 +137,7 @@ pub enum Held<'a> {
     Type(&'a RustType),
     /// A text, a whole number or bytes, without a rule.
     Plain,
+    Bool,
     /// Why the linter cannot tell.
     Unclear(&'static str),
 }
@@ -111,6 +153,24 @@ pub struct Field<'a> {
 }
 
 impl RustType {
+    pub fn new(name: String, place: Place, definition: Definition) -> Self {
+        Self {
+            name,
+            path: Arc::clone(&place.path),
+            place,
+            definition,
+        }
+    }
+
+    pub const fn is_row(&self) -> bool {
+        matches!(self.definition, Definition::Row { .. })
+    }
+
+    /// Whether code can make other values than those that are known.
+    pub const fn is_open(&self) -> bool {
+        matches!(self.definition, Definition::Constants(_))
+    }
+
     /// The table that Diesel writes this struct to: `diesel(table_name = users)`.
     fn table(&self) -> Option<String> {
         let Definition::Struct(item) = &self.definition else {
@@ -123,7 +183,16 @@ impl RustType {
 
     /// Whether the name is the one of the table, or its singular: `User` for `users`.
     fn is_named_after(&self, table: &str) -> bool {
-        let (name, table) = (plain(&self.name), plain(table));
+        let (mut name, table) = (plain(&self.name), plain(table));
+        if self.is_row() {
+            // Such as `OrderRow` or `OrdersTable`.
+            let ends = ["row", "table", "entity", "model", "record"];
+            let short = ends.iter().find_map(|end| name.strip_suffix(end));
+            name = short
+                .filter(|short| !short.is_empty())
+                .unwrap_or(&name)
+                .to_owned();
+        }
         let is_plural = |ending: &str, plural: &str| {
             let start = name.strip_suffix(ending);
             start.is_some_and(|start| table.strip_prefix(start) == Some(plural))
@@ -133,8 +202,31 @@ impl RustType {
 
     /// The fields that hold the column. Several only if the code is wrong.
     fn fields<'a>(&'a self, source: &'a Crate, table: &str, column: &str) -> Vec<Field<'a>> {
-        let Definition::Struct(item) = &self.definition else {
-            return Vec::new();
+        let item = match &self.definition {
+            Definition::Struct(item) => item,
+            Definition::Row {
+                table: own,
+                columns,
+            } => {
+                let is_row = match own {
+                    Some(name) => plain(name) == plain(table),
+                    None => self.is_named_after(table),
+                };
+                let is_meant = |one: &&Column| match one.is_explicit {
+                    true => one.name.to_lowercase() == column,
+                    false => plain(&one.name) == plain(column),
+                };
+                let found = columns.iter().filter(|_| is_row).filter(is_meant);
+                return found
+                    .map(|one| Field {
+                        name: one.field.clone(),
+                        place: one.place.clone(),
+                        held: source.held_in(&one.holds, self),
+                        is_certain: own.is_some() || one.is_explicit,
+                    })
+                    .collect();
+            }
+            _ => return Vec::new(),
         };
         let explicit = self.table();
         let is_row = match &explicit {
@@ -203,6 +295,7 @@ pub struct Crate {
     /// Macros can be used before the file that defines them is read.
     calls: Vec<(FilePath, SynPath, TokenStream)>,
     pub findings: Vec<Finding>,
+    pub language: Language,
 }
 
 fn place(path: &FilePath, span: Span) -> Place {
@@ -408,6 +501,29 @@ impl Crate {
     fn read_values(&self, ty: &RustType, outer: &[&str]) -> Result<Reading, Unreadable> {
         let item = match &ty.definition {
             Definition::Struct(item) => item,
+            Definition::Given(reading) => return reading.clone(),
+            Definition::Constants(values) => return Ok(Reading::exact(values.clone())),
+            Definition::Free(values) => {
+                return Ok(Reading {
+                    values: values.clone(),
+                    unread: Some(Unreadable {
+                        what: "this type has no rule".to_owned(),
+                        place: ty.place.clone(),
+                    }),
+                    ascii: None,
+                });
+            }
+            Definition::ByHand | Definition::Row { .. } => {
+                let what = if ty.is_row() {
+                    "this type has fields, and not one value"
+                } else {
+                    "this type writes its values with code of its own"
+                };
+                return Err(Unreadable {
+                    what: what.to_owned(),
+                    place: ty.place.clone(),
+                });
+            }
             Definition::Enum(item) if is_numbered(item) => return self.numbered(ty, item),
             Definition::Enum(item) => {
                 let texts = |name: &str| {
@@ -545,6 +661,45 @@ impl Crate {
             .collect()
     }
 
+    /// The type of a field in another language.
+    fn held_in<'a>(&'a self, holds: &Holds, owner: &RustType) -> Held<'a> {
+        let (name, package) = match holds {
+            Holds::Named { name, package } => (name.as_str(), package.as_deref()),
+            Holds::Plain | Holds::Basic(_) => return Held::Plain,
+            Holds::Bool => return Held::Bool,
+            Holds::Unclear(why) => return Held::Unclear(why),
+        };
+        // A folder is a package, and most have its name.
+        let is_near = |ty: &RustType| match (self.language, package) {
+            (Language::Go, Some(package)) => {
+                let folder = ty.path.parent().and_then(Path::file_name);
+                folder.is_some_and(|folder| folder == package)
+            }
+            (Language::TypeScript, Some(PRISMA)) => is_prisma(&ty.path),
+            (Language::Go, None) => ty.path.parent() == owner.path.parent(),
+            _ => ty.path == owner.path,
+        };
+        let find = |name: &str| {
+            let all: Vec<_> = self.types.iter().filter(|ty| ty.name == name).collect();
+            let near: Vec<_> = all.iter().copied().filter(|ty| is_near(ty)).collect();
+            match (&all[..], &near[..]) {
+                (_, [only]) => Some(*only),
+                // A type of another package only counts if its folder has the name of the package.
+                ([only], _) if package.is_none() || self.language != Language::Go => Some(*only),
+                _ => None,
+            }
+        };
+        // sqlc writes a struct `NullStatus` for a `Status` that can be missing.
+        let wrapped = || find(name.strip_prefix("Null")?).filter(|ty| !ty.is_row());
+        match find(name) {
+            Some(ty) if !ty.is_row() => self.stored(ty),
+            _ => wrapped().map_or(
+                Held::Unclear("no single type of this name is in these files"),
+                |ty| self.stored(ty),
+            ),
+        }
+    }
+
     /// The type of a field, without `Option`.
     ///
     /// shortcut: a type of another crate with the name of one in these files is taken for it. Read
@@ -556,6 +711,9 @@ impl Crate {
             && let Some(last) = path.path.segments.last()
             && last.arguments.is_none()
         {
+            if last.ident == "bool" {
+                return Held::Bool;
+            }
             let types = self.types.iter().filter(|ty| last.ident == ty.name);
             let all: Vec<_> = types.collect();
             // A path such as `other::Status` can lead out of the file.
@@ -581,7 +739,7 @@ impl Crate {
         };
         match self.stored(only) {
             Held::Unclear(_) => Err(format!("{name} writes its texts with code of its own")),
-            Held::Type(_) | Held::Plain => Ok(only),
+            Held::Type(_) | Held::Plain | Held::Bool => Ok(only),
         }
     }
 
@@ -606,6 +764,10 @@ impl Crate {
         match &ty.definition {
             Definition::Enum(item) if is_unnamed(item) || by_hand.into_iter().any(writes) => {
                 Held::Unclear("the type of this field writes its texts with code of its own")
+            }
+            Definition::Free(_) => Held::Plain,
+            Definition::ByHand => {
+                Held::Unclear("the type of this field writes its values with code of its own")
             }
             _ => Held::Type(ty),
         }
@@ -1263,6 +1425,8 @@ struct Reader<'a> {
     /// The function returns the type and not only an answer.
     is_maker: bool,
     in_either: bool,
+    /// The functions on the way here. One that calls itself has no end.
+    open: Vec<&'a Function>,
 }
 
 impl<'a> Reader<'a> {
@@ -1277,6 +1441,7 @@ impl<'a> Reader<'a> {
             byte_lengths: Vec::new(),
             is_maker: false,
             in_either: false,
+            open: Vec::new(),
         }
     }
 
@@ -1490,13 +1655,42 @@ impl<'a> Reader<'a> {
 
     /// What a function accepts that answers with `Ok` or `Err`.
     fn validate(&self, path: &SynPath) -> Result<Reading, Unreadable> {
+        self.inside_of(path, |reader, function| reader.follow(function))
+    }
+
+    /// The values for which a function gives this answer, or more if a part cannot be read.
+    fn answered(&self, path: &SynPath, answer: bool) -> Result<Reading, Unreadable> {
+        self.inside_of(path, |reader, function| {
+            let (Some(name), [Stmt::Expr(body, None)]) =
+                (parameter(function), &function.block.stmts[..])
+            else {
+                let name = function.signature.ident.span();
+                return reader.refuse(name, "cannot read this function");
+            };
+            reader.names.insert(name, Name::Value);
+            reader.in_either = self.in_either;
+            reader.check(body, answer);
+            Ok(())
+        })
+    }
+
+    fn inside_of(
+        &self,
+        path: &SynPath,
+        read: impl FnOnce(&mut Reader<'_>, &Function) -> Result<(), Unreadable>,
+    ) -> Result<Reading, Unreadable> {
         let Some(function) = self.called(path) else {
             let name = path.to_token_stream().to_string().replace(' ', "");
             return self.refuse(path.span(), &format!("cannot find one function {name}"));
         };
+        if self.open.iter().any(|open| std::ptr::eq(*open, function)) {
+            return self.refuse(path.span(), "this function calls itself");
+        }
         let owner = function_key(self.ty, path).0;
         let mut reader = Reader::new(self.source, &owner, &function.path, self.values.all());
-        reader.follow(function)?;
+        reader.open.clone_from(&self.open);
+        reader.open.push(function);
+        read(&mut reader, function)?;
         reader.finish()
     }
 
@@ -1599,6 +1793,20 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// What a clean-up such as `s.trim()` makes of the text.
+    fn cleaned(&self, value: &Expr) -> Option<Result<Rule, Unreadable>> {
+        let rule = clean(value, &|expr| self.is_value(expr))?;
+        if !self.is_maker || !matches!(self.values, Values::Text(_)) {
+            return None;
+        }
+        let is_checked = self.values.is_limited() || self.unread.is_some();
+        Some(if is_checked || !self.byte_lengths.is_empty() {
+            self.refuse(value.span(), "this changes a text after a check")
+        } else {
+            Ok(rule)
+        })
+    }
+
     /// `let name = ...;`
     fn name_value(&mut self, name: &Pat, value: &Expr) -> Result<(), Unreadable> {
         let name = match name {
@@ -1621,16 +1829,9 @@ impl<'a> Reader<'a> {
             None
         };
         if known.is_none() {
-            let cleaned = clean(value, &|expr| self.is_value(expr));
-            if let (Some(rule), Values::Text(_), true) = (cleaned, &self.values, self.is_maker) {
+            if let Some(rule) = self.cleaned(value) {
                 // From here on, the function is about the cleaned text.
-                if self.values.is_limited()
-                    || self.unread.is_some()
-                    || !self.byte_lengths.is_empty()
-                {
-                    return self.refuse(value.span(), "this changes a text after a check");
-                }
-                self.values = Values::Text(rule);
+                self.values = Values::Text(rule?);
                 self.names.clear();
                 self.names.insert(name, Name::Value);
                 return Ok(());
@@ -1711,6 +1912,24 @@ impl<'a> Reader<'a> {
                 self.check(&test.cond, answer);
                 self.answer(good)
             }
+            // match s.chars().count() { 1..=20 => Ok(...), _ => Err(...) }
+            Expr::Match(test) => {
+                let [first, last] = &test.arms[..] else {
+                    return self.unknown_answer(value);
+                };
+                let is_clear = first.guard.is_none() && matches!(last.pat, Pat::Wild(_));
+                let (good, answer) = match (is_refusal(&first.body), is_refusal(&last.body)) {
+                    (false, true) if is_clear => (&first.body, true),
+                    (true, false) if is_clear => (&last.body, false),
+                    _ => return self.unknown_answer(value),
+                };
+                let (subject, pattern) = (&test.expr, &first.pat);
+                let condition =
+                    syn::parse_quote_spanned!(test.span() => matches!(#subject, #pattern));
+                self.check(&condition, answer);
+                self.shadow(pattern);
+                self.answer(good)
+            }
             // condition.then_some(Self(value)).ok_or(...)
             Expr::MethodCall(call) => match (call.method.to_string().as_str(), call.args.first()) {
                 ("ok_or" | "ok_or_else", _) => self.answer(&call.receiver),
@@ -1758,6 +1977,10 @@ impl<'a> Reader<'a> {
         }
         if let Some(only) = self.fixed(value) {
             self.values = only;
+            return Ok(());
+        }
+        if let Some(rule) = self.inside(value).and_then(|inside| self.cleaned(inside)) {
+            self.values = Values::Text(rule?);
             return Ok(());
         }
         self.refuse(value.span(), "cannot tell if this changes the value")
@@ -1988,11 +2211,24 @@ impl<'a> Reader<'a> {
             }
             _ => {}
         }
+        // is_word(&s)
+        if let Expr::Call(call) = expr
+            && let (Expr::Path(function), Some(value), 1) =
+                (&*call.func, call.args.first(), call.args.len())
+            && self.is_value(value)
+        {
+            let reading = self.answered(&function.path, answer)?;
+            if let Some(err) = reading.unread {
+                self.skip(err);
+            }
+            return Ok(reading.values);
+        }
         if let Some((name, part)) = self.part_in(expr) {
             let text = Values::Text(Rule::any());
             let mut reader = Reader::new(self.source, self.ty, self.path, text);
             reader.names.insert(name, Name::Value);
             reader.in_either = self.in_either;
+            reader.open.clone_from(&self.open);
             let more = reader.read_condition(expr, answer)?;
             reader.add(&more);
             let reading = reader.finish()?;
@@ -2031,7 +2267,19 @@ impl<'a> Reader<'a> {
 
     /// A comparison of a number, or of the length of a text or of bytes.
     fn measure(&mut self, expr: &Expr, answer: bool) -> Option<Result<Values, Unreadable>> {
+        let matched = match expr {
+            Expr::Macro(call) if call.mac.path.is_ident("matches") => matches_arguments(&call.mac),
+            _ => None,
+        };
         let (subject, amounts) = match expr {
+            // matches!(len, 1..=20)
+            Expr::Macro(_) => {
+                let (subject, pattern) = matched.as_ref()?;
+                if !self.is_measured(subject) {
+                    return None;
+                }
+                (subject, self.amounts(pattern))
+            }
             Expr::Binary(binary) => {
                 let left = self.is_measured(&binary.left);
                 if !left && !self.is_measured(&binary.right) {
@@ -2108,6 +2356,20 @@ impl<'a> Reader<'a> {
             (None, _) => Amounts::from(i128::MIN),
         };
         Ok(from.and(&to))
+    }
+
+    fn amounts(&self, pattern: &Pat) -> Result<Amounts, Unreadable> {
+        match pattern {
+            Pat::Or(cases) => {
+                let mut all = cases.cases.iter().map(|case| self.amounts(case));
+                let first = all.next().unwrap_or_else(|| Ok(Amounts::from(0).not()))?;
+                all.try_fold(first, |all, case| Ok(all.or(&case?)))
+            }
+            Pat::Paren(inner) => self.amounts(&inner.pat),
+            Pat::Lit(value) => Ok(Amounts::one(self.amount(&Expr::Lit(value.clone()))?)),
+            Pat::Range(range) => self.range(range),
+            _ => self.refuse(pattern.span(), "cannot read this pattern"),
+        }
     }
 
     fn is_measured(&self, expr: &Expr) -> bool {
@@ -2383,6 +2645,7 @@ impl<'a> Reader<'a> {
             Expr::Closure(closure) => {
                 let argument = closure.inputs.first().map(|pattern| match pattern {
                     Pat::Reference(inner) => &*inner.pat,
+                    Pat::Type(typed) => &*typed.pat,
                     other => other,
                 });
                 match argument {
@@ -2401,7 +2664,14 @@ impl<'a> Reader<'a> {
     }
 
     fn characters(&self, expr: &Expr, name: &str) -> Result<Set, Unreadable> {
-        let is_name = |expr: &Expr| ident(strip(expr)).is_some_and(|found| found == name);
+        let is_name = |expr: &Expr| {
+            let value = match strip(expr) {
+                // Only this cast keeps every byte and character.
+                Expr::Cast(cast) if cast.ty.to_token_stream().to_string() == "char" => &cast.expr,
+                other => other,
+            };
+            ident(strip(value)).is_some_and(|found| found == name)
+        };
         match expr {
             Expr::Paren(inner) => self.characters(&inner.expr, name),
             Expr::Block(block) => match &block.block.stmts[..] {
@@ -2503,7 +2773,12 @@ fn known_set(name: &str) -> Option<Set> {
         "is_ascii_hexdigit" => |c| c.is_ascii_hexdigit(),
         "is_ascii_lowercase" => |c| c.is_ascii_lowercase(),
         "is_ascii_uppercase" => |c| c.is_ascii_uppercase(),
+        "is_alphabetic" => char::is_alphabetic,
+        "is_alphanumeric" => char::is_alphanumeric,
         "is_control" => char::is_control,
+        "is_lowercase" => char::is_lowercase,
+        "is_numeric" => char::is_numeric,
+        "is_uppercase" => char::is_uppercase,
         "is_whitespace" => char::is_whitespace,
         _ => return None,
     };
@@ -2632,6 +2907,11 @@ fn ends_with_error(block: &Block) -> bool {
         other => other,
     };
     value.is_some_and(|value| is_none(value) || is_err(value))
+}
+
+/// `Err(...)`, `None` or a block that ends with it.
+fn is_refusal(expr: &Expr) -> bool {
+    is_error(expr) || is_err(expr) || matches!(expr, Expr::Path(path) if path.path.is_ident("None"))
 }
 
 fn is_error(expr: &Expr) -> bool {

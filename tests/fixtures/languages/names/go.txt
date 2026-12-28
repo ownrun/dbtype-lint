@@ -1,0 +1,11 @@
+match: boils.days and Day
+match: boils.state and State
+match: bun_rows.state and State
+match: gorm_rows.kind and State
+match: gorm_rows.mood and State
+match: tagged_orders.state and TaggedOrder.State
+differ: tagged_orders.kind and TaggedOrder.Kind accept different values
+unnamed: boils.hidden needs a type of its own
+unnamed: tagged_orders.note needs a type of its own
+unnamed: tagged_orders.size needs a type of its own
+not checked: cannot read this Go code

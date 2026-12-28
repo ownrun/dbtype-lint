@@ -101,7 +101,7 @@ fn every_kind_of_miss_is_shown_with_its_place() -> anyhow::Result<()> {
         "this column has a rule of its own",
         "not checked: cannot read the rule of the SQL type app.lower",
         "not checked: cannot read the rule of the Rust type Changing",
-        "cannot tell if this changes the value",
+        "this changes a text after a check",
         "not checked: cannot read the rule of the Rust type Reader",
         "not checked: cannot read a change of a table",
         "differ: app.version and Version accept different values",
@@ -481,7 +481,7 @@ fn demos_print_what_their_files_say() -> anyhow::Result<()> {
         .into_iter()
         .filter(|path| path.join("output.txt").exists())
         .collect();
-    assert_eq!(folders.len(), 4);
+    assert_eq!(folders.len(), 8);
     // The scripts run the installed linter. Here that is this one.
     let own = Path::new(env!("CARGO_BIN_EXE_dbtype-lint")).with_file_name("");
     let others = std::env::var_os("PATH").unwrap_or_default();

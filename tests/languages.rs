@@ -1,0 +1,82 @@
+//! One database, with types in Go and in TypeScript.
+
+use std::process::Command;
+
+fn run(arguments: &[&str]) -> anyhow::Result<String> {
+    let output = Command::new(env!("CARGO_BIN_EXE_dbtype-lint"))
+        .current_dir(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/languages"
+        ))
+        .args(["--sql", "schema.sql", "--verbose"])
+        .args(arguments)
+        .output()?;
+    Ok(String::from_utf8(output.stdout)? + &String::from_utf8(output.stderr)?)
+}
+
+/// The files have the complete output, with the reason for everything that is not checked.
+#[test]
+fn types_of_other_languages_are_compared() -> anyhow::Result<()> {
+    for language in ["go", "typescript"] {
+        let output = run(&[&format!("--{language}"), language])?;
+        let expected = format!(
+            "{}/tests/fixtures/languages/{language}.txt",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        assert_eq!(output, std::fs::read_to_string(expected)?, "{language}");
+    }
+    Ok(())
+}
+
+#[test]
+fn only_one_language_is_read_at_a_time() -> anyhow::Result<()> {
+    assert!(run(&["--go", "go", "--typescript", "typescript"])?.contains("cannot be used with"));
+    assert!(run(&[])?.contains("required arguments were not provided"));
+    Ok(())
+}
+
+/// Every way to give a column another name than its field.
+#[test]
+fn tags_and_decorators_name_the_column() -> anyhow::Result<()> {
+    let of = |language: &str, tables: &[&str]| -> anyhow::Result<()> {
+        let folder = format!("names/{language}");
+        let output = Command::new(env!("CARGO_BIN_EXE_dbtype-lint"))
+            .current_dir(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/languages"
+            ))
+            .args(["--sql", "names/schema.sql", "--verbose"])
+            .args([&format!("--{language}"), &folder])
+            .output()?;
+        let output = String::from_utf8(output.stdout)?;
+        let lines = output.lines().filter(|line| {
+            let is_own = tables.iter().any(|table| {
+                line.contains(&format!(" {table}.")) || line.contains(&format!(" {table} "))
+            });
+            is_own || line.contains("cannot read this")
+        });
+        let lines: Vec<_> = lines
+            .filter(|line| line.starts_with(char::is_alphabetic))
+            .collect();
+        let expected = std::fs::read_to_string(format!(
+            "{}/tests/fixtures/languages/names/{language}.txt",
+            env!("CARGO_MANIFEST_DIR")
+        ))?;
+        assert_eq!(lines.join("\n") + "\n", expected, "{output}");
+        Ok(())
+    };
+    of("go", &["bun_rows", "gorm_rows", "boils", "tagged_orders"])?;
+    of(
+        "typescript",
+        &[
+            "typeorm_rows",
+            "mikro_rows",
+            "kysely_rows",
+            "drizzle_rows",
+            "prismathing",
+            "prisma_owners",
+            "prisma_size",
+            "zod_orders",
+        ],
+    )
+}

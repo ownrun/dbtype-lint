@@ -4,5 +4,5 @@ cd "$(dirname "$0")"
 [ -d code ] || git -c advice.detachedHead=false clone --quiet --depth 1 --filter=blob:none --sparse \
   --revision=70c8d0c0d0a95925d6c6afafc113efe03872ab24 https://github.com/modrinth/code code
 git -C code sparse-checkout set packages/app-lib/migrations packages/app-lib/src
-dbtype-lint --verbose --known known.txt \
+dbtype-lint --verbose --database sqlite --known known.txt \
   --sql code/packages/app-lib/migrations/20260819120000_instance-synced-options.sql --rust code/packages/app-lib

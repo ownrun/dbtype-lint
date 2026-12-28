@@ -1,0 +1,8 @@
+match: orders.is_paid and bool
+match: orders.status and Status
+differ: orders.color and Color accept different values
+  = value: only SQL has `green`
+  = value: only Rust has `blue`
+  = example: only SQL accepts "green"
+  = example: only Rust accepts "blue"
+not checked: cannot compare orders.size: only the capitals differ, and the database ignores them

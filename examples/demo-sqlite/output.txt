@@ -1,0 +1,20 @@
+match: notes.kind and Kind
+differ: notes.slug and Slug accept different values
+ --> migrations/2_kinds.sql:4:5
+  |
+4 |     slug TEXT NOT NULL CHECK (slug <> '' AND slug NOT GLOB '*[^a-z0-9-]*'),
+  |     ^^^^ the SQL column
+ --> src/lib.rs:9:12
+  |
+9 | pub struct Slug(String);
+  |            ^^^^ the Rust type
+  --> src/lib.rs:27:9
+   |
+27 |     pub slug: Slug,
+   |         ^^^^ Note.slug holds Slug
+  = characters: only SQL allows `-` (1 character)
+  = characters: only Rust allows `_` (1 character)
+  = example: only SQL accepts "-"
+  = example: only Rust accepts "_"
+
+1 match, 0 partly, 1 differ, 0 missing, 0 unnamed, 0 not checked, 0 left out

@@ -1,9 +1,10 @@
 # dbtype-lint
 
-**Check that your PostgreSQL types and your Rust types accept the same values.**
+**Check that your database and your code accept the same values.** It reads the SQL of PostgreSQL,
+MySQL and SQLite, and types in Rust, Go and TypeScript.
 
-A server often checks a value in Rust, and the database checks it again. When the two rules
-differ, the database refuses values that Rust accepted, or allows values that Rust never would.
+A server often checks a value in its code, and the database checks it again. When the two rules
+differ, the database refuses values that the code accepted, or allows values that it never would.
 dbtype-lint reads both sources and shows every difference. It needs no running database and no
 changes in your code.
 
@@ -42,6 +43,12 @@ If you only have migrations, give their folder:
 dbtype-lint --migrations migrations --rust shop
 ```
 
+For MySQL or SQLite, add `--database mysql` or `--database sqlite`. More is in
+[MySQL and SQLite](#mysql-and-sqlite).
+
+For Go or TypeScript, write `--go store` or `--typescript src` instead of `--rust`. More is in
+[Go and TypeScript](#go-and-typescript).
+
 The exit code is 1 if there is a finding. Add `--verbose` to see the pairs that match.
 
 ### GitHub Actions
@@ -49,14 +56,15 @@ The exit code is 1 if there is a finding. Add `--verbose` to see the pairs that 
 After `actions/checkout`, on a runner with Rust, such as `ubuntu-latest`:
 
 ```yaml
-- uses: ownrun/dbtype-lint@v0.6.0
+- uses: ownrun/dbtype-lint@v0.8.0
   with:
     sql: db/types.sql
     rust: shop
 ```
 
 For a folder with migrations, write `migrations: migrations` instead of `sql`. Each one takes several
-paths, with spaces between them.
+paths, with spaces between them. For another database, add `database: mysql` or `database: sqlite`.
+For another language, write `go: store` or `typescript: src` instead of `rust`.
 
 ### Start with an old project
 
@@ -187,7 +195,7 @@ without a `CHECK`, is not compared.
 - **Order:** the numbers in the names decide, so `V2__a.sql` comes before `V10__b.sql`. The names of
   sqlx, Diesel and refinery work. `down.sql` and `.down.sql` files are skipped.
 - **Changes:** types, values of enums, tables, columns, rules and defaults can be added, renamed,
-  changed and dropped. Rules without a name get the one that PostgreSQL gives them.
+  changed and dropped. Rules without a name get the one that the database gives them.
 - **Scripts:** a `DO` block without a condition is followed, and so is one that only creates what is
   missing.
 - **Unclear changes:** if a script runs only in some cases, or a statement cannot be read, only what it
@@ -195,6 +203,72 @@ without a `CHECK`, is not compared.
 
 A function that changes tables is not followed when a migration calls it. Columns from
 `CREATE TABLE ... AS` are not known. Both get a `left out` line.
+
+## MySQL and SQLite
+
+The linter reads a rule the way the chosen database does:
+
+| | MySQL | SQLite |
+| --- | --- | --- |
+| Lists | `enum('a', 'b')` and `CHECK` | `CHECK` |
+| `varchar(3)` | at most 3 characters | any length, because SQLite does not check it |
+| `integer` | 32 bits, `tinyint` to `bigint`, also `unsigned` | always 64 bits |
+| A Rust `bool` | fits a rule such as `IN (0, 1)` | the same |
+| Patterns | `LIKE`, `REGEXP` | `LIKE`, which ignores capitals, and `GLOB` |
+| Capitals | ignored, unless the collation ends with `_bin` or `_cs` | ignored with `COLLATE NOCASE` |
+| Migrations | also `MODIFY`, `CHANGE`, `RENAME TABLE` and prepared statements | also tables that are built again under another name |
+
+If the database ignores capitals, and only the capitals of two lists differ, the column is `not checked`.
+So is a rule such as `name <> 'admin'`, because it refuses `Admin` too. `length(name) <= 20`
+is `not checked` in MySQL, where it counts bytes.
+
+In MySQL, `REGEXP '^[a-z]+$'` also accepts a line end after the text, which `^[a-z]+$` in other languages
+does not. If that is the only difference, the pair is `partly`. With `\\z` for `$` it is a `match`.
+
+A `CHECK` needs MySQL 8.0.16 or newer. Older ones read it and forget it, and the linter cannot know that.
+
+## Go and TypeScript
+
+Types and columns are paired [by name](#types-match-by-name) and [by field](#columns-match-by-field), as
+in Rust. The linter reads lists of values, and the functions that check one.
+
+**Go**
+
+- **Values:** the constants of a type, such as `const Paid Status = "paid"`, also with `iota`.
+- **Checks:** a function such as `func NewSlug(s string) (Slug, error)`, or a method `Validate`, `Valid`
+  or `IsValid`. The linter reads `if`, `switch`, loops over the characters, `regexp`, `len`,
+  `utf8.RuneCountInString`, and the common functions of `strings`, `slices` and `unicode`.
+- **Columns:** the fields of a struct such as `Order`, or of one with a `TableName` method. The tags
+  `db`, `gorm`, `bun`, `boil` and `pg` name a column. Pointers, `sql.Null[Status]` and the
+  `NullStatus` of sqlc work too.
+- **Tags of `validator`:** `validate:"oneof=new paid"` or `binding:"max=20"`, if another tag of the same
+  field names the column. Only `required` is no rule.
+- **Free texts:** Go can turn any text into a `Status`. If the column has no list of values either, only
+  the constants that the database refuses are reported.
+- **Not checked:** types with a `Value` method that writes other texts, and numbers with a constant such
+  as `StatusCount`, which can be a value or not.
+
+**TypeScript**
+
+- **Values:** unions such as `'new' | 'paid'`, enums, lists and objects with `as const`, `z.enum`, the
+  enums of Drizzle, `Exclude`, `Extract`, and texts such as `` `${Scope}:read` ``.
+- **Checks:** zod schemas such as `z.string().min(3).regex(/^[a-z]+$/)`, functions such as
+  `parseSlug(value: string): Slug`, `value is Slug` and `asserts value is Slug`, and classes with one
+  value and a check in the constructor or in a static method.
+- **Columns:** the properties of an interface, type or class such as `Order`, `OrderRow` or
+  `OrdersTable`, the tables of Drizzle, `@Entity('orders')` of TypeORM, and the `Database` interface of
+  Kysely. `roleName` fits the column `role_name`.
+- **`z.object`:** its fields are columns if the type has the name of the table:
+  `type Order = z.infer<typeof orderSchema>`.
+- **Prisma:** the enums and models of `*.prisma` files, with `@map` and `@@map`. Give the folder of the
+  schema too: `--typescript src prisma`.
+- **Not checked:** other calculated types, such as `Uppercase<Status>`, and a `z.object` with
+  `.partial()`, `.omit()` or `.extend()`.
+
+`len(s)` in Go counts bytes, and `value.length` in TypeScript counts an emoji twice. SQL counts
+characters. Such a check is `partly` read, unless the texts can only be ASCII.
+
+Test files, `vendor` and `node_modules` are skipped.
 
 ## What it reads
 
