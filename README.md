@@ -23,7 +23,7 @@ differ: shop.order_code and OrderCode accept different values
   = example: only Rust accepts "A00000"
 ```
 
-[Why dbtype-lint](docs/why.md) shows a real bug that the linter finds.
+[Why dbtype-lint](docs/why.md) shows with a small example what the linter is for.
 [examples](examples) has small demos to try, and the results for whole public projects.
 
 ## Use

@@ -1,42 +1,44 @@
 # Why dbtype-lint
 
 The same list is often written twice: as an enum in Rust, and as a `CHECK` in the database. If you
-add a value to one and forget the other, the code still compiles. It fails when a user sends that
-value.
+add a value to one and forget the other, the code still compiles. It fails when the server stores
+that value.
 
-This happened in [ai-memory](https://github.com/akitaonrails/ai-memory), which stores the sessions of
-coding agents:
+For example, someone adds `Deleted` to the enum, but not to the table:
+
+```rust
+pub enum Status {
+    Active,
+    Banned,
+    Deleted,
+}
+```
+
+```sql
+status text NOT NULL CHECK (status IN ('active', 'banned'))
+```
 
 ```mermaid
 sequenceDiagram
-    participant Agent as Cursor
+    participant User
     participant Rust
     participant Database
-    Agent->>Rust: agent = "cursor"
-    Note over Rust: in the enum
-    Rust->>Database: INSERT 'cursor'
+    User->>Rust: delete my account
+    Note over Rust: Deleted is in the enum
+    Rust->>Database: UPDATE status = 'deleted'
     Note over Database: not in the CHECK
     Database--xRust: CHECK constraint failed
 ```
 
-They fixed it for one agent, `omp`. Four others had the same problem:
-
-| Agent | In Rust | In the database |
-| --- | --- | --- |
-| `claude-code`, `codex`, `open-code`, `other` | yes | yes |
-| `omp` | yes | yes, after the first fix |
-| `cursor`, `gemini-cli`, `claude-desktop`, `openclaw` | yes | **no** |
-
-dbtype-lint reads the SQL and the Rust code, and finds all four:
+dbtype-lint reads the SQL and the Rust code, and finds it before a user does:
 
 ```
-differ: sessions_new.agent_kind and AgentKind accept different values
-  = value: only Rust has `claude-desktop`, `cursor`, `gemini-cli`, `openclaw`
-  = example: only Rust accepts "cursor"
+differ: users.status and Status accept different values
+  = value: only Rust has `deleted`
+  = example: only Rust accepts "deleted"
 ```
 
-The project added them in [a second fix](https://github.com/akitaonrails/ai-memory/commit/ef50d27096618f9f8f2bfaed52384acab0b8f491).
-Four more projects [fixed bugs like this](../examples/README.md#bugs-that-the-projects-fixed).
+To try it, run [this example](../examples/demo-columns).
 
 ## Use it
 
