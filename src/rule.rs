@@ -246,6 +246,21 @@ impl Rule {
         .into()
     }
 
+    pub fn is_list(&self) -> bool {
+        self.0.iter().all(|case| case.listed.is_some())
+    }
+
+    /// The same with every word in lower case.
+    pub fn without_capitals(&self) -> Self {
+        let lower = |words: &BTreeSet<String>| words.iter().map(|w| w.to_lowercase()).collect();
+        let cases = self.0.iter().map(|case| Case {
+            listed: case.listed.as_ref().map(lower),
+            except: lower(&case.except),
+            ..case.clone()
+        });
+        Self(cases.collect())
+    }
+
     pub fn except(words: impl IntoIterator<Item = String>) -> Self {
         Case {
             except: words.into_iter().collect(),

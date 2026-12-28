@@ -96,6 +96,7 @@ pub enum Held<'a> {
     Type(&'a RustType),
     /// A text, a whole number or bytes, without a rule.
     Plain,
+    Bool,
     /// Why the linter cannot tell.
     Unclear(&'static str),
 }
@@ -556,6 +557,9 @@ impl Crate {
             && let Some(last) = path.path.segments.last()
             && last.arguments.is_none()
         {
+            if last.ident == "bool" {
+                return Held::Bool;
+            }
             let types = self.types.iter().filter(|ty| last.ident == ty.name);
             let all: Vec<_> = types.collect();
             // A path such as `other::Status` can lead out of the file.
@@ -581,7 +585,7 @@ impl Crate {
         };
         match self.stored(only) {
             Held::Unclear(_) => Err(format!("{name} writes its texts with code of its own")),
-            Held::Type(_) | Held::Plain => Ok(only),
+            Held::Type(_) | Held::Plain | Held::Bool => Ok(only),
         }
     }
 

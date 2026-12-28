@@ -4,6 +4,7 @@
 
 pub mod amount;
 pub mod bytes;
+pub mod database;
 pub mod migrations;
 pub mod pattern;
 pub mod report;
@@ -18,6 +19,7 @@ use std::sync::Arc;
 use amount::Amounts;
 use anyhow::Context as _;
 use bytes::Bytes;
+use database::Database;
 use report::{Finding, Kind, Place, Unreadable};
 use rule::Rule;
 use rust::{Field, Held};
@@ -31,6 +33,13 @@ pub enum Values {
 }
 
 impl Values {
+    fn without_capitals(&self) -> Self {
+        match self {
+            Self::Text(rule) => Self::Text(rule.without_capitals()),
+            other => other.clone(),
+        }
+    }
+
     /// Every ASCII text. In those, each character is one byte.
     fn ascii() -> Self {
         Self::Text(Rule::every(rule::Set::new([(0, 0x7f)])))
@@ -148,6 +157,7 @@ fn files(path: &Path, extension: &str) -> anyhow::Result<Vec<PathBuf>> {
 /// the crates, folders or files in `rust`. The file `known` lists columns that may go without a type, or without a comparison, for now. It can also
 /// name the Rust type of a column or of an SQL type: `users.status = Status`.
 pub fn check(
+    database: Database,
     sql: &[PathBuf],
     migrations: &[PathBuf],
     rust: &[PathBuf],
@@ -169,7 +179,10 @@ pub fn check(
         .iter()
         .map(|path| files(path, "sql"))
         .collect::<anyhow::Result<_>>()?;
-    let mut schema = sql::Schema::default();
+    let mut schema = sql::Schema {
+        database,
+        ..sql::Schema::default()
+    };
     load(sql_paths.concat())?
         .iter()
         .for_each(|(path, text)| schema.read(path, text));
@@ -180,7 +193,7 @@ pub fn check(
         found.sort_by_cached_key(|path| migrations::order(path));
         steps.extend(found);
     }
-    let mut followed = migrations::Migrations::default();
+    let mut followed = migrations::Migrations::new(database);
     load(steps)?
         .iter()
         .for_each(|(path, text)| followed.read(path, text));
@@ -384,13 +397,14 @@ impl Pairs {
         let item = schema.items.get(name)?;
         let (table, column) = name.rsplit_once('.')?;
         let fields = source.fields(table, column);
-        let Some(first) = fields.first().filter(|_| !item.checks.is_empty()) else {
+        let Some(first) = fields.first().filter(|_| item.has_rule()) else {
             return Some(unnamed);
         };
         let places = || {
             let labels = fields.iter().map(|field| match field.held {
                 Held::Type(ty) => format!("{} holds {}", field.name, ty.name),
                 Held::Plain => format!("{} has a type without a rule", field.name),
+                Held::Bool => format!("{} is a bool", field.name),
                 Held::Unclear(why) => why.to_owned(),
             });
             fields.iter().map(|field| field.place.clone()).zip(labels)
@@ -398,7 +412,7 @@ impl Pairs {
         let refuse = |why: &str| Some(refused(name, item, why, places().collect()));
         let is_same = |field: &Field<'_>| match (field.held, first.held) {
             (Held::Type(one), Held::Type(other)) => std::ptr::eq(one, other),
-            (Held::Plain, Held::Plain) => true,
+            (Held::Plain, Held::Plain) | (Held::Bool, Held::Bool) => true,
             _ => false,
         };
         if fields.len() > 1 && !fields.iter().all(is_same) {
@@ -406,7 +420,16 @@ impl Pairs {
         }
         let ty = match first.held {
             Held::Type(ty) => ty,
-            Held::Unclear(_) => return refuse("the type of its field is unclear"),
+            // MySQL and SQLite store a bool as 0 or 1.
+            Held::Bool
+                if schema.database != Database::Postgres
+                    && matches!(schema.values(item), Ok(Values::Number(amounts))
+                        if amounts == Amounts::new([(0, 1)])) =>
+            {
+                self.matches.push((name.to_owned(), "bool".to_owned()));
+                return None;
+            }
+            Held::Unclear(_) | Held::Bool => return refuse("the type of its field is unclear"),
             Held::Plain => {
                 return Some(Finding {
                     places: unnamed.places.into_iter().chain(places()).collect(),
@@ -453,7 +476,7 @@ impl Pairs {
         ty: &rust::RustType,
         places: Vec<(Place, String)>,
     ) -> Option<Finding> {
-        let sql_values = match schema.values(item) {
+        let mut sql_values = match schema.values(item) {
             Ok(values) => values,
             Err(err) => {
                 let title = format!("cannot compare {name}: cannot read its rule");
@@ -461,7 +484,7 @@ impl Pairs {
             }
         };
         let unread = format!("cannot compare {name}: cannot read the rule of {}", ty.name);
-        let reading = match source.values(ty) {
+        let mut reading = match source.values(ty) {
             Ok(reading) => reading,
             Err(err) => {
                 let mut finding = not_checked(unread, err);
@@ -476,6 +499,14 @@ impl Pairs {
             // Other code turns one into the other.
             let why = sql_values.differences(&reading.values).join(", ");
             return Some(refused(name, item, &why, places));
+        }
+        if item.collation.ignores_capitals && !sql_values.differences(&reading.values).is_empty() {
+            sql_values = sql_values.without_capitals();
+            reading.values = reading.values.without_capitals();
+            if reading.unread.is_none() && sql_values.differences(&reading.values).is_empty() {
+                let why = "only the capitals differ, and the database ignores them";
+                return Some(refused(name, item, why, places));
+            }
         }
         let mut own = Self::default();
         own.compare_pair((name, item), &sql_values, ty, reading);
@@ -657,6 +688,7 @@ fn unnamed(schema: &sql::Schema) -> BTreeMap<String, Finding> {
             let label = match (schema.base(item), &item.checks[..]) {
                 (Some(_), []) => return None,
                 (Some(base), _) => format!("this column adds a rule to {base}"),
+                (None, []) if item.is_list() => "this column lists its values".to_owned(),
                 (None, []) => "this column takes any text".to_owned(),
                 (None, _) => "this column has a rule of its own".to_owned(),
             };

@@ -19,6 +19,8 @@ linter prints, and a test keeps it up to date.
 | [demo-types](demo-types) | SQL types and Rust types with the same name: a pattern, a length and an enum |
 | [demo-columns](demo-columns) | Columns with a `CHECK`, compared with the type of the struct field |
 | [demo-numbers](demo-numbers) | Whole numbers and bytes |
+| [demo-mysql](demo-mysql) | MySQL: an `enum` column, and a `CHECK` on an unsigned number |
+| [demo-sqlite](demo-sqlite) | SQLite: `GLOB`, and a migration that builds a table again |
 | [demo-links](demo-links) | A struct that holds plain texts, so `known.txt` names the types. |
 
 ## Public projects

@@ -4,6 +4,7 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use dbtype_lint::check;
+use dbtype_lint::database::Database;
 use dbtype_lint::report::{Kind, Printer};
 
 /// Check that SQL types and columns accept the same values as their Rust types.
@@ -18,6 +19,10 @@ struct Arguments {
     /// Folders with SQL migrations. They are followed in the order of their names.
     #[arg(long, num_args = 1..)]
     migrations: Vec<PathBuf>,
+
+    /// The database that the SQL is for.
+    #[arg(long, value_enum, default_value_t)]
+    database: Database,
 
     /// Rust crates, folders or files.
     #[arg(long, required = true, num_args = 1..)]
@@ -38,6 +43,7 @@ struct Arguments {
 fn main() -> anyhow::Result<ExitCode> {
     let arguments = Arguments::parse();
     let report = check(
+        arguments.database,
         &arguments.sql,
         &arguments.migrations,
         &arguments.rust,

@@ -1,0 +1,18 @@
+match: tickets.priority and Priority
+differ: tickets.status and Status accept different values
+ --> schema.sql:3:3
+  |
+3 |   `status` enum('open','closed') NOT NULL DEFAULT 'open',
+  |   ^^^^^^^^ the SQL column
+ --> src/lib.rs:3:10
+  |
+3 | pub enum Status {
+  |          ^^^^^^ the Rust type
+  --> src/lib.rs:21:9
+   |
+21 |     pub status: Status,
+   |         ^^^^^^ Ticket.status holds Status
+  = value: only Rust has `waiting`
+  = example: only Rust accepts "waiting"
+
+1 match, 0 partly, 1 differ, 0 missing, 0 unnamed, 0 not checked, 0 left out

@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 migrations=crates/scryer/src/db/postgres/migrations
 git -C code sparse-checkout set $migrations crates/scryer-domain/src crates/scryer-application/src
 # No later migration changes these tables.
-dbtype-lint --verbose --known known.txt \
+dbtype-lint --verbose --database sqlite --known known.txt \
   --sql code/$migrations/0178_api_keys.sql code/$migrations/0369_bad_file_reports.sql \
   code/$migrations/0382_title_artworks.sql \
   --rust code/crates/scryer-domain code/crates/scryer-application

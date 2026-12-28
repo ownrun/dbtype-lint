@@ -1,5 +1,5 @@
 name: dbtype-lint
-description: Find PostgreSQL types and Rust types that accept different values, without a running database
+description: Find database columns and Rust types that accept different values, without a running database
 branding:
   icon: check-square
   color: blue
@@ -8,6 +8,9 @@ inputs:
     description: SQL files or folders with the types and tables as they are now, with spaces between them. Give this, or migrations
   migrations:
     description: Folders with SQL migrations, with spaces between them
+  database:
+    description: The database that the SQL is for, which is postgres, mysql or sqlite
+    default: postgres
   rust:
     description: Rust crates, folders or files, with spaces between them
     required: true
@@ -38,7 +41,8 @@ runs:
       env:
         SQL: ${{ inputs.sql }}
         MIGRATIONS: ${{ inputs.migrations }}
+        DATABASE: ${{ inputs.database }}
         RUST: ${{ inputs.rust }}
         KNOWN: ${{ inputs.known }}
       # shellcheck disable=SC2086 # The paths are split at spaces.
-      run: ~/.dbtype-lint/bin/dbtype-lint ${SQL:+--sql $SQL} ${MIGRATIONS:+--migrations $MIGRATIONS} --rust $RUST ${KNOWN:+--known "$KNOWN"}
+      run: ~/.dbtype-lint/bin/dbtype-lint --database "$DATABASE" ${SQL:+--sql $SQL} ${MIGRATIONS:+--migrations $MIGRATIONS} --rust $RUST ${KNOWN:+--known "$KNOWN"}

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use regex_syntax::hir::{Hir, HirKind, Look, Repetition};
+use regex_syntax::hir::{Class, ClassUnicode, ClassUnicodeRange, Hir, HirKind, Look, Repetition};
 use sqlparser::ast::{
     AlterTableOperation, ArrayElemTypeDef, BinaryOperator, CharacterLength, CheckConstraint,
     ColumnOption, DataType, Expr, Ident, InTarget, ObjectName, Spanned as _, Statement,
@@ -13,12 +13,12 @@ use sqlparser::ast::{
 };
 use sqlparser::dialect::PostgreSqlDialect;
 use sqlparser::keywords::Keyword;
-use sqlparser::parser::{Parser, ParserError};
 use sqlparser::tokenizer::{Span, Token, TokenWithSpan, Tokenizer};
 
 use crate::Values;
 use crate::amount::Amounts;
 use crate::bytes::Bytes;
+use crate::database::{Collation, Database, table_collation};
 use crate::pattern::{Pattern, character};
 use crate::report::{Finding, Kind, Place, Unreadable};
 use crate::rule::{Rule, Set};
@@ -33,6 +33,8 @@ pub struct Item {
     pub is_type: bool,
     /// The type of the values. For a list, the type of its elements.
     data_type: ValueType,
+    database: Database,
+    pub collation: Collation,
     pub is_array: bool,
     /// A foreign key repeats a value of another column.
     pub is_reference: bool,
@@ -51,6 +53,8 @@ impl Item {
             value: "value".to_owned(),
             is_type: true,
             data_type: ValueType::Known(Values::Text(Rule::listed(words))),
+            database: Database::Postgres,
+            collation: Collation::default(),
             is_array: false,
             is_reference: false,
             checks: Vec::new(),
@@ -59,21 +63,40 @@ impl Item {
         }
     }
 
+    /// `enum('a', 'b')` in MySQL.
+    pub fn is_list(&self) -> bool {
+        matches!(&self.data_type, ValueType::Known(Values::Text(rule)) if rule.is_list())
+    }
+
+    pub fn has_rule(&self) -> bool {
+        !self.checks.is_empty() || self.is_list()
+    }
+
+    /// An enum always stores its own spelling, so there everything counts.
+    pub fn compare_with(&mut self, collation: Collation) {
+        if !self.is_list() {
+            self.collation = collation;
+        }
+    }
+
     /// A column, or a domain if there is no name. Each expression comes with its file.
     pub fn new(
+        database: Database,
         place: Place,
         column: Option<&str>,
         data_type: &DataType,
         checks: Vec<(Expr, Arc<Path>)>,
         default: Option<(Expr, Arc<Path>)>,
     ) -> Self {
-        let (data_type, is_array) = value_type(data_type);
+        let (data_type, is_array) = database.value_type(data_type);
         let located = |(expr, path): (Expr, Arc<Path>)| located(&File { path: &path }, &expr);
         Self {
             place,
             value: column.unwrap_or("value").to_owned(),
             is_type: column.is_none(),
             data_type,
+            database,
+            collation: Collation::default(),
             is_array,
             is_reference: false,
             checks: checks.into_iter().map(located).collect(),
@@ -84,7 +107,7 @@ impl Item {
 }
 
 #[derive(Debug)]
-enum ValueType {
+pub enum ValueType {
     /// A built-in type, or an enum with its values.
     Known(Values),
     /// Another type by name. Types of extensions are not in the files.
@@ -96,6 +119,7 @@ enum ValueType {
 
 #[derive(Debug, Default)]
 pub struct Schema {
+    pub database: Database,
     pub items: BTreeMap<String, Item>,
     /// Rules that no type can hold: over several columns, or about other kinds of values.
     pub left_out: Vec<(String, Place)>,
@@ -117,7 +141,8 @@ impl File<'_> {
 /// shortcut: only the first word of a type is left out. Leave out the others when a column has a
 /// name such as `time`, from `timestamp with time zone`. Until then, its table loses such rules.
 pub fn values_in(rule: &str) -> Vec<String> {
-    let mut tokens = Tokenizer::new(&PostgreSqlDialect {}, rule)
+    // MySQL and SQLite can have `name` for "name".
+    let mut tokens = Tokenizer::new(&PostgreSqlDialect {}, &rule.replace('`', "\""))
         .tokenize()
         .unwrap_or_default();
     tokens.retain(|token| !matches!(token, Token::Whitespace(_)));
@@ -163,12 +188,10 @@ impl Schema {
     /// Add the types and tables of one file. Other statements have no rules for values.
     pub fn read(&mut self, path: &Arc<Path>, text: &str) {
         let file = File { path };
-        let dialect = PostgreSqlDialect {};
-        let tokens = match Tokenizer::new(&dialect, text).tokenize_with_location() {
+        let tokens = match self.database.tokens(text) {
             Ok(tokens) => tokens,
-            Err(err) => {
-                let span = Span::new(err.location, err.location);
-                return self.refuse(file.place(span), "this SQL file", &err.message);
+            Err((at, why)) => {
+                return self.refuse(file.place(Span::new(at, at)), "this SQL file", &why);
             }
         };
         tokens
@@ -222,7 +245,7 @@ impl Schema {
         if !is_relevant {
             return;
         }
-        match parse(tokens.to_vec()) {
+        match self.database.parse(tokens) {
             Ok(Statement::CreateDomain(domain)) => {
                 let checks = domain.constraints.iter().filter_map(|constraint| {
                     let TableConstraint::Check(check) = constraint else {
@@ -232,6 +255,7 @@ impl Schema {
                 });
                 let default = domain.default.clone();
                 let item = Item::new(
+                    self.database,
                     file.place(domain.name.span()),
                     None,
                     &domain.data_type,
@@ -256,11 +280,20 @@ impl Schema {
                     let what = format!("{name}: columns that a query makes");
                     self.left_out.push((what, file.place(table.name.span())));
                 }
+                let collation = table_collation(&table.table_options.to_string());
+                let is_about = |check: &CheckConstraint, column: &Ident| {
+                    let mut words = values_in(&check.expr.to_string()).into_iter();
+                    words.any(|word| word.eq_ignore_ascii_case(&column.value))
+                };
                 table.columns.iter().for_each(|column| {
                     let options = column.options.iter().map(|option| &option.option);
                     let own = |expr: &Expr| (expr.clone(), Arc::clone(file.path));
                     let checks = options.clone().filter_map(|option| match option {
-                        ColumnOption::Check(check) => Some(own(&check.expr)),
+                        ColumnOption::Check(check)
+                            if check.enforced != Some(false) && is_about(check, &column.name) =>
+                        {
+                            Some(own(&check.expr))
+                        }
                         _ => None,
                     });
                     let default = options.clone().find_map(|option| match option {
@@ -269,11 +302,16 @@ impl Schema {
                     });
                     let column_name = column.name.value.to_lowercase();
                     let mut item = Item::new(
+                        self.database,
                         file.place(column.name.span),
                         Some(&column_name),
                         &column.data_type,
                         checks.collect(),
                         default,
+                    );
+                    item.compare_with(
+                        self.database
+                            .collation(options.clone(), collation.as_deref()),
                     );
                     item.is_reference = options
                         .clone()
@@ -281,10 +319,20 @@ impl Schema {
                     self.items.insert(column_key(&name, &column.name), item);
                 });
                 let columns: Vec<_> = table.columns.iter().map(|c| c.name.clone()).collect();
-                table
-                    .constraints
-                    .iter()
-                    .for_each(|constraint| self.constrain(file.path, &name, &columns, constraint));
+                // A rule after one column can be about another.
+                let others = table.columns.iter().flat_map(|column| {
+                    column
+                        .options
+                        .iter()
+                        .filter_map(|option| match &option.option {
+                            ColumnOption::Check(check) if !is_about(check, &column.name) => {
+                                Some(TableConstraint::Check(check.clone()))
+                            }
+                            _ => None,
+                        })
+                });
+                let rules = table.constraints.iter().cloned().chain(others);
+                rules.for_each(|rule| self.constrain(file.path, &name, &columns, &rule));
             }
             Ok(Statement::AlterTable(alter)) => {
                 let name = key(&alter.name);
@@ -305,6 +353,8 @@ impl Schema {
                         AlterTableOperation::AddColumn { .. }
                         | AlterTableOperation::DropColumn { .. }
                         | AlterTableOperation::RenameColumn { .. }
+                        | AlterTableOperation::ModifyColumn { .. }
+                        | AlterTableOperation::ChangeColumn { .. }
                         | AlterTableOperation::DropConstraint { .. } => {
                             self.refuse(file.place(start), "a change of a table", NOT_CURRENT);
                         }
@@ -331,7 +381,7 @@ impl Schema {
                     item.is_reference = true;
                 }
             }),
-            TableConstraint::Check(check) => {
+            TableConstraint::Check(check) if check.enforced != Some(false) => {
                 let text = check.expr.to_string();
                 let words = values_in(&text);
                 let is_used = |column: &&Ident| {
@@ -359,7 +409,7 @@ impl Schema {
     /// `DROP` of something that was read before.
     fn drop_item(&mut self, file: &File<'_>, start: Span, tokens: &[TokenWithSpan]) {
         let text: String = tokens.iter().map(|token| token.token.to_string()).collect();
-        let text = text.replace('"', "").to_lowercase();
+        let text = text.replace(['"', '`'], "").to_lowercase();
         let is_named = |name: &str| text.split([' ', ',', '\n', '\t']).any(|word| word == name);
         let is_dropped = |(name, item): (&String, &Item)| {
             let table = name.rsplit_once('.').map_or("", |(table, _)| table);
@@ -404,6 +454,8 @@ impl Schema {
             path: &place.path,
             value: &item.value,
             ascii_only: &ascii_only,
+            database: item.database,
+            collation: item.collation,
         };
         // pg_dump casts a default to the type below the domain.
         let mut value = value;
@@ -491,6 +543,8 @@ impl Schema {
                     path: &place.path,
                     value: &item.value,
                     ascii_only: &ascii_only,
+                    database: item.database,
+                    collation: item.collation,
                 };
                 Ok(match values {
                     Values::Text(rule) => Values::Text(rule.and(&reader.read(check)?)),
@@ -510,12 +564,6 @@ impl Schema {
 const NOT_CURRENT: &str =
     "give the tables and types as they are now, for example from pg_dump --schema-only";
 
-pub fn parse(tokens: Vec<TokenWithSpan>) -> Result<Statement, ParserError> {
-    Parser::new(&PostgreSqlDialect {})
-        .with_tokens_with_locations(tokens)
-        .parse_statement()
-}
-
 /// Words between CREATE and TABLE.
 pub const MODIFIERS: &[Keyword] = &[
     Keyword::UNLOGGED,
@@ -528,7 +576,9 @@ pub const MODIFIERS: &[Keyword] = &[
 
 /// Names without quotes and in lower case, as PostgreSQL reads them.
 pub fn key(name: &ObjectName) -> String {
-    name.to_string().replace('"', "").to_lowercase()
+    name.to_string()
+        .replace(['"', '`', '[', ']'], "")
+        .to_lowercase()
 }
 
 fn column_key(table: &str, column: &Ident) -> String {
@@ -544,14 +594,14 @@ fn located(file: &File<'_>, expr: &Expr) -> (Expr, Place) {
 }
 
 /// The type of the values, and whether there is a list of them.
-fn value_type(data_type: &DataType) -> (ValueType, bool) {
+pub fn postgres_type(data_type: &DataType) -> (ValueType, bool) {
     let number = |from: i64, to: i64| {
         let range = (i128::from(from), i128::from(to));
         ValueType::Known(Values::Number(Amounts::new([range])))
     };
     let value = match data_type {
         DataType::Array(ArrayElemTypeDef::SquareBracket(element, _)) => {
-            return (value_type(element).0, true);
+            return (postgres_type(element).0, true);
         }
         DataType::Text => ValueType::Known(Values::Text(Rule::any())),
         DataType::Varchar(length)
@@ -588,6 +638,8 @@ struct Reader<'a> {
     value: &'a str,
     /// Why the rule can be read only if every character is ASCII.
     ascii_only: &'a RefCell<Option<Unreadable>>,
+    database: Database,
+    collation: Collation,
 }
 
 impl Reader<'_> {
@@ -608,7 +660,9 @@ impl Reader<'_> {
     /// Compare the expression with a form that calls the value `value`. pg_dump adds casts to text, which change nothing.
     fn is(&self, expr: &Expr, form: &str) -> bool {
         let plain = |text: &str| {
-            let text = text.to_lowercase().replace([' ', '(', ')', '"'], "");
+            let text = text
+                .to_lowercase()
+                .replace([' ', '(', ')', '"', '`', '[', ']'], "");
             text.replace("::text", "").replace("::charactervarying", "")
         };
         plain(&bare(expr).to_string()) == plain(&form.replace("value", self.value))
@@ -619,16 +673,68 @@ impl Reader<'_> {
             self.needs_ascii(expr, "this counts bytes, Rust counts characters");
             return true;
         }
-        self.is(expr, "char_length(value)") || self.is(expr, "length(value)")
+        if self.database == Database::Mysql && self.is(expr, "length(value)") {
+            self.needs_ascii(expr, "MySQL counts bytes here, Rust counts characters");
+            return true;
+        }
+        self.is(expr, "char_length(value)")
+            || self.is(expr, "character_length(value)")
+            || self.is(expr, "length(value)")
+    }
+
+    /// Without the spaces at both ends.
+    fn is_trimmed(&self, expr: &Expr) -> bool {
+        self.is(expr, "btrim(value)") || self.is(expr, "trim(value)")
+    }
+
+    fn is_trimmed_length(&self, expr: &Expr) -> bool {
+        let forms = ["length", "char_length", "octet_length"];
+        let is = |form: &str, trim: &str| self.is(expr, &format!("{form}({trim}(value))"));
+        forms
+            .iter()
+            .any(|form| is(form, "btrim") || is(form, "trim"))
+    }
+
+    /// Letters in a rule accept other capitals too, so it is not what it says.
+    fn needs_capitals(&self, expr: &Expr, text: &str) -> Result<(), Unreadable> {
+        if self.collation.ignores_capitals && text.chars().any(char::is_alphabetic) {
+            return self.refuse(expr, "the database ignores capitals in this rule");
+        }
+        Ok(())
     }
 
     fn text(&self, expr: &Expr) -> Result<String, Unreadable> {
         match bare(expr) {
             Expr::Value(value) => match &value.value {
                 Value::SingleQuotedString(text) => Ok(text.clone()),
+                Value::DoubleQuotedString(text) if self.database == Database::Mysql => {
+                    Ok(text.clone())
+                }
                 other => self.refuse(expr, format!("expected a text, found {other}")),
             },
+            // SQLite takes "a" for a text if there is no such column.
+            Expr::Identifier(word)
+                if self.database == Database::Sqlite
+                    && word.quote_style == Some('"')
+                    && !word.value.eq_ignore_ascii_case(self.value) =>
+            {
+                Ok(word.value.clone())
+            }
             other => self.refuse(expr, format!("expected a text, found {other}")),
+        }
+    }
+
+    /// `typeof(value) = 'text'`, which holds for every value of the column.
+    fn is_type_of(&self, expr: &Expr, names: &[&str]) -> bool {
+        match expr {
+            Expr::BinaryOp {
+                left,
+                op: BinaryOperator::Eq,
+                right,
+            } if self.database == Database::Sqlite && self.is(left, "typeof(value)") => self
+                .text(right)
+                .is_ok_and(|name| names.contains(&name.as_str())),
+            _ => false,
         }
     }
 
@@ -693,6 +799,7 @@ impl Reader<'_> {
         };
         match expr {
             Expr::Nested(inner) => self.bytes(inner),
+            _ if self.is_type_of(expr, &["blob"]) => Ok(Bytes::any()),
             Expr::BinaryOp {
                 left,
                 op: Op::And,
@@ -732,6 +839,7 @@ impl Reader<'_> {
         };
         match expr {
             Expr::Nested(inner) => self.amounts(inner, subject),
+            _ if self.is_type_of(expr, &["integer"]) => Ok(Amounts::new([(i128::MIN, i128::MAX)])),
             Expr::BinaryOp {
                 left,
                 op: Op::And,
@@ -812,6 +920,14 @@ impl Reader<'_> {
         use BinaryOperator as Op;
         match expr {
             Expr::Nested(inner) => self.read(inner),
+            _ if self.is_type_of(expr, &["text"]) => Ok(Rule::any()),
+            // Something else than spaces.
+            Expr::BinaryOp { left, op, right } if self.is_trimmed_length(left) => {
+                match (op, self.number(right)?) {
+                    (Op::Gt | Op::NotEq, 0) | (Op::GtEq, 1) => Ok(Rule::beyond(space())),
+                    _ => self.refuse(expr, "cannot read this rule"),
+                }
+            }
             Expr::BinaryOp {
                 left,
                 op: Op::And,
@@ -836,6 +952,16 @@ impl Reader<'_> {
                 pattern,
                 escape_char: None,
             } if self.is(subject, "value") => self.like(pattern, !negated),
+            // At least one character is the same in bytes.
+            Expr::BinaryOp { left, op, right }
+                if self.is(left, "length(value)")
+                    && matches!(
+                        (op, self.number(right)),
+                        (Op::Gt, Ok(0)) | (Op::GtEq, Ok(1))
+                    ) =>
+            {
+                Ok(Rule::length(1, None))
+            }
             Expr::BinaryOp { left, op, right } if self.is_length(left) => {
                 let limit = self.number(right)?;
                 match op {
@@ -866,6 +992,7 @@ impl Reader<'_> {
                     .map(|word| self.text(word))
                     .collect::<Result<_, _>>()?;
                 Ok(if *negated {
+                    self.needs_capitals(expr, &words.concat())?;
                     Rule::except(words)
                 } else {
                     Rule::listed(words)
@@ -884,13 +1011,16 @@ impl Reader<'_> {
                 right,
             } if self.is(left, "value") => Ok(Rule::except(self.array(right)?)),
             Expr::BinaryOp { left, op, right } if self.is(left, "value") => match op {
+                Op::Glob => self.glob(right, true),
+                Op::PGRegexNotMatch if self.database == Database::Sqlite => self.glob(right, false),
                 Op::PGRegexMatch => self.pattern(right, true),
                 Op::PGRegexNotMatch => self.pattern(right, false),
-                Op::Eq if self.is(right, "btrim(value)") => Ok(Rule::trimmed(&space())),
+                Op::Eq if self.is_trimmed(right) => Ok(Rule::trimmed(&space())),
                 // pg_dump writes LIKE like this.
                 Op::PGLikeMatch => self.like(right, true),
                 Op::PGNotLikeMatch => self.like(right, false),
                 Op::Eq if self.is(right, "lower(value)") => {
+                    self.needs_capitals(expr, "lower")?;
                     self.needs_ascii(
                         expr,
                         "lower() depends on the Unicode version of the database",
@@ -898,6 +1028,7 @@ impl Reader<'_> {
                     Ok(Rule::every(Set::of(|c| !c.is_ascii_uppercase())))
                 }
                 Op::Eq if self.is(right, "upper(value)") => {
+                    self.needs_capitals(expr, "upper")?;
                     self.needs_ascii(
                         expr,
                         "upper() depends on the Unicode version of the database",
@@ -906,8 +1037,14 @@ impl Reader<'_> {
                 }
                 Op::Eq => Ok(Rule::listed([self.text(right)?])),
                 Op::NotEq => Ok(match self.text(right)? {
+                    text if text.is_empty() && self.collation.ignores_last_spaces => {
+                        Rule::beyond(space())
+                    }
                     text if text.is_empty() => Rule::length(1, None),
-                    text => Rule::except([text]),
+                    text => {
+                        self.needs_capitals(expr, &text)?;
+                        Rule::except([text])
+                    }
                 }),
                 _ => self.refuse(expr, "cannot read this rule"),
             },
@@ -915,7 +1052,7 @@ impl Reader<'_> {
                 left,
                 op: Op::NotEq,
                 right,
-            } if self.is(left, "btrim(value)") && self.is(right, "''") => Ok(Rule::beyond(space())),
+            } if self.is_trimmed(left) && self.is(right, "''") => Ok(Rule::beyond(space())),
             _ => self.refuse(expr, "cannot read this rule"),
         }
     }
@@ -923,8 +1060,12 @@ impl Reader<'_> {
     /// Read `LIKE`: `%` is any text and `_` is any character.
     fn like(&self, expr: &Expr, matches: bool) -> Result<Rule, Unreadable> {
         let text = self.text(expr)?;
-        if text.contains('\\') {
+        let is_sqlite = self.database == Database::Sqlite;
+        if text.contains('\\') && !is_sqlite {
             return self.refuse(expr, "cannot read a LIKE pattern with an escape");
+        }
+        if !is_sqlite {
+            self.needs_capitals(expr, &text)?;
         }
         let any = Hir::dot(regex_syntax::hir::Dot::AnyChar);
         let parts = text.chars().map(|c| match c {
@@ -935,6 +1076,12 @@ impl Reader<'_> {
                 sub: Box::new(any.clone()),
             }),
             '_' => any.clone(),
+            // SQLite ignores capitals here, but only those of ASCII.
+            c if is_sqlite && c.is_ascii_alphabetic() => {
+                let both = [c.to_ascii_uppercase(), c.to_ascii_lowercase()];
+                let ranges = both.map(|c| ClassUnicodeRange::new(c, c));
+                Hir::class(Class::Unicode(ClassUnicode::new(ranges)))
+            }
             c => Hir::literal(c.to_string().into_bytes()),
         });
         let ends = [Look::Start, Look::End].map(Hir::look);
@@ -956,10 +1103,57 @@ impl Reader<'_> {
         // PostgreSQL counts these as control characters in every language setting.
         let plain = pattern.replace("[:cntrl:]", r"\u0001-\u001f\u007f-\u009f");
         self.check_syntax(expr, &plain)?;
+        self.matching(expr, &plain, matches)
+    }
+
+    /// Read `GLOB`: `*` is any text, `?` is any character, and `[a-z]` is one of these.
+    fn glob(&self, expr: &Expr, matches: bool) -> Result<Rule, Unreadable> {
+        let text = self.text(expr)?;
+        let inner = text.trim_start_matches('*');
+        let start = if inner.len() == text.len() { "^" } else { "" };
+        let body = inner.trim_end_matches('*');
+        let end = if body.len() == inner.len() { "$" } else { "" };
+        if body.is_empty() && inner.len() < text.len() {
+            return self.refuse(expr, "this pattern accepts every text");
+        }
+        let mut pattern = start.to_owned();
+        let mut chars = body.chars().peekable();
+        while let Some(c) = chars.next() {
+            match c {
+                '*' => pattern.push_str(".*"),
+                '?' => pattern.push('.'),
+                '[' => {
+                    pattern.push('[');
+                    if chars.next_if_eq(&'^').is_some() {
+                        pattern.push('^');
+                    }
+                    // A bracket at the start is one of the characters.
+                    let mut is_first = true;
+                    loop {
+                        match chars.next() {
+                            Some(']') if !is_first => break,
+                            Some('-') if !is_first && chars.peek() != Some(&']') => {
+                                pattern.push('-');
+                            }
+                            Some(c) => pattern.push_str(&format!("\\x{{{:x}}}", u32::from(c))),
+                            None => return self.refuse(expr, "this pattern has no end"),
+                        }
+                        is_first = false;
+                    }
+                    pattern.push(']');
+                }
+                c => pattern.push_str(&regex_syntax::escape(&c.to_string())),
+            }
+        }
+        pattern.push_str(end);
+        self.matching(expr, &pattern, matches)
+    }
+
+    fn matching(&self, expr: &Expr, plain: &str, matches: bool) -> Result<Rule, Unreadable> {
         let parsed = regex_syntax::ParserBuilder::new()
             .dot_matches_new_line(true)
             .build()
-            .parse(&plain);
+            .parse(plain);
         let hir = match parsed {
             Ok(hir) => hir,
             Err(err) => return self.refuse(expr, format!("cannot read this pattern: {err}")),
@@ -1030,10 +1224,10 @@ impl Reader<'_> {
     }
 }
 
-/// The expression without brackets and casts to text.
+/// The expression without brackets, casts to text and the character set of a text.
 fn bare(expr: &Expr) -> &Expr {
     match expr {
-        Expr::Nested(inner) => bare(inner),
+        Expr::Nested(inner) | Expr::Prefixed { value: inner, .. } => bare(inner),
         Expr::Cast {
             expr: inner,
             data_type,

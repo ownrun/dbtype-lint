@@ -1,6 +1,7 @@
 # dbtype-lint
 
-**Check that your PostgreSQL types and your Rust types accept the same values.**
+**Check that your database and your Rust types accept the same values.** It reads the SQL of
+PostgreSQL, MySQL and SQLite.
 
 A server often checks a value in Rust, and the database checks it again. When the two rules
 differ, the database refuses values that Rust accepted, or allows values that Rust never would.
@@ -42,6 +43,9 @@ If you only have migrations, give their folder:
 dbtype-lint --migrations migrations --rust shop
 ```
 
+For MySQL or SQLite, add `--database mysql` or `--database sqlite`. More is in
+[MySQL and SQLite](#mysql-and-sqlite).
+
 The exit code is 1 if there is a finding. Add `--verbose` to see the pairs that match.
 
 ### GitHub Actions
@@ -49,14 +53,14 @@ The exit code is 1 if there is a finding. Add `--verbose` to see the pairs that 
 After `actions/checkout`, on a runner with Rust, such as `ubuntu-latest`:
 
 ```yaml
-- uses: ownrun/dbtype-lint@v0.6.0
+- uses: ownrun/dbtype-lint@v0.7.0
   with:
     sql: db/types.sql
     rust: shop
 ```
 
 For a folder with migrations, write `migrations: migrations` instead of `sql`. Each one takes several
-paths, with spaces between them.
+paths, with spaces between them. For another database, add `database: mysql` or `database: sqlite`.
 
 ### Start with an old project
 
@@ -187,7 +191,7 @@ without a `CHECK`, is not compared.
 - **Order:** the numbers in the names decide, so `V2__a.sql` comes before `V10__b.sql`. The names of
   sqlx, Diesel and refinery work. `down.sql` and `.down.sql` files are skipped.
 - **Changes:** types, values of enums, tables, columns, rules and defaults can be added, renamed,
-  changed and dropped. Rules without a name get the one that PostgreSQL gives them.
+  changed and dropped. Rules without a name get the one that the database gives them.
 - **Scripts:** a `DO` block without a condition is followed, and so is one that only creates what is
   missing.
 - **Unclear changes:** if a script runs only in some cases, or a statement cannot be read, only what it
@@ -195,6 +199,26 @@ without a `CHECK`, is not compared.
 
 A function that changes tables is not followed when a migration calls it. Columns from
 `CREATE TABLE ... AS` are not known. Both get a `left out` line.
+
+## MySQL and SQLite
+
+The linter reads a rule the way the chosen database does:
+
+| | MySQL | SQLite |
+| --- | --- | --- |
+| Lists | `enum('a', 'b')` and `CHECK` | `CHECK` |
+| `varchar(3)` | at most 3 characters | any length, because SQLite does not check it |
+| `integer` | 32 bits, `tinyint` to `bigint`, also `unsigned` | always 64 bits |
+| A Rust `bool` | fits a rule such as `IN (0, 1)` | the same |
+| Patterns | `LIKE` | `LIKE`, which ignores capitals, and `GLOB` |
+| Capitals | ignored, unless the collation ends with `_bin` or `_cs` | ignored with `COLLATE NOCASE` |
+| Migrations | also `MODIFY`, `CHANGE`, `RENAME TABLE` and prepared statements | also tables that are built again under another name |
+
+If the database ignores capitals, and only the capitals of two lists differ, the column is `not checked`.
+So is a rule such as `name <> 'admin'`, because it refuses `Admin` too. `REGEXP` is `not checked`, and
+so is `length(name) <= 20` in MySQL, where it counts bytes.
+
+A `CHECK` needs MySQL 8.0.16 or newer. Older ones read it and forget it, and the linter cannot know that.
 
 ## What it reads
 
