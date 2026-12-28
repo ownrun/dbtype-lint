@@ -1,5 +1,5 @@
 #!/bin/sh
-# Ask Go and Node which probes the types accept, and write their answers down. Only needed after a
+# Ask Go, Rust and Node which probes the types accept, and write their answers down. Only needed after a
 # change to the files here.
 set -eu
 cd "$(dirname "$0")"
@@ -46,6 +46,49 @@ for _, ty := range strings.Fields("%s") { show(ty, shown) }
 PY
 cp rules.go "$work"
 (cd "$work" && printf 'module rules\ngo 1.21\n' > go.mod && GOTOOLCHAIN=local GOFLAGS=-mod=mod go run .) > go.answers
+
+# Every public way to make a type. Cargo gets `regex` and `nutype`.
+mkdir -p "$work/rust/src"
+python3 -I - "$work/rust/src/main.rs" <<'PY'
+import json, re, sys
+code = open("rules.rs").read()
+calls = {}
+for ty, held in re.findall(r"^pub struct (\w+)\((\w+)\);", code, re.M):
+    kind = "text" if held in ("String", "Length") else "number"
+    nutype = re.search(rf"#\[nutype\([^\n]*\n+pub struct {ty}\(", code)
+    body = code.split(f"pub struct {ty}(")[1].split("\npub struct ")[0]
+    makers = re.findall(r"pub fn (\w+)\((?:mut )?\w+: ([&\w]+)\) -> (\w+)", body) or [("try_from", "i32" if kind == "number" else "&str", "Result")]
+    if "FromStr" in body:
+        makers = [("from_str", "&str", "Result")]
+    name, takes, gives = makers[0]
+    if nutype:
+        gives = "Result" if "validate" in nutype[0] else "Self"
+        name, takes = ("try_new" if gives == "Result" else "new"), held
+    given = {"String": "v.to_string()", "&str": "v", "i32": "v", "u8": "u8::try_from(v).ok()?", "Length": "Length::new(v.to_string()).ok()?"}[takes]
+    if name == "try_from" and kind == "text":
+        given = "v.to_string()"
+    made = f"{ty}::{name}({given})" + {"Result": ".ok()?", "Option": "?", "Self": ""}[gives]
+    inner = "into_inner()" if nutype else "0.0" if held == "Length" else "0"
+    calls[ty] = f'show("{ty}", {"TEXTS" if kind == "text" else "NUMBERS"}, |v| Some(({made}).{inner}.to_string()));'
+probes = [json.loads(line) for line in open("probes.txt")]
+texts = ", ".join('"' + "".join(f"\\u{{{ord(c):x}}}" for c in p) + '"' for p in probes if isinstance(p, str))
+numbers = ", ".join(str(p) for p in probes if isinstance(p, int) and abs(p) < 2**31)
+large = sum(isinstance(p, int) and abs(p) >= 2**31 for p in probes)
+open(sys.argv[1], "w").write("#![allow(dead_code, unused_parens)]\n" + code + """
+const TEXTS: &[&str] = &[%s];
+const NUMBERS: &[i32] = &[%s];
+fn show<T: Copy + ToString>(name: &str, all: &[T], make: impl Fn(T) -> Option<String>) {
+    let made: Vec<_> = all.iter().filter_map(|one| make(*one)).collect();
+    let answers: String = all.iter().map(|one| if made.contains(&one.to_string()) { '1' } else { '0' }).collect();
+    println!("{name} {answers}{}", if std::mem::size_of::<T>() == 4 { "0".repeat(%d) } else { String::new() });
+}
+fn main() {
+%s
+}
+""" % (texts, numbers, large, "\n".join(calls[ty] for ty in sorted(calls))))
+PY
+printf '[package]\nname = "rules"\nversion = "0.0.0"\nedition = "2024"\n[dependencies]\nregex = "1"\nnutype = { version = "0.6", features = ["regex"] }\n' > "$work/rust/Cargo.toml"
+cargo run --quiet --manifest-path "$work/rust/Cargo.toml" > rust.answers
 
 # `zod` and `typescript` come from the folder in NODE_PATH.
 cat > "$work/run.cjs" <<'JS'

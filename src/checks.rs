@@ -545,7 +545,25 @@ mod tests {
         }
     }
 
-    /// Go and Node ran these functions, see `run.sh` there.
+    #[test]
+    fn a_function_that_calls_itself_has_an_end() -> anyhow::Result<()> {
+        let code =
+            "pub struct Word(String); impl Word { pub fn new(v: String) -> Result<Self, ()> {
+            check(&v)?; Ok(Self(v)) } }
+            fn check(v: &str) -> Result<(), ()> { if again(v) { return Err(()); } check(v) }
+            fn again(v: &str) -> bool { v.is_empty() || again(v) }";
+        let mut source = crate::rust::Crate::default();
+        source.read(&Arc::from(Path::new("word.rs")), code);
+        let ty = source.named("Word").map_err(anyhow::Error::msg)?;
+        assert!(
+            source
+                .values(ty)
+                .is_ok_and(|reading| reading.unread.is_some())
+        );
+        Ok(())
+    }
+
+    /// Go, Rust and Node ran these functions, see `run.sh` there.
     #[test]
     fn functions_are_read_as_they_run() -> anyhow::Result<()> {
         let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/checks");
@@ -555,6 +573,7 @@ mod tests {
         let mut wrong = Vec::new();
         for (language, file, answers) in [
             (Language::Go, "rules.go", "go.answers"),
+            (Language::Rust, "rules.rs", "rust.answers"),
             (Language::TypeScript, "rules.ts", "typescript.answers"),
         ] {
             let files = [(Arc::from(Path::new(file)), read(file)?)];

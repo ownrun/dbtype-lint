@@ -1425,6 +1425,8 @@ struct Reader<'a> {
     /// The function returns the type and not only an answer.
     is_maker: bool,
     in_either: bool,
+    /// The functions on the way here. One that calls itself has no end.
+    open: Vec<&'a Function>,
 }
 
 impl<'a> Reader<'a> {
@@ -1439,6 +1441,7 @@ impl<'a> Reader<'a> {
             byte_lengths: Vec::new(),
             is_maker: false,
             in_either: false,
+            open: Vec::new(),
         }
     }
 
@@ -1652,13 +1655,42 @@ impl<'a> Reader<'a> {
 
     /// What a function accepts that answers with `Ok` or `Err`.
     fn validate(&self, path: &SynPath) -> Result<Reading, Unreadable> {
+        self.inside_of(path, |reader, function| reader.follow(function))
+    }
+
+    /// The values for which a function gives this answer, or more if a part cannot be read.
+    fn answered(&self, path: &SynPath, answer: bool) -> Result<Reading, Unreadable> {
+        self.inside_of(path, |reader, function| {
+            let (Some(name), [Stmt::Expr(body, None)]) =
+                (parameter(function), &function.block.stmts[..])
+            else {
+                let name = function.signature.ident.span();
+                return reader.refuse(name, "cannot read this function");
+            };
+            reader.names.insert(name, Name::Value);
+            reader.in_either = self.in_either;
+            reader.check(body, answer);
+            Ok(())
+        })
+    }
+
+    fn inside_of(
+        &self,
+        path: &SynPath,
+        read: impl FnOnce(&mut Reader<'_>, &Function) -> Result<(), Unreadable>,
+    ) -> Result<Reading, Unreadable> {
         let Some(function) = self.called(path) else {
             let name = path.to_token_stream().to_string().replace(' ', "");
             return self.refuse(path.span(), &format!("cannot find one function {name}"));
         };
+        if self.open.iter().any(|open| std::ptr::eq(*open, function)) {
+            return self.refuse(path.span(), "this function calls itself");
+        }
         let owner = function_key(self.ty, path).0;
         let mut reader = Reader::new(self.source, &owner, &function.path, self.values.all());
-        reader.follow(function)?;
+        reader.open.clone_from(&self.open);
+        reader.open.push(function);
+        read(&mut reader, function)?;
         reader.finish()
     }
 
@@ -1761,6 +1793,20 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// What a clean-up such as `s.trim()` makes of the text.
+    fn cleaned(&self, value: &Expr) -> Option<Result<Rule, Unreadable>> {
+        let rule = clean(value, &|expr| self.is_value(expr))?;
+        if !self.is_maker || !matches!(self.values, Values::Text(_)) {
+            return None;
+        }
+        let is_checked = self.values.is_limited() || self.unread.is_some();
+        Some(if is_checked || !self.byte_lengths.is_empty() {
+            self.refuse(value.span(), "this changes a text after a check")
+        } else {
+            Ok(rule)
+        })
+    }
+
     /// `let name = ...;`
     fn name_value(&mut self, name: &Pat, value: &Expr) -> Result<(), Unreadable> {
         let name = match name {
@@ -1783,16 +1829,9 @@ impl<'a> Reader<'a> {
             None
         };
         if known.is_none() {
-            let cleaned = clean(value, &|expr| self.is_value(expr));
-            if let (Some(rule), Values::Text(_), true) = (cleaned, &self.values, self.is_maker) {
+            if let Some(rule) = self.cleaned(value) {
                 // From here on, the function is about the cleaned text.
-                if self.values.is_limited()
-                    || self.unread.is_some()
-                    || !self.byte_lengths.is_empty()
-                {
-                    return self.refuse(value.span(), "this changes a text after a check");
-                }
-                self.values = Values::Text(rule);
+                self.values = Values::Text(rule?);
                 self.names.clear();
                 self.names.insert(name, Name::Value);
                 return Ok(());
@@ -1873,6 +1912,24 @@ impl<'a> Reader<'a> {
                 self.check(&test.cond, answer);
                 self.answer(good)
             }
+            // match s.chars().count() { 1..=20 => Ok(...), _ => Err(...) }
+            Expr::Match(test) => {
+                let [first, last] = &test.arms[..] else {
+                    return self.unknown_answer(value);
+                };
+                let is_clear = first.guard.is_none() && matches!(last.pat, Pat::Wild(_));
+                let (good, answer) = match (is_refusal(&first.body), is_refusal(&last.body)) {
+                    (false, true) if is_clear => (&first.body, true),
+                    (true, false) if is_clear => (&last.body, false),
+                    _ => return self.unknown_answer(value),
+                };
+                let (subject, pattern) = (&test.expr, &first.pat);
+                let condition =
+                    syn::parse_quote_spanned!(test.span() => matches!(#subject, #pattern));
+                self.check(&condition, answer);
+                self.shadow(pattern);
+                self.answer(good)
+            }
             // condition.then_some(Self(value)).ok_or(...)
             Expr::MethodCall(call) => match (call.method.to_string().as_str(), call.args.first()) {
                 ("ok_or" | "ok_or_else", _) => self.answer(&call.receiver),
@@ -1920,6 +1977,10 @@ impl<'a> Reader<'a> {
         }
         if let Some(only) = self.fixed(value) {
             self.values = only;
+            return Ok(());
+        }
+        if let Some(rule) = self.inside(value).and_then(|inside| self.cleaned(inside)) {
+            self.values = Values::Text(rule?);
             return Ok(());
         }
         self.refuse(value.span(), "cannot tell if this changes the value")
@@ -2150,11 +2211,24 @@ impl<'a> Reader<'a> {
             }
             _ => {}
         }
+        // is_word(&s)
+        if let Expr::Call(call) = expr
+            && let (Expr::Path(function), Some(value), 1) =
+                (&*call.func, call.args.first(), call.args.len())
+            && self.is_value(value)
+        {
+            let reading = self.answered(&function.path, answer)?;
+            if let Some(err) = reading.unread {
+                self.skip(err);
+            }
+            return Ok(reading.values);
+        }
         if let Some((name, part)) = self.part_in(expr) {
             let text = Values::Text(Rule::any());
             let mut reader = Reader::new(self.source, self.ty, self.path, text);
             reader.names.insert(name, Name::Value);
             reader.in_either = self.in_either;
+            reader.open.clone_from(&self.open);
             let more = reader.read_condition(expr, answer)?;
             reader.add(&more);
             let reading = reader.finish()?;
@@ -2193,7 +2267,19 @@ impl<'a> Reader<'a> {
 
     /// A comparison of a number, or of the length of a text or of bytes.
     fn measure(&mut self, expr: &Expr, answer: bool) -> Option<Result<Values, Unreadable>> {
+        let matched = match expr {
+            Expr::Macro(call) if call.mac.path.is_ident("matches") => matches_arguments(&call.mac),
+            _ => None,
+        };
         let (subject, amounts) = match expr {
+            // matches!(len, 1..=20)
+            Expr::Macro(_) => {
+                let (subject, pattern) = matched.as_ref()?;
+                if !self.is_measured(subject) {
+                    return None;
+                }
+                (subject, self.amounts(pattern))
+            }
             Expr::Binary(binary) => {
                 let left = self.is_measured(&binary.left);
                 if !left && !self.is_measured(&binary.right) {
@@ -2270,6 +2356,20 @@ impl<'a> Reader<'a> {
             (None, _) => Amounts::from(i128::MIN),
         };
         Ok(from.and(&to))
+    }
+
+    fn amounts(&self, pattern: &Pat) -> Result<Amounts, Unreadable> {
+        match pattern {
+            Pat::Or(cases) => {
+                let mut all = cases.cases.iter().map(|case| self.amounts(case));
+                let first = all.next().unwrap_or_else(|| Ok(Amounts::from(0).not()))?;
+                all.try_fold(first, |all, case| Ok(all.or(&case?)))
+            }
+            Pat::Paren(inner) => self.amounts(&inner.pat),
+            Pat::Lit(value) => Ok(Amounts::one(self.amount(&Expr::Lit(value.clone()))?)),
+            Pat::Range(range) => self.range(range),
+            _ => self.refuse(pattern.span(), "cannot read this pattern"),
+        }
     }
 
     fn is_measured(&self, expr: &Expr) -> bool {
@@ -2545,6 +2645,7 @@ impl<'a> Reader<'a> {
             Expr::Closure(closure) => {
                 let argument = closure.inputs.first().map(|pattern| match pattern {
                     Pat::Reference(inner) => &*inner.pat,
+                    Pat::Type(typed) => &*typed.pat,
                     other => other,
                 });
                 match argument {
@@ -2563,7 +2664,14 @@ impl<'a> Reader<'a> {
     }
 
     fn characters(&self, expr: &Expr, name: &str) -> Result<Set, Unreadable> {
-        let is_name = |expr: &Expr| ident(strip(expr)).is_some_and(|found| found == name);
+        let is_name = |expr: &Expr| {
+            let value = match strip(expr) {
+                // Only this cast keeps every byte and character.
+                Expr::Cast(cast) if cast.ty.to_token_stream().to_string() == "char" => &cast.expr,
+                other => other,
+            };
+            ident(strip(value)).is_some_and(|found| found == name)
+        };
         match expr {
             Expr::Paren(inner) => self.characters(&inner.expr, name),
             Expr::Block(block) => match &block.block.stmts[..] {
@@ -2665,7 +2773,12 @@ fn known_set(name: &str) -> Option<Set> {
         "is_ascii_hexdigit" => |c| c.is_ascii_hexdigit(),
         "is_ascii_lowercase" => |c| c.is_ascii_lowercase(),
         "is_ascii_uppercase" => |c| c.is_ascii_uppercase(),
+        "is_alphabetic" => char::is_alphabetic,
+        "is_alphanumeric" => char::is_alphanumeric,
         "is_control" => char::is_control,
+        "is_lowercase" => char::is_lowercase,
+        "is_numeric" => char::is_numeric,
+        "is_uppercase" => char::is_uppercase,
         "is_whitespace" => char::is_whitespace,
         _ => return None,
     };
@@ -2794,6 +2907,11 @@ fn ends_with_error(block: &Block) -> bool {
         other => other,
     };
     value.is_some_and(|value| is_none(value) || is_err(value))
+}
+
+/// `Err(...)`, `None` or a block that ends with it.
+fn is_refusal(expr: &Expr) -> bool {
+    is_error(expr) || is_err(expr) || matches!(expr, Expr::Path(path) if path.path.is_ident("None"))
 }
 
 fn is_error(expr: &Expr) -> bool {
