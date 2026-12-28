@@ -23,6 +23,7 @@ differ: shop.order_code and OrderCode accept different values
   = example: only Rust accepts "A00000"
 ```
 
+[Why dbtype-lint](docs/why.md) shows a real bug that the linter finds.
 [examples](examples) has small demos to try, and the results for whole public projects.
 
 ## Use
@@ -200,7 +201,8 @@ a `CHECK` on the column and a Rust type in the field. In other projects:
   accepts the old ones.
 - **Only migrations:** the linter does not replay them. Give it the output of
   `pg_dump --schema-only`.
-- **Different names:** `listing_type_enum` and `ListingType` are not seen as a pair.
+- **Different names:** `listing_type_enum` and `ListingType` are not seen as a pair until a line
+  [names the type](#name-the-type-of-a-column).
 
 The linter compares types. It does not check that a query uses them.
 
