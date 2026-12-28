@@ -1,0 +1,18 @@
+match: emails.language and Language
+differ: emails.reason and EmailReason accept different values
+ --> schema.sql:3:3
+  |
+3 |   reason text NOT NULL CHECK (reason IN ('welcome', 'receipt')),
+  |   ^^^^^^ the SQL column
+ --> src/lib.rs:9:10
+  |
+9 | pub enum EmailReason {
+  |          ^^^^^^^^^^^ the Rust type
+ --> known.txt:4:1
+  |
+4 | emails.reason = EmailReason
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^ this line names the type
+  = value: only Rust has `reminder`
+  = example: only Rust accepts "reminder"
+
+1 match, 0 partly, 1 differ, 0 missing, 0 unnamed, 0 not checked, 0 left out, 1 known, 0 outdated

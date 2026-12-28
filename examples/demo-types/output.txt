@@ -1,0 +1,26 @@
+match: shop.nickname and Nickname
+differ: shop.color and Color accept different values
+ --> schema.sql:3:13
+  |
+3 | CREATE TYPE shop.color AS ENUM ('red', 'green', 'blue');
+  |             ^^^^^^^^^^ the SQL type
+  --> src/lib.rs:28:10
+   |
+28 | pub enum Color {
+   |          ^^^^^ the Rust type
+  = value: only Rust has `purple`
+  = example: only Rust accepts "purple"
+
+differ: shop.order_code and OrderCode accept different values
+ --> schema.sql:1:15
+  |
+1 | CREATE DOMAIN shop.order_code AS text CHECK (VALUE ~ '^[A-Z][0-9]{4}$');
+  |               ^^^^^^^^^^^^^^^ the SQL type
+ --> src/lib.rs:4:12
+  |
+4 | pub struct OrderCode(String);
+  |            ^^^^^^^^^ the Rust type
+  = example: only SQL accepts "A0000"
+  = example: only Rust accepts "A00000"
+
+1 match, 0 partly, 2 differ, 0 missing, 0 unnamed, 0 not checked, 0 left out

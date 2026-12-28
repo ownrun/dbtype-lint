@@ -34,6 +34,24 @@ jobs:
           rust: tests/fixtures/known
           known: tests/fixtures/known/all.txt
 
+  # Downloads public projects, so a release does not wait for it.
+  projects:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Check public projects
+        # The code of the projects stays out of the results.
+        run: |
+          cargo build --locked
+          export PATH="$PWD/target/debug:$PATH"
+          for name in nautilus_trader scryer; do
+            (examples/$name/run.sh || true) | grep -E '^([a-z ]+: |  = |[0-9]+ match)' |
+              diff examples/$name/result.txt -
+          done
+
   # A new version in Cargo.toml becomes a release as soon as it is on main and the tests pass.
   release:
     if: github.event_name == 'push'

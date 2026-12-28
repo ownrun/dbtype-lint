@@ -1,0 +1,5 @@
+# The body is free text.
+emails.body
+# The struct holds these as plain texts.
+emails.reason = EmailReason
+emails.language = Language

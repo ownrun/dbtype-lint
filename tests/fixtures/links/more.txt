@@ -1,0 +1,17 @@
+app.owners.id
+app.parcels.size = PaperSize
+app.parcels.both = Reason
+app.parcels.both = PaperSize
+  app.parcels.hand   =   Hand
+app.parcels.site = Site
+app.parcels.count = Count
+app.parcels.digest = Digest
+app.parcels.odd = Hand
+app.parcels.word = Hand
+app.parcels.owner = Hand
+app.parcels.tags = Hand
+app.word = Hand
+# app.parcels.missing = Hand
+app.notes.text
+app.notes.kind = PaperSize
+app.notes.hand = Hand

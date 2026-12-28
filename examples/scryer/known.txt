@@ -1,0 +1,32 @@
+# Free texts, and texts that no Rust type describes.
+api_keys.id
+api_keys.label
+api_keys.lookup_id
+api_keys.secret_hash
+media_issues.affected_episode_ids_json
+media_issues.affected_series_movie_link_ids_json
+media_issues.content_scheme
+media_issues.details
+media_issues.execution_error_code
+media_issues.file_path_snapshot
+media_issues.file_version
+media_issues.id
+media_issues.media_file_id
+media_issues.recycle_preview_fingerprint
+media_issues.recycle_receipt_json
+media_issues.reporter_user_id
+media_issues.reviewed_by_user_id
+media_issues.rule_decision_id
+media_issues.sample_blake3
+media_issues.title_id
+title_artwork_choices.artwork_id
+title_artwork_choices.chosen_by
+title_artworks.id
+title_artworks.language
+title_artworks.source
+title_artworks.thumbnail_url
+title_artworks.url
+# These fields hold plain texts, or no struct has the name of the table.
+api_keys.provisioning_source = ApiKeyProvisioningSource
+title_artwork_choices.kind = TitleImageKind
+title_artworks.kind = TitleImageKind

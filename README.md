@@ -23,6 +23,8 @@ differ: shop.order_code and OrderCode accept different values
   = example: only Rust accepts "A00000"
 ```
 
+[examples](examples) has small demos to try, and the results for whole public projects.
+
 ## Use
 
 ```sh
@@ -61,6 +63,9 @@ dbtype-lint --sql db/types.sql --rust shop --known db/known.txt
 
 The action has the same option: `known: db/known.txt`. When a column gets its type, the linter asks
 you to delete its line. Lines that start with `#` are comments. Other findings cannot be listed.
+
+A line can also [name the type](#name-the-type-of-a-column) of a column, which is better than only
+accepting it.
 
 ## Types match by name
 
@@ -124,6 +129,43 @@ The column is `not checked`, with the reason, if it is unclear what to compare:
 
 If there is no such field, or its type has no rule, such as `String`, the column stays `unnamed`.
 `--known` accepts both `unnamed` and `not checked` columns, but not those that differ.
+
+### Name the type of a column
+
+Often the struct holds a plain `String`, and other code turns it into an enum. The linter cannot see
+that, so write the type into the file for `--known`:
+
+```
+emails.body
+emails.reason = EmailReason
+```
+
+`emails.body` may go without a type, and `emails.reason` is compared with `EmailReason`:
+
+```
+differ: emails.reason and EmailReason accept different values
+ --> schema.sql:3:3
+  |
+3 |   reason text NOT NULL CHECK (reason IN ('welcome', 'receipt')),
+  |   ^^^^^^ the SQL column
+ --> src/lib.rs:9:10
+  |
+9 | pub enum EmailReason {
+  |          ^^^^^^^^^^^ the Rust type
+ --> known.txt:4:1
+  |
+4 | emails.reason = EmailReason
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^ this line names the type
+  = value: only Rust has `reminder`
+  = example: only Rust accepts "reminder"
+```
+
+- The line counts more than the fields, so it also helps if several structs fit and do not agree.
+- The name is the one in Rust, without a path. If no type or several types have it, the column is
+  `not checked`.
+- Such a column has to be compared. The file does not accept it if it differs or is `not checked`.
+
+### Lengths
 
 A Rust check with `len()` counts bytes, and SQL counts characters. For ASCII texts that is the same,
 so a column is compared for those, and the finding says so. A length such as `varchar(20)` alone,

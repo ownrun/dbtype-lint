@@ -571,6 +571,18 @@ impl Crate {
         }
     }
 
+    /// The type of this name, if there is only one and it can be compared. If not, why.
+    pub fn named(&self, name: &str) -> Result<&RustType, String> {
+        let mut types = self.types.iter().filter(|ty| ty.name == name);
+        let (Some(only), None) = (types.next(), types.next()) else {
+            return Err(format!("no single type `{name}` is in these files"));
+        };
+        match self.stored(only) {
+            Held::Unclear(_) => Err(format!("{name} writes its texts with code of its own")),
+            Held::Type(_) | Held::Plain => Ok(only),
+        }
+    }
+
     /// An enum can write its texts by hand, and not those that its attributes name.
     fn stored<'a>(&'a self, ty: &'a RustType) -> Held<'a> {
         let writes = |name: &str| {

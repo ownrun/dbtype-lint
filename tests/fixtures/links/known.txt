@@ -1,0 +1,9 @@
+# A column on its own may go without a type. With a type, the two are compared.
+app.letters.note
+app.letters.size = PaperSize
+app.letters.reason = Reason
+app.letters.title=Title
+app.letters.weight = Reason
+app.letters.stamp = Stamp
+app.letters.tone = Tone
+app.letters.gone = Reason
