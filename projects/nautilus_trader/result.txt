@@ -1,0 +1,23 @@
+match: account_type and AccountType
+match: aggregation_source and AggregationSource
+match: aggressor_side and AggressorSide
+match: bar_aggregation and BarAggregation
+match: book_action and BookAction
+match: currency_type and CurrencyType
+match: instrument_class and InstrumentClass
+match: order_status and OrderStatus
+match: price_type and PriceType
+left out: i128: a rule about this kind of value (schema/sql/types.sql:42)
+left out: i256: a rule about this kind of value (schema/sql/types.sql:25)
+left out: u128: a rule about this kind of value (schema/sql/types.sql:34)
+left out: u160: a rule about this kind of value (schema/sql/types.sql:38)
+left out: u256: a rule about this kind of value (schema/sql/types.sql:30)
+differ: trailing_offset_type and TrailingOffsetType accept different values
+  = value: only SQL has `NO_TRAILING_OFFSET`
+  = example: only SQL accepts "NO_TRAILING_OFFSET"
+not checked: cannot read a change of a type
+not checked: cannot read a change of a type
+not checked: cannot read a change of a type
+not checked: cannot read a change of a type
+not checked: cannot read the rule of the Rust type AssetClass
+9 match, 0 partly, 1 differ, 0 missing, 0 unnamed, 5 not checked, 5 left out

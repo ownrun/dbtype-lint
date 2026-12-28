@@ -1,0 +1,18 @@
+match: users.username and Username
+differ: users.status and Status accept different values
+ --> schema.sql:4:3
+  |
+4 |   status text NOT NULL CHECK (status IN ('active', 'banned'))
+  |   ^^^^^^ the SQL column
+  --> src/lib.rs:21:10
+   |
+21 | pub enum Status {
+   |          ^^^^^^ the Rust type
+ --> src/lib.rs:5:9
+  |
+5 |     pub status: Status,
+  |         ^^^^^^ User.status holds Status
+  = value: only Rust has `deleted`
+  = example: only Rust accepts "deleted"
+
+1 match, 0 partly, 1 differ, 0 missing, 0 unnamed, 0 not checked, 0 left out

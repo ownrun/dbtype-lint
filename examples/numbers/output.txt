@@ -1,0 +1,19 @@
+match: products.picture_hash and PictureHash
+match: products.stock and Stock
+differ: products.stars and Stars accept different values
+ --> schema.sql:3:3
+  |
+3 |   stars smallint NOT NULL CHECK (stars BETWEEN 1 AND 5),
+  |   ^^^^^ the SQL column
+ --> src/lib.rs:8:12
+  |
+8 | pub struct Stars(i16);
+  |            ^^^^^ the Rust type
+ --> src/lib.rs:3:9
+  |
+3 |     pub stars: Stars,
+  |         ^^^^^ Product.stars holds Stars
+  = numbers: SQL allows 1 to 5, Rust allows 0 to 5
+  = example: only Rust accepts 0
+
+2 match, 0 partly, 1 differ, 0 missing, 0 unnamed, 0 not checked, 0 left out

@@ -1,0 +1,17 @@
+match: api_keys.provisioning_source and ApiKeyProvisioningSource
+match: title_artwork_choices.kind and TitleImageKind
+match: title_artworks.kind and TitleImageKind
+match: media_issues.authorized_remediation and MediaIssueRemediation
+match: media_issues.reason and MediaIssueReason
+match: media_issues.remediation and MediaIssueRemediation
+match: media_issues.status and MediaIssueStatus
+differ: media_issues.execution_status and MediaIssueExecutionStatus accept different values
+  = value: only Rust has `replacement_imported`
+  = example: only Rust accepts "replacement_imported"
+not checked: cannot read a change of a table
+not checked: cannot read a change of a table
+not checked: cannot read a change of a table
+not checked: cannot read a change of a table
+not checked: cannot read a change of a table
+not checked: cannot read a change of a table
+7 match, 0 partly, 1 differ, 0 missing, 0 unnamed, 6 not checked, 0 left out, 27 known, 0 outdated
