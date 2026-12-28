@@ -1,0 +1,15 @@
+app.fruit_enum = Fruit
+app.size_enum = PaperSize
+app.lost_enum = Nobody
+app.jobs.state = JobState
+app.jobs.label = JobLabel
+app.jobs.alone = JobAlone
+app.jar = PaperSize
+app.twice_enum = PaperSize
+app.twice_enum = Fruit
+app.code_text = Hand
+app.shown.rest = ShownRest
+app.shown.filled = ShownFilled
+app.shown.braces = ShownBraces
+app.shown.both = ShownBoth
+app.shown.stored = ShownStored

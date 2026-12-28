@@ -408,8 +408,9 @@ fn a_type_in_the_list_works_for_every_kind_of_value() -> anyhow::Result<()> {
         "outdated: app.parcels.word is not a column that needs a type",
         "outdated: app.parcels.owner is not a column that needs a type",
         "outdated: app.parcels.tags is not a column that needs a type",
-        "outdated: app.word is not a column that needs a type",
-        "5 match, 1 partly, 3 differ, 1 missing, 0 unnamed, 1 not checked, 2 left out, 2 known, 4 outdated",
+        // A line can name the type of an SQL type too.
+        "differ: app.word and Hand accept different values",
+        "5 match, 1 partly, 4 differ, 0 missing, 0 unnamed, 1 not checked, 2 left out, 2 known, 3 outdated",
     ];
     expected
         .iter()
@@ -426,6 +427,42 @@ fn a_type_in_the_list_has_to_exist() -> anyhow::Result<()> {
         "cannot compare app.parcels.count: no single type `Size = 1` is in these files",
         "cannot compare app.parcels.digest: no single type `digest` is in these files",
         "3 unnamed, 3 not checked, 2 left out, 5 known, 0 outdated",
+    ];
+    expected
+        .iter()
+        .for_each(|text| assert!(output.contains(text), "{text}\n---\n{output}"));
+    Ok(())
+}
+
+#[test]
+fn the_list_pairs_types_with_different_names() -> anyhow::Result<()> {
+    let (success, output) = run_links("names.sql", "names.txt")?;
+    assert!(!success);
+    let expected = [
+        "match: app.size_enum and PaperSize\n",
+        "differ: app.fruit_enum and Fruit accept different values",
+        "| ^^^^^^^^^^^^^^^^^^^^^^ this line names the type",
+        "= value: only Rust has `black_currant`",
+        "cannot compare app.lost_enum: no single type `Nobody` is in these files",
+        // `Display` counts if serde agrees, and never on its own.
+        "differ: app.jobs.state and JobState accept different values",
+        "= value: only Rust has `failed`",
+        "cannot compare app.jobs.label: cannot read the rule of JobLabel",
+        "serde gives `ready`, Display gives `Ready`",
+        "cannot compare app.jobs.alone: cannot read the rule of JobAlone",
+        // The line counts more than the name, and each line counts.
+        "match: app.jar and PaperSize\n",
+        "match: app.twice_enum and PaperSize\n",
+        "differ: app.twice_enum and Fruit accept different values",
+        "differ: app.code_text and Hand accept different values",
+        // `Display` has no one text for each variant.
+        "cannot compare app.shown.rest: cannot read the rule of ShownRest",
+        "cannot compare app.shown.filled: cannot read the rule of ShownFilled",
+        "cannot compare app.shown.braces: cannot read the rule of ShownBraces",
+        // What the database gets counts more than `Display`.
+        "match: app.shown.both and ShownBoth\n",
+        "match: app.shown.stored and ShownStored\n",
+        "5 match, 0 partly, 4 differ, 0 missing, 0 unnamed, 6 not checked",
     ];
     expected
         .iter()
