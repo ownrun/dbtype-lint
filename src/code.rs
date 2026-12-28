@@ -33,7 +33,7 @@ impl Language {
         match self {
             Self::Rust => &["rs"],
             Self::Go => &["go"],
-            Self::TypeScript => &["ts", "tsx", "mts", "cts"],
+            Self::TypeScript => &["ts", "tsx", "mts", "cts", "prisma"],
         }
     }
 

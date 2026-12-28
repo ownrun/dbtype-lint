@@ -50,12 +50,14 @@ fn tags_and_decorators_name_the_column() -> anyhow::Result<()> {
             .output()?;
         let output = String::from_utf8(output.stdout)?;
         let lines = output.lines().filter(|line| {
-            let is_own = tables
-                .iter()
-                .any(|table| line.contains(&format!(" {table}.")));
+            let is_own = tables.iter().any(|table| {
+                line.contains(&format!(" {table}.")) || line.contains(&format!(" {table} "))
+            });
             is_own || line.contains("cannot read this")
         });
-        let lines: Vec<_> = lines.filter(|line| !line.starts_with(' ')).collect();
+        let lines: Vec<_> = lines
+            .filter(|line| line.starts_with(char::is_alphabetic))
+            .collect();
         let expected = std::fs::read_to_string(format!(
             "{}/tests/fixtures/languages/names/{language}.txt",
             env!("CARGO_MANIFEST_DIR")
@@ -66,6 +68,14 @@ fn tags_and_decorators_name_the_column() -> anyhow::Result<()> {
     of("go", &["bun_rows", "gorm_rows", "boils"])?;
     of(
         "typescript",
-        &["typeorm_rows", "mikro_rows", "kysely_rows", "drizzle_rows"],
+        &[
+            "typeorm_rows",
+            "mikro_rows",
+            "kysely_rows",
+            "drizzle_rows",
+            "prismathing",
+            "prisma_owners",
+            "prisma_size",
+        ],
     )
 }

@@ -1,0 +1,41 @@
+generator client {
+  provider = "prisma-client"
+}
+
+/// The names in the code are not those in the database.
+enum State {
+  First  @map("a") // the "old" one
+  Second @map(name: "b")
+}
+
+enum Kind {
+  a
+  b
+  c
+}
+
+enum Size {
+  S
+  M
+  L
+
+  @@map("prisma_size")
+}
+
+model PrismaThing {
+  id       Int          @id @default(autoincrement())
+  status   State        @default(First) @map("state")
+  kindName Kind
+  size     Size?
+  note     String       @default("a // b") @db.VarChar(20)
+  tags     Kind[]
+  isOn     Boolean      @map("is_on")
+  owner    PrismaOwner? @relation(fields: [id], references: [id])
+}
+
+model PrismaOwner {
+  state  State
+  things PrismaThing[]
+
+  @@map("prisma_owners")
+}

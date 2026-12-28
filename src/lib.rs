@@ -11,6 +11,7 @@ pub mod go;
 mod go_checks;
 pub mod migrations;
 pub mod pattern;
+pub mod prisma;
 pub mod report;
 pub mod rule;
 pub mod rust;
@@ -27,6 +28,7 @@ use anyhow::Context as _;
 use bytes::Bytes;
 use code::Language;
 use database::Database;
+use prisma::{Prisma, is_prisma};
 use report::{Finding, Kind, Place, Unreadable};
 use rule::Rule;
 use rust::{Field, Held};
@@ -329,8 +331,13 @@ fn read_code(language: Language, files: &[(Arc<Path>, String)]) -> rust::Crate {
         }
         Language::TypeScript => {
             let mut typescript = typescript::TypeScript::default();
-            files.for_each(|(path, text)| typescript.read(path, text));
+            let mut prisma = Prisma::default();
+            files.for_each(|(path, text)| match is_prisma(path) {
+                true => prisma.read(path, text),
+                false => typescript.read(path, text),
+            });
             (source.types, source.findings) = typescript.finish();
+            source.types.extend(prisma.finish());
         }
     }
     source

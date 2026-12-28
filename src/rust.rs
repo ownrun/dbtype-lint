@@ -21,6 +21,7 @@ use crate::amount::Amounts;
 use crate::bytes::Bytes;
 use crate::code::Language;
 use crate::pattern::Pattern;
+use crate::prisma::{PRISMA, is_prisma};
 use crate::report::{Finding, Kind, Place, Unreadable};
 use crate::rule::{Rule, Set};
 use crate::{Values, plain};
@@ -674,6 +675,7 @@ impl Crate {
                 let folder = ty.path.parent().and_then(Path::file_name);
                 folder.is_some_and(|folder| folder == package)
             }
+            (Language::TypeScript, Some(PRISMA)) => is_prisma(&ty.path),
             (Language::Go, None) => ty.path.parent() == owner.path.parent(),
             _ => ty.path == owner.path,
         };

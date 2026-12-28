@@ -31,3 +31,13 @@ CREATE TABLE drizzle_rows (
     mood text NOT NULL CHECK (mood IN ('a', 'b')),
     size text NOT NULL CHECK (size IN ('a', 'b'))
 );
+CREATE TYPE prisma_size AS ENUM ('S', 'M');
+CREATE TABLE "PrismaThing" (
+    state text NOT NULL CHECK (state IN ('a', 'b')),
+    "kindName" text NOT NULL CHECK ("kindName" IN ('a', 'b')),
+    size prisma_size NOT NULL,
+    note text NOT NULL CHECK (note <> ''),
+    tags text NOT NULL CHECK (tags IN ('a', 'b')),
+    is_on boolean NOT NULL
+);
+CREATE TABLE prisma_owners (state text NOT NULL CHECK (state IN ('a', 'b')));

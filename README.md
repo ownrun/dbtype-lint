@@ -256,14 +256,15 @@ in Rust. The linter reads lists of values, and the functions that check one.
 - **Columns:** the properties of an interface, type or class such as `Order`, `OrderRow` or
   `OrdersTable`, the tables of Drizzle, `@Entity('orders')` of TypeORM, and the `Database` interface of
   Kysely. `roleName` fits the column `role_name`.
+- **Prisma:** the enums and models of `*.prisma` files, with `@map` and `@@map`. Give the folder of the
+  schema too: `--typescript src prisma`.
 - **Not checked:** other calculated types, such as `Uppercase<Status>`. The fields of a `z.object` are no
   columns, because it often describes a request.
 
 `len(s)` in Go counts bytes, and `value.length` in TypeScript counts an emoji twice. SQL counts
 characters. Such a check is `partly` read, unless the texts can only be ASCII.
 
-Test files, `vendor` and `node_modules` are skipped. Prisma generates its types in `node_modules`, so
-the linter does not see them there.
+Test files, `vendor` and `node_modules` are skipped.
 
 ## What it reads
 
