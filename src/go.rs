@@ -1,4 +1,4 @@
-//! Read Go types: named types with their constants, and the fields of structs.
+//! Read Go types: named types with their constants and checks, and the fields of structs.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -6,13 +6,19 @@ use std::sync::Arc;
 
 use tree_sitter::Node;
 
-use crate::code::{File, Language, Literal, children, unescaped, values_of};
+use crate::Values;
+use crate::amount::Amounts;
+use crate::bytes::Bytes;
+use crate::checks;
+use crate::code::{File, Language, Literal, Source, children, unescaped, values_of, whole_number};
+use crate::go_checks::{Body, Returns};
 use crate::report::{Finding, Place, Unreadable};
-use crate::rust::{Column, Definition, Holds, RustType};
+use crate::rule::Rule;
+use crate::rust::{Column, Definition, Holds, Reading, RustType};
 
 /// The value of a constant, before the other files are read.
 #[derive(Debug, Clone)]
-enum Value {
+pub enum Value {
     Literal(Literal),
     Iota,
     Name(String),
@@ -33,34 +39,81 @@ struct Constant {
     place: Place,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What stands behind the name of a type.
+#[derive(Debug, Clone)]
 enum Base {
-    Text,
-    Number,
+    All(Values),
+    /// Such as `[32]byte`, where the type is the rule.
+    Exactly(Values),
+    Name(String),
     Other,
 }
 
+#[derive(Debug, Clone)]
+struct Struct {
+    name: String,
+    place: Place,
+    table: Option<String>,
+    columns: Vec<Column>,
+}
+
 #[derive(Debug, Default)]
-struct Package {
+pub struct Package<'a> {
     types: Vec<(String, Base, Place)>,
     constants: Vec<Constant>,
     /// By type and name, with the body without spaces.
-    methods: BTreeMap<(String, String), String>,
-    rows: Vec<(String, Place, Option<String>, Vec<Column>)>,
+    bodies: BTreeMap<(String, String), String>,
+    /// By type, if it is a method, and name.
+    pub functions: BTreeMap<(String, String), (Source<'a>, Returns)>,
+    pub variables: BTreeMap<String, Source<'a>>,
+    rows: Vec<Struct>,
 }
 
 /// A folder is a package.
 #[derive(Debug, Default)]
-pub struct Go {
-    packages: BTreeMap<PathBuf, Package>,
+pub struct Go<'a> {
+    packages: BTreeMap<PathBuf, Package<'a>>,
     pub findings: Vec<Finding>,
 }
 
-const TEXTS: &[&str] = &["string"];
-const NUMBERS: &[&str] = &[
-    "int", "int8", "int16", "int32", "int64", "uint", "uint8", "uint16", "uint32", "uint64",
-    "byte", "rune",
-];
+/// The type of the parameter, if there is only one.
+pub fn only_input(node: Node<'_>) -> Option<Node<'_>> {
+    let [input] = children(node.child_by_field_name("parameters")?)[..] else {
+        return None;
+    };
+    // `a, b string` has one type.
+    let names = input
+        .children_by_field_name("name", &mut input.walk())
+        .count();
+    input.child_by_field_name("type").filter(|_| names < 2)
+}
+
+/// All values of a type of Go.
+pub fn basic(name: &str) -> Option<Values> {
+    let number = |bits: u32, is_signed: bool| {
+        let half = 1_i128 << (bits - 1);
+        let (from, to) = if is_signed {
+            (-half, half - 1)
+        } else {
+            (0, half + (half - 1))
+        };
+        Some(Values::Number(Amounts::new([(from, to)])))
+    };
+    match name {
+        "string" => Some(Values::Text(Rule::any())),
+        "[]byte" => Some(Values::Bytes(Bytes::any())),
+        "int8" => number(8, true),
+        "int16" => number(16, true),
+        "int32" | "rune" => number(32, true),
+        "int" | "int64" => number(64, true),
+        "uint8" | "byte" => number(8, false),
+        "uint16" => number(16, false),
+        "uint32" => number(32, false),
+        "uint" | "uint64" => number(64, false),
+        _ => None,
+    }
+}
+
 /// Types of `database/sql`, `pgtype` and `guregu/null`.
 const PLAIN: &[&str] = &[
     "NullString",
@@ -79,12 +132,13 @@ const PLAIN: &[&str] = &[
 const UNKNOWN: &str = "the linter does not know the type of this field";
 const LIST: &str = "this field holds a list";
 
-impl Go {
-    pub fn read(&mut self, path: &Arc<Path>, text: &str) {
+impl<'a> Go<'a> {
+    pub fn read(&mut self, path: &'a Arc<Path>, text: &'a str) {
         let file = File { path, text };
         let Some(tree) = file.parse(&tree_sitter_go::LANGUAGE.into()) else {
             return;
         };
+        let imports = imports(file, tree.root_node());
         let folder = path.parent().unwrap_or(path).to_owned();
         let package = self.packages.entry(folder).or_default();
         for node in children(tree.root_node()) {
@@ -105,9 +159,10 @@ impl Go {
             match node.kind() {
                 "type_declaration" => children(node)
                     .into_iter()
-                    .for_each(|spec| package.read_type(file, spec)),
+                    .for_each(|spec| package.read_type(file, &imports, spec)),
                 "const_declaration" => package.read_constants(file, node),
-                "method_declaration" => package.read_method(file, node),
+                "var_declaration" => package.read_variables(file, node),
+                "method_declaration" | "function_declaration" => package.read_function(file, node),
                 _ => {}
             }
         }
@@ -120,8 +175,8 @@ impl Go {
     }
 }
 
-impl Package {
-    fn read_type(&mut self, file: File<'_>, spec: Node<'_>) {
+impl<'a> Package<'a> {
+    fn read_type(&mut self, file: File<'a>, imports: &Imports, spec: Node<'_>) {
         let (Some(name), Some(ty)) = (
             spec.child_by_field_name("name"),
             spec.child_by_field_name("type"),
@@ -131,18 +186,33 @@ impl Package {
         let place = file.place(name);
         let name = file.text(name).to_owned();
         if ty.kind() == "struct_type" {
-            let (table, columns) = fields(file, &name, ty);
-            return self.rows.push((name, place, table, columns));
+            let (table, columns) = fields(file, imports, &name, ty);
+            return self.rows.push(Struct {
+                name,
+                place,
+                table,
+                columns,
+            });
         }
-        let base = match file.text(ty) {
-            text if TEXTS.contains(&text) => Base::Text,
-            text if NUMBERS.contains(&text) => Base::Number,
+        let text = file.text(ty);
+        let base = match (basic(text), ty.kind()) {
+            (Some(values), _) => Base::All(values),
+            (_, "type_identifier") => Base::Name(text.to_owned()),
+            (_, "array_type") if text.ends_with("]byte") => {
+                let length = ty.child_by_field_name("length");
+                match length.map(|length| value_of(file, length)) {
+                    Some(Value::Literal(Literal::Number(length))) => {
+                        Base::Exactly(Values::Bytes(Bytes::length(&Amounts::one(length))))
+                    }
+                    _ => Base::Other,
+                }
+            }
             _ => Base::Other,
         };
         self.types.push((name, base, place));
     }
 
-    fn read_constants(&mut self, file: File<'_>, node: Node<'_>) {
+    fn read_constants(&mut self, file: File<'a>, node: Node<'_>) {
         // A line without a value repeats the one before.
         let mut before: (Option<String>, Vec<Value>) = (None, Vec::new());
         let specs = children(node).into_iter();
@@ -171,43 +241,144 @@ impl Package {
         }
     }
 
-    fn read_method(&mut self, file: File<'_>, node: Node<'_>) {
+    fn read_variables(&mut self, file: File<'a>, node: Node<'_>) {
+        let range = node.range();
+        let specs = children(node).into_iter().flat_map(|one| match one.kind() {
+            "var_spec_list" => children(one),
+            _ => vec![one],
+        });
+        for name in specs.filter_map(|spec| spec.child_by_field_name("name")) {
+            let name = file.text(name).to_owned();
+            self.variables.insert(name, Source { file, range });
+        }
+    }
+
+    fn read_function(&mut self, file: File<'a>, node: Node<'_>) {
         let part = |name: &str| node.child_by_field_name(name);
-        let (Some(receiver), Some(name), Some(body)) =
-            (part("receiver"), part("name"), part("body"))
-        else {
+        let (Some(name), Some(body)) = (part("name"), part("body")) else {
             return;
         };
-        let owner = file.text(receiver).trim_matches(['(', ')']);
-        let owner = owner.rsplit([' ', '*']).next().unwrap_or_default();
+        let owner = part("receiver").map_or("", |receiver| {
+            let words = file.text(receiver).trim_matches(['(', ')']);
+            words.rsplit([' ', '*']).next().unwrap_or_default()
+        });
         let key = (owner.to_owned(), file.text(name).to_owned());
-        self.methods
-            .insert(key, file.text(body).split_whitespace().collect());
+        if !owner.is_empty() {
+            let body = file.text(body).split_whitespace().collect();
+            self.bodies.insert(key.clone(), body);
+        }
+        let returns = part("result").and_then(|result| Returns::new(file.text(result)));
+        // Others get the value from somewhere else, such as the database.
+        let takes_value = || only_input(node).is_some_and(|ty| basic(file.text(ty)).is_some());
+        if let Some(returns) =
+            returns.filter(|returns| !matches!(returns, Returns::Made { .. }) || takes_value())
+        {
+            let range = node.range();
+            self.functions
+                .insert(key, (Source { file, range }, returns));
+        }
+    }
+
+    /// The values that a type can hold, and whether that is its rule.
+    fn base(&self, base: &Base, depth: u8) -> Option<(Values, bool)> {
+        match base {
+            Base::All(values) => Some((values.clone(), false)),
+            Base::Exactly(values) => Some((values.clone(), true)),
+            Base::Name(name) if depth < 20 => {
+                let found = self.types.iter().find(|(own, ..)| own == name);
+                self.base(&found?.1, depth + 1)
+            }
+            Base::Name(_) | Base::Other => None,
+        }
     }
 
     fn finish(self) -> Vec<RustType> {
         let mut found = Vec::new();
         for (name, base, place) in &self.types {
-            let definition = match base {
-                Base::Other => continue,
-                _ if self.writes_by_hand(name) => Definition::ByHand,
-                _ => self.values(name),
+            let Some((base, is_rule)) = self.base(base, 0) else {
+                continue;
+            };
+            let definition = if self.writes_by_hand(name) {
+                Definition::ByHand
+            } else if is_rule {
+                Definition::Given(Ok(Reading::exact(base)))
+            } else {
+                self.values(name, &base)
             };
             found.push(RustType::new(name.clone(), place.clone(), definition));
         }
-        for (name, place, table, columns) in &self.rows {
-            let key = (name.clone(), "TableName".to_owned());
-            let method = self.methods.get(&key).and_then(|body| {
-                let text = body.strip_prefix("{return\"")?.strip_suffix("\"}")?;
+        for row in &self.rows {
+            let method = self.bodies.get(&(row.name.clone(), "TableName".to_owned()));
+            let table = row.table.clone().or_else(|| {
+                let text = method?.strip_prefix("{return\"")?.strip_suffix("\"}")?;
                 Some(text.to_owned())
             });
-            let definition = Definition::Row {
-                table: table.clone().or(method),
-                columns: columns.clone(),
+            let definition = match self.wrapper(row) {
+                Some(definition) if table.is_none() => definition,
+                _ => Definition::Row {
+                    table,
+                    columns: row.columns.clone(),
+                },
             };
-            found.push(RustType::new(name.clone(), place.clone(), definition));
+            found.push(RustType::new(
+                row.name.clone(),
+                row.place.clone(),
+                definition,
+            ));
         }
         found
+    }
+
+    /// `type Slug struct { value string }`, if a function checks the text.
+    fn wrapper(&self, row: &Struct) -> Option<Definition> {
+        let [column] = &row.columns[..] else {
+            return None;
+        };
+        let (_, field) = column.field.split_once('.')?;
+        let is_hidden = field.starts_with(|c: char| c.is_lowercase() || c == '_');
+        let Holds::Basic(base) = &column.holds else {
+            return None;
+        };
+        let reading = self.checked(&row.name, Some(field), base)?;
+        is_hidden.then_some(if self.writes_by_hand(&row.name) {
+            Definition::ByHand
+        } else {
+            Definition::Given(reading)
+        })
+    }
+
+    /// What the functions let through that make the type, or else its own method that checks it.
+    fn checked(
+        &self,
+        ty: &str,
+        field: Option<&str>,
+        base: &Values,
+    ) -> Option<Result<Reading, Unreadable>> {
+        let read = |source: Source<'_>, returns: &Returns| {
+            let mut body = Body::new(self, source.file, ty, field);
+            let (steps, input, place) = body.steps(source, returns)?;
+            checks::reading(
+                &steps,
+                (&input.unwrap_or_else(|| base.clone()), base),
+                &place,
+            )
+        };
+        let makers = self.functions.iter().filter(|((owner, _), (_, returns))| {
+            owner.is_empty() && matches!(returns, Returns::Made { ty: made, .. } if made == ty)
+        });
+        let made: Vec<_> = makers
+            .map(|(_, (source, how))| read(*source, how))
+            .collect();
+        if !made.is_empty() {
+            let all = made.into_iter().collect::<Result<Vec<_>, _>>();
+            return all
+                .map(|all| all.into_iter().reduce(Reading::or))
+                .transpose();
+        }
+        ["Validate", "Valid", "IsValid"].iter().find_map(|name| {
+            let (source, returns) = self.functions.get(&(ty.to_owned(), (*name).to_owned()))?;
+            Some(read(*source, returns))
+        })
     }
 
     /// `Value` of `driver.Valuer` can write other texts than the constants.
@@ -221,7 +392,7 @@ impl Package {
             "GormValue",
         ];
         writers.iter().any(|name| {
-            let body = self.methods.get(&(ty.to_owned(), (*name).to_owned()));
+            let body = self.bodies.get(&(ty.to_owned(), (*name).to_owned()));
             body.is_some_and(|body| {
                 let made = body
                     .strip_prefix("{return")
@@ -240,12 +411,18 @@ impl Package {
         })
     }
 
-    fn values(&self, ty: &str) -> Definition {
+    fn values(&self, ty: &str, base: &Values) -> Definition {
+        let checked = self.checked(ty, None, base);
+        if let Some(Ok(reading)) = &checked
+            && reading.unread.is_none()
+        {
+            return Definition::Given(Ok(reading.clone()));
+        }
         let own = |constant: &&Constant| constant.name != "_" && self.type_of(constant) == Some(ty);
         let constants: Vec<_> = self.constants.iter().filter(own).collect();
         let is_flag = |constant: &&Constant| matches!(constant.value, Value::Shift);
         if constants.is_empty() || constants.iter().any(is_flag) {
-            return Definition::Free;
+            return checked.map_or_else(|| Definition::Free(base.clone()), Definition::Given);
         }
         let mut all = BTreeSet::new();
         for constant in constants {
@@ -272,15 +449,20 @@ impl Package {
         }
         match values_of(&all) {
             Some(values) => Definition::Constants(values),
-            None => Definition::Free,
+            None => Definition::Free(base.clone()),
         }
     }
 
-    fn type_of<'a>(&'a self, constant: &'a Constant) -> Option<&'a str> {
+    fn type_of<'b>(&'b self, constant: &'b Constant) -> Option<&'b str> {
         match (&constant.ty, &constant.value) {
             (Some(ty), _) | (None, Value::Made(ty, _)) => Some(ty),
             _ => None,
         }
+    }
+
+    /// The value of an expression in a function.
+    pub fn constant(&self, file: File<'_>, node: Node<'_>) -> Option<Literal> {
+        self.literal(&value_of(file, node), 0, 0)
     }
 
     fn literal(&self, value: &Value, iota: i128, depth: u8) -> Option<Literal> {
@@ -317,7 +499,7 @@ impl Package {
     }
 }
 
-fn value_of(file: File<'_>, node: Node<'_>) -> Value {
+pub fn value_of(file: File<'_>, node: Node<'_>) -> Value {
     let text = file.text(node);
     let inner = |name: &str| {
         let node = node.child_by_field_name(name);
@@ -327,13 +509,10 @@ fn value_of(file: File<'_>, node: Node<'_>) -> Value {
         "interpreted_string_literal" => unescaped(text.trim_matches('"'))
             .map_or(Value::Unknown, |text| Value::Literal(Literal::Text(text))),
         "raw_string_literal" => Value::Literal(Literal::Text(text.trim_matches('`').to_owned())),
-        "int_literal" => match text.replace('_', "").parse() {
-            // `0755` is another number in Go.
-            Ok(number) if text == "0" || !text.starts_with('0') => {
-                Value::Literal(Literal::Number(number))
-            }
-            _ => Value::Unknown,
-        },
+        "int_literal" => {
+            let number = whole_number(text).map(Literal::Number);
+            number.map_or(Value::Unknown, Value::Literal)
+        }
         "iota" => Value::Iota,
         "identifier" if text == "iota" => Value::Iota,
         "identifier" => Value::Name(text.to_owned()),
@@ -377,8 +556,45 @@ fn value_of(file: File<'_>, node: Node<'_>) -> Value {
     }
 }
 
+/// The paths of the packages, with the names that the file gives them.
+type Imports = Vec<(Option<String>, String)>;
+
+fn imports(file: File<'_>, root: Node<'_>) -> Imports {
+    let declarations = children(root).into_iter();
+    let declarations = declarations.filter(|node| node.kind() == "import_declaration");
+    let specs = declarations
+        .flat_map(children)
+        .flat_map(|node| match node.kind() {
+            "import_spec_list" => children(node),
+            _ => vec![node],
+        });
+    specs
+        .filter_map(|spec| {
+            let name = spec.child_by_field_name("name");
+            let path = file.text(spec.child_by_field_name("path")?);
+            Some((
+                name.map(|name| file.text(name).to_owned()),
+                path.trim_matches(['"', '`']).to_owned(),
+            ))
+        })
+        .collect()
+}
+
+/// The folder of a package, which can have another name in this file.
+fn folder_of<'b>(imports: &'b Imports, package: &'b str) -> &'b str {
+    let named = |(name, _): &&(Option<String>, String)| name.as_deref() == Some(package);
+    let path = imports.iter().find(named);
+    path.and_then(|(_, path)| path.rsplit('/').next())
+        .unwrap_or(package)
+}
+
 /// The table that a tag names, and the columns.
-fn fields(file: File<'_>, owner: &str, node: Node<'_>) -> (Option<String>, Vec<Column>) {
+fn fields(
+    file: File<'_>,
+    imports: &Imports,
+    owner: &str,
+    node: Node<'_>,
+) -> (Option<String>, Vec<Column>) {
     let mut table = None;
     let mut columns = Vec::new();
     let lists = children(node).into_iter();
@@ -406,7 +622,7 @@ fn fields(file: File<'_>, owner: &str, node: Node<'_>) -> (Option<String>, Vec<C
                 name: explicit.unwrap_or(own).to_owned(),
                 is_explicit: explicit.is_some(),
                 place: file.place(name),
-                holds: holds(file, ty),
+                holds: holds(file, imports, ty),
             });
         }
     }
@@ -445,12 +661,14 @@ fn option<'a>(tag: &'a str, key: &str) -> Option<&'a str> {
     None
 }
 
-fn holds(file: File<'_>, ty: Node<'_>) -> Holds {
+fn holds(file: File<'_>, imports: &Imports, ty: Node<'_>) -> Holds {
     let text = file.text(ty);
     match ty.kind() {
         "pointer_type" => children(ty)
             .first()
-            .map_or(Holds::Unclear(UNKNOWN), |inner| holds(file, *inner)),
+            .map_or(Holds::Unclear(UNKNOWN), |inner| {
+                holds(file, imports, *inner)
+            }),
         "slice_type" if text.ends_with("]byte") => Holds::Plain,
         "slice_type" | "array_type" => Holds::Unclear(LIST),
         "generic_type" => {
@@ -462,14 +680,8 @@ fn holds(file: File<'_>, ty: Node<'_>) -> Holds {
             match arguments.as_deref() {
                 Some([only]) if name.is_some_and(|name| wraps.contains(&name)) => {
                     let inner = children(*only);
-                    holds(
-                        file,
-                        if only.kind() == "type_elem" {
-                            inner[0]
-                        } else {
-                            *only
-                        },
-                    )
+                    let inner = inner.first().filter(|_| only.kind() == "type_elem");
+                    holds(file, imports, *inner.unwrap_or(only))
                 }
                 _ => Holds::Unclear(UNKNOWN),
             }
@@ -479,18 +691,20 @@ fn holds(file: File<'_>, ty: Node<'_>) -> Holds {
             Some(("sql" | "pgtype" | "null" | "zero", name)) if PLAIN.contains(&name) => {
                 Holds::Plain
             }
-            Some((_, name)) => Holds::Named {
+            Some((package, name)) => Holds::Named {
                 name: name.to_owned(),
-                is_own: false,
+                package: Some(folder_of(imports, package).to_owned()),
             },
             None => Holds::Unclear(UNKNOWN),
         },
         "type_identifier" if text == "bool" => Holds::Bool,
-        "type_identifier" if TEXTS.contains(&text) || NUMBERS.contains(&text) => Holds::Plain,
-        "type_identifier" => Holds::Named {
-            name: text.to_owned(),
-            is_own: true,
-        },
+        "type_identifier" => basic(text).map_or_else(
+            || Holds::Named {
+                name: text.to_owned(),
+                package: None,
+            },
+            Holds::Basic,
+        ),
         _ => Holds::Unclear(UNKNOWN),
     }
 }

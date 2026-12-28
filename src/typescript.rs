@@ -1,22 +1,30 @@
 //! Read TypeScript types: unions, enums, lists of constants, zod and Drizzle, and the fields of
 //! interfaces, classes and Drizzle tables.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
 use tree_sitter::Node;
 
-use crate::code::{File, Language, Literal, children, unescaped, values_of};
+use crate::Values;
+use crate::amount::Amounts;
+use crate::bytes::Bytes;
+use crate::code::{File, Language, Literal, Source, children, unescaped, values_of, whole_number};
 use crate::report::{Finding, Place, Unreadable};
-use crate::rust::{Column, Definition, Holds, RustType};
+use crate::rule::Rule;
+use crate::rust::{Column, Definition, Holds, Reading, RustType};
+use crate::typescript_checks::{Body, Returns, find};
 
 type FilePath = Arc<Path>;
 type Members = Vec<(String, Value)>;
+/// By name. Two files can use one name.
+type Named<T> = BTreeMap<String, Vec<(FilePath, T)>>;
 
 /// A type, before the other files are read.
 #[derive(Debug, Clone)]
-enum Shape {
+pub enum Shape {
     Literal(Literal),
     Union(Vec<Shape>),
     Name(String),
@@ -30,16 +38,20 @@ enum Shape {
     Members(Box<Shape>),
     /// `z.infer<typeof X>`
     Inferred(String),
+    /// `Exclude<X, Y>`, or `Extract<X, Y>` if it keeps those of Y.
+    Without(Box<Shape>, Box<Shape>, bool),
+    /// `Order['status']`
+    Field(String, String),
     /// `null`
     Nothing,
-    Plain,
+    Plain(Values),
     Bool,
     Unknown,
 }
 
 /// A value, before the other files are read.
 #[derive(Debug, Clone)]
-enum Value {
+pub enum Value {
     Literal(Literal),
     List(Vec<Value>),
     Object(Members),
@@ -61,23 +73,28 @@ struct Constant {
 }
 
 /// What a type comes down to.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 enum Found {
     Values(BTreeSet<Literal>),
     Nothing,
-    Plain,
+    Plain(Values),
     Bool,
     Unknown,
 }
 
 #[derive(Debug, Default)]
-pub struct TypeScript {
-    /// By name. Two files can use one name.
-    types: BTreeMap<String, Vec<(FilePath, Shape)>>,
-    constants: BTreeMap<String, Vec<(FilePath, Constant)>>,
+pub struct TypeScript<'a> {
+    types: Named<Shape>,
+    constants: Named<Constant>,
     /// The members with their values.
-    enums: BTreeMap<String, Vec<(FilePath, Members)>>,
+    enums: Named<Members>,
     places: Vec<(String, Place)>,
+    /// The declarations of constants.
+    sources: Named<Source<'a>>,
+    /// Functions, and methods such as `Slug.parse`.
+    functions: Named<(Source<'a>, Returns)>,
+    /// shortcut: two classes of one name count as one. Keep both if that ever happens.
+    pub classes: BTreeMap<String, Source<'a>>,
     rows: Vec<Row>,
     /// `interface Database { orders: OrderTable }` of Kysely.
     tables: BTreeMap<String, String>,
@@ -94,21 +111,15 @@ struct Row {
 
 const UNKNOWN: &str = "the linter does not know the type of this field";
 
-impl TypeScript {
-    pub fn read(&mut self, path: &FilePath, text: &str) {
+impl<'a> TypeScript<'a> {
+    pub fn read(&mut self, path: &'a FilePath, text: &'a str) {
         let file = File { path, text };
-        let is_tsx = path.extension().is_some_and(|extension| extension == "tsx");
-        let grammar = if is_tsx {
-            tree_sitter_typescript::LANGUAGE_TSX
-        } else {
-            tree_sitter_typescript::LANGUAGE_TYPESCRIPT
-        };
-        if let Some(tree) = file.parse(&grammar.into()) {
+        if let Some(tree) = file.parse(&file.typescript()) {
             self.read_statements(file, tree.root_node());
         }
     }
 
-    fn read_statements(&mut self, file: File<'_>, parent: Node<'_>) {
+    fn read_statements(&mut self, file: File<'a>, parent: Node<'_>) {
         for node in children(parent) {
             let decorators = decorators(node);
             let mut node = node;
@@ -123,7 +134,7 @@ impl TypeScript {
                 node.kind(),
                 "type_alias_declaration" | "enum_declaration" | "interface_declaration"
             );
-            if node.has_error() {
+            if node.has_error() && !errors_are_in_fields(node) {
                 if is_type {
                     self.findings.push(file.unread(node, Language::TypeScript));
                 }
@@ -143,13 +154,19 @@ impl TypeScript {
                     let all = [decorators, self::decorators(node)].concat();
                     let table = all.iter().find_map(|node| entity(file, *node));
                     if let Some((name, body)) = name.zip(body) {
+                        self.read_methods(file, node, (name, body));
                         self.read_row(file, name, body, table);
+                    }
+                }
+                "function_declaration" => {
+                    if let Some(name) = part(node, "name") {
+                        self.add_function(file, file.text(name).to_owned(), node, node);
                     }
                 }
                 "lexical_declaration" => {
                     let all = children(node).into_iter();
                     all.filter(|node| node.kind() == "variable_declarator")
-                        .for_each(|node| self.read_constant(file, node));
+                        .for_each(|one| self.read_constant(file, one, node));
                 }
                 "internal_module" | "module" => {
                     if let Some(body) = part(node, "body") {
@@ -218,7 +235,9 @@ impl TypeScript {
             };
             let own = key(file, name);
             let ty = part(field, "type").and_then(|ty| children(ty).first().copied());
-            let shape = ty.map_or(Shape::Unknown, |ty| shape_of(file, ty));
+            let shape = ty
+                .filter(|_| !field.has_error())
+                .map_or(Shape::Unknown, |ty| shape_of(file, ty));
             if let ("Database" | "DB", Shape::Name(ty)) = (owner.as_str(), &shape) {
                 self.tables.insert(ty.clone(), own.clone());
             }
@@ -242,7 +261,32 @@ impl TypeScript {
         });
     }
 
-    fn read_constant(&mut self, file: File<'_>, node: Node<'_>) {
+    /// `whole` is what the parser can read again.
+    fn add_function(&mut self, file: File<'a>, name: String, node: Node<'_>, whole: Node<'_>) {
+        let range = whole.range();
+        let function = (Source { file, range }, Returns::new(file, node));
+        let found = self.functions.entry(name).or_default();
+        found.push((Arc::clone(file.path), function));
+    }
+
+    fn read_methods(&mut self, file: File<'a>, node: Node<'_>, (name, body): (Node<'_>, Node<'_>)) {
+        let owner = file.text(name);
+        let range = node.range();
+        self.classes
+            .insert(owner.to_owned(), Source { file, range });
+        for method in children(body) {
+            let is_static = file.text(method).split_whitespace().take(3);
+            let is_static = is_static.collect::<Vec<_>>().contains(&"static");
+            if let Some(name) = part(method, "name").filter(|_| is_static)
+                && method.kind() == "method_definition"
+            {
+                let name = format!("{owner}.{}", file.text(name));
+                self.add_function(file, name, method, node);
+            }
+        }
+    }
+
+    fn read_constant(&mut self, file: File<'a>, node: Node<'_>, whole: Node<'_>) {
         let (Some(name), Some(value)) = (part(node, "name"), part(node, "value")) else {
             return;
         };
@@ -252,6 +296,13 @@ impl TypeScript {
         if let Some(row) = drizzle_table(file, name, value) {
             return self.rows.push(row);
         }
+        let own = file.text(name).to_owned();
+        if ["arrow_function", "function_expression"].contains(&value.kind()) {
+            return self.add_function(file, own, value, whole);
+        }
+        let range = whole.range();
+        let source = (Arc::clone(file.path), Source { file, range });
+        self.sources.entry(own.clone()).or_default().push(source);
         let mut is_fixed = false;
         let mut inner = value;
         while ["as_expression", "satisfies_expression"].contains(&inner.kind()) {
@@ -265,10 +316,7 @@ impl TypeScript {
             value: value_of(file, value),
             is_fixed,
         };
-        let found = self
-            .constants
-            .entry(file.text(name).to_owned())
-            .or_default();
+        let found = self.constants.entry(own).or_default();
         found.push((Arc::clone(file.path), constant));
     }
 
@@ -276,17 +324,135 @@ impl TypeScript {
     ///
     /// shortcut: a name from another package that these files also use is taken for theirs. Read the
     /// `import` lines if that ever happens.
-    fn one<'a, T>(
-        all: &'a BTreeMap<String, Vec<(FilePath, T)>>,
-        name: &str,
-        path: &FilePath,
-    ) -> Option<&'a (FilePath, T)> {
+    fn one<'b, T>(all: &'b Named<T>, name: &str, path: &FilePath) -> Option<&'b (FilePath, T)> {
         let found = all.get(name)?;
         let mut near = found.iter().filter(|(own, _)| own == path);
         match (near.next(), near.next(), &found[..]) {
             (Some(only), None, _) | (None, _, [only]) => Some(only),
             _ => None,
         }
+    }
+
+    pub fn source(&self, name: &str, path: &FilePath) -> Option<Source<'a>> {
+        Self::one(&self.sources, name, path).map(|(_, source)| *source)
+    }
+
+    pub fn function(&self, name: &str, path: &FilePath) -> Option<&(Source<'a>, Returns)> {
+        Self::one(&self.functions, name, path).map(|(_, function)| function)
+    }
+
+    /// The value of an expression in a function.
+    pub fn constant(&self, file: File<'_>, node: Node<'_>) -> Option<Literal> {
+        self.literal(&value_of(file, node), file.path, 0)
+    }
+
+    /// What a type can hold without its rule, and what the schema lets through.
+    fn schema(&self, name: &str, path: &FilePath) -> Option<(Values, Result<Reading, Unreadable>)> {
+        let source = self.source(name, path)?;
+        let tree = source
+            .file
+            .parse_part(&source.file.typescript(), source.range)?;
+        let node = find(source.file, tree.root_node(), name)?;
+        let value = part(node, "value")?;
+        let is_whole = Cell::new(false);
+        let read = |base: &Values| {
+            let body = Body::new(self, source.file, (name, base), &is_whole);
+            let (steps, own) = body.schema(value).ok()?;
+            Some((own, body.reading(&steps, node)))
+        };
+        let (base, _) = read(&texts())?;
+        is_whole.set(false);
+        read(&base)
+    }
+
+    /// What the functions let through that make or check the type.
+    fn checked(
+        &self,
+        ty: &str,
+        base: &Values,
+        path: &FilePath,
+    ) -> Option<Result<Reading, Unreadable>> {
+        // A type of this name in another file has functions of its own.
+        let is_only = self.types.get(ty).is_none_or(|all| all.len() == 1);
+        let all = self.functions.iter().flat_map(|(name, all)| {
+            let is_own = move |own: &&(FilePath, (Source<'a>, Returns))| is_only || own.0 == *path;
+            let all = all.iter().filter(is_own);
+            all.map(move |(_, (source, returns))| (name.as_str(), *source, returns))
+        });
+        let all: Vec<_> = all
+            .filter(|(_, _, returns)| returns.ty() == Some(ty))
+            .collect();
+        let is_maker = |returns: &Returns| matches!(returns, Returns::Made(_));
+        let has_checks = all.iter().any(|(_, _, returns)| !is_maker(returns));
+        let read = |(name, source, returns): &(&str, Source<'a>, &Returns)| {
+            let tree = source
+                .file
+                .parse_part(&source.file.typescript(), source.range)?;
+            let node = find(source.file, tree.root_node(), name)?;
+            let is_whole = Cell::new(false);
+            let mut body = Body::new(self, source.file, (ty, base), &is_whole);
+            // One that takes something else is not about the text.
+            if is_maker(returns) && !body.takes_base(node) {
+                return None;
+            }
+            let steps = body.steps(node, returns);
+            Some(steps.and_then(|steps| body.reading(&steps, node)))
+        };
+        let makers: Vec<_> = all
+            .iter()
+            .filter(|one| is_maker(one.2))
+            .filter_map(read)
+            .collect();
+        // `parseSlug` can use `isSlug`. Without a function that makes it, every check counts.
+        let found: Vec<_> = match makers.is_empty() && has_checks {
+            true => all.iter().filter_map(read).collect(),
+            false => makers,
+        };
+        let found = found.into_iter().collect::<Result<Vec<_>, _>>();
+        found
+            .map(|all| all.into_iter().reduce(Reading::or))
+            .transpose()
+    }
+
+    /// `class Slug { private constructor(readonly value: string) {} }`
+    fn wrapper(&self, row: &Row) -> Option<Definition> {
+        let source = self.classes.get(&row.name)?;
+        if row.table.is_some() || *source.file.path != row.place.path {
+            return None;
+        }
+        let tree = source
+            .file
+            .parse_part(&source.file.typescript(), source.range)?;
+        let node = find(source.file, tree.root_node(), "constructor")?;
+        let [input] = children(part(node, "parameters")?)[..] else {
+            return None;
+        };
+        let ty = children(part(input, "type")?).first().copied()?;
+        let Shape::Plain(base) = shape_of(source.file, ty) else {
+            return None;
+        };
+        // `readonly value: string` in the brackets is a field too.
+        let is_field = children(input)
+            .iter()
+            .any(|one| one.kind() == "accessibility_modifier")
+            || source.file.text(input).starts_with("readonly ");
+        if row.columns.len() + usize::from(is_field) != 1 {
+            return None;
+        }
+        let modifiers = children(node);
+        let mut modifiers = modifiers
+            .iter()
+            .filter(|one| one.kind() == "accessibility_modifier");
+        let is_hidden = modifiers.any(|one| source.file.text(*one) != "public");
+        let reading = if is_hidden {
+            self.checked(&row.name, &base, source.file.path)?
+        } else {
+            let is_whole = Cell::new(false);
+            let mut body = Body::new(self, source.file, (&row.name, &base), &is_whole);
+            let steps = body.steps(node, &Returns::Asserts(row.name.clone()));
+            steps.and_then(|steps| body.reading(&steps, node))
+        };
+        Some(Definition::Given(reading))
     }
 
     fn resolve(&self, shape: &Shape, path: &FilePath, depth: u8) -> Found {
@@ -298,7 +464,7 @@ impl TypeScript {
         match shape {
             Shape::Literal(literal) => Found::Values(BTreeSet::from([literal.clone()])),
             Shape::Nothing => Found::Nothing,
-            Shape::Plain => Found::Plain,
+            Shape::Plain(values) => Found::Plain(values.clone()),
             Shape::Bool => Found::Bool,
             Shape::Unknown => Found::Unknown,
             Shape::Union(parts) => {
@@ -338,6 +504,25 @@ impl TypeScript {
                 }
             },
             Shape::TypeOf(_) => Found::Unknown,
+            Shape::Field(owner, name) => {
+                let rows = || self.rows.iter().filter(|row| row.name == *owner);
+                let near = rows().find(|row| row.place.path == *path);
+                let row = near.or_else(|| rows().next().filter(|_| rows().count() == 1));
+                let field = format!("{owner}.{name}");
+                let found = row.and_then(|row| {
+                    let mut columns = row.columns.iter();
+                    let (_, shape) = columns.find(|(column, _)| column.field == field)?;
+                    Some(self.resolve(shape, &row.place.path, depth + 1))
+                });
+                found.unwrap_or(Found::Unknown)
+            }
+            Shape::Without(all, other, keeps) => match (next(all), next(other)) {
+                (Found::Values(mut all), Found::Values(other)) => {
+                    all.retain(|one| other.contains(one) == *keeps);
+                    Found::Values(all)
+                }
+                _ => Found::Unknown,
+            },
             Shape::Elements(inner) => match &**inner {
                 Shape::TypeOf(name) => listed(self.elements_of(name, path, depth)),
                 _ => Found::Unknown,
@@ -381,6 +566,9 @@ impl TypeScript {
                 Some((path, constant)) if matches!(constant.value, Value::Schema(_)) => {
                     listed(self.list(&constant.value, path, depth + 1))
                 }
+                Some((path, _)) => self
+                    .schema(name, path)
+                    .map_or(Found::Unknown, |(base, _)| Found::Plain(base)),
                 _ => Found::Unknown,
             },
         }
@@ -432,7 +620,7 @@ impl TypeScript {
     }
 
     /// The values of a list, of an object or of an enum.
-    fn list(&self, value: &Value, path: &FilePath, depth: u8) -> Option<BTreeSet<Literal>> {
+    pub fn list(&self, value: &Value, path: &FilePath, depth: u8) -> Option<BTreeSet<Literal>> {
         if depth > 20 {
             return None;
         }
@@ -475,33 +663,73 @@ impl TypeScript {
     }
 
     /// The types of all files.
-    pub fn finish(mut self) -> (Vec<RustType>, Vec<Finding>) {
+    pub fn finish(self) -> (Vec<RustType>, Vec<Finding>) {
         let mut found = Vec::new();
         for (name, place) in &self.places {
             let definition = match self.resolve(&Shape::Name(name.clone()), &place.path, 0) {
-                Found::Plain => Definition::Free,
+                Found::Plain(base) => self.ruled(name, base, place),
                 Found::Values(values) => given(&values, place),
                 Found::Nothing | Found::Bool | Found::Unknown => unread(place),
             };
             found.push(RustType::new(name.clone(), place.clone(), definition));
         }
-        for row in std::mem::take(&mut self.rows) {
+        let (mut wrappers, mut others) = (BTreeSet::new(), Vec::new());
+        for row in &self.rows {
+            match self.wrapper(row) {
+                Some(definition) => {
+                    wrappers.insert(row.name.clone());
+                    found.push(RustType::new(
+                        row.name.clone(),
+                        row.place.clone(),
+                        definition,
+                    ));
+                }
+                None => others.push(row),
+            }
+        }
+        for row in others {
             let mut columns = Vec::new();
-            for (mut column, shape) in row.columns {
-                column.holds = self.holds(&shape, &column, &mut found);
+            for (column, shape) in &row.columns {
+                let mut column = column.clone();
+                column.holds = self.holds(shape, &column, &wrappers, &mut found);
                 columns.push(column);
             }
             let definition = Definition::Row {
-                table: row.table.or_else(|| self.tables.get(&row.name).cloned()),
+                table: row
+                    .table
+                    .clone()
+                    .or_else(|| self.tables.get(&row.name).cloned()),
                 columns,
             };
-            found.push(RustType::new(row.name, row.place, definition));
+            found.push(RustType::new(
+                row.name.clone(),
+                row.place.clone(),
+                definition,
+            ));
         }
         (found, self.findings)
     }
 
+    /// The rule of a type that can hold any text or number.
+    fn ruled(&self, name: &str, base: Values, place: &Place) -> Definition {
+        let own = Self::one(&self.types, name, &place.path);
+        if let Some((path, Shape::Inferred(schema))) = own
+            && let Some((_, reading)) = self.schema(schema, path)
+        {
+            return Definition::Given(reading);
+        }
+        let checked = self.checked(name, &base, &place.path);
+        checked.map_or(Definition::Free(base), Definition::Given)
+    }
+
     /// A type that is written in the field gets the name `Order["status"]`.
-    fn holds(&self, shape: &Shape, column: &Column, types: &mut Vec<RustType>) -> Holds {
+    fn holds(
+        &self,
+        shape: &Shape,
+        column: &Column,
+        wrappers: &BTreeSet<String>,
+        types: &mut Vec<RustType>,
+    ) -> Holds {
         let path = &column.place.path;
         let mut named = shape;
         if let Shape::Union(parts) = shape {
@@ -510,8 +738,18 @@ impl TypeScript {
                 named = only;
             }
         }
-        match self.resolve(shape, path, 0) {
-            Found::Plain => Holds::Plain,
+        let found = self.resolve(shape, path, 0);
+        if let Shape::Name(name) = named {
+            let has_rule = matches!(found, Found::Plain(_)) && self.types.contains_key(name);
+            if has_rule || wrappers.contains(name) {
+                return Holds::Named {
+                    name: name.clone(),
+                    package: None,
+                };
+            }
+        }
+        match found {
+            Found::Plain(_) => Holds::Plain,
             Found::Bool => Holds::Bool,
             Found::Values(values) => {
                 if let Shape::Name(name) = named
@@ -519,7 +757,7 @@ impl TypeScript {
                 {
                     return Holds::Named {
                         name: name.clone(),
-                        is_own: true,
+                        package: None,
                     };
                 }
                 let name = match column.field.split_once('.') {
@@ -532,15 +770,31 @@ impl TypeScript {
                     column.place.clone(),
                     definition,
                 ));
-                Holds::Named { name, is_own: true }
+                Holds::Named {
+                    name,
+                    package: None,
+                }
             }
             Found::Nothing | Found::Unknown => Holds::Unclear(UNKNOWN),
         }
     }
 }
 
+/// Every text.
+pub fn texts() -> Values {
+    Values::Text(Rule::any())
+}
+
+/// Every whole number, as far as a database can hold it.
+pub fn numbers() -> Values {
+    Values::Number(Amounts::new([(i64::MIN.into(), i64::MAX.into())]))
+}
+
 fn given(values: &BTreeSet<Literal>, place: &Place) -> Definition {
-    values_of(values).map_or_else(|| unread(place), |values| Definition::Given(Ok(values)))
+    values_of(values).map_or_else(
+        || unread(place),
+        |values| Definition::Given(Ok(Reading::exact(values))),
+    )
 }
 
 fn unread(place: &Place) -> Definition {
@@ -557,8 +811,21 @@ fn object(value: &Value) -> Option<&[(String, Value)]> {
     }
 }
 
-fn part<'a>(node: Node<'a>, name: &str) -> Option<Node<'a>> {
+pub fn part<'a>(node: Node<'a>, name: &str) -> Option<Node<'a>> {
     node.child_by_field_name(name)
+}
+
+const FIELDS: &[&str] = &[
+    "property_signature",
+    "public_field_definition",
+    "method_signature",
+    "method_definition",
+];
+
+/// Whether the rest of the type can be read.
+fn errors_are_in_fields(node: Node<'_>) -> bool {
+    let all = |node: Node<'_>| children(node).into_iter().all(errors_are_in_fields);
+    FIELDS.contains(&node.kind()) || (!node.is_error() && !node.is_missing() && all(node))
 }
 
 fn decorators(node: Node<'_>) -> Vec<Node<'_>> {
@@ -636,15 +903,29 @@ fn shape_of(file: File<'_>, node: Node<'_>) -> Shape {
             },
         },
         "predefined_type" => match text {
-            "string" | "number" => Shape::Plain,
+            "string" => Shape::Plain(texts()),
+            "number" => Shape::Plain(numbers()),
             "boolean" => Shape::Bool,
             _ => Shape::Unknown,
         },
         "type_identifier" => match text {
-            "bigint" | "Buffer" | "Uint8Array" => Shape::Plain,
+            "bigint" => Shape::Plain(numbers()),
+            "Buffer" | "Uint8Array" => Shape::Plain(Values::Bytes(Bytes::any())),
             _ => Shape::Name(text.to_owned()),
         },
         "nested_type_identifier" => Shape::Name(text.to_owned()),
+        // `string & { readonly __brand: 'Slug' }`
+        "intersection_type" => {
+            let is_brand = |node: &Node<'_>| {
+                let name = file.text(*node).to_lowercase();
+                node.kind() == "object_type" || name.contains("brand")
+            };
+            let (brands, others): (Vec<_>, Vec<_>) = inner.into_iter().partition(is_brand);
+            match others[..] {
+                [only] if !brands.is_empty() => shape_of(file, only),
+                _ => Shape::Unknown,
+            }
+        }
         "type_query" => {
             let name = text.strip_prefix("typeof").unwrap_or(text).trim();
             Shape::TypeOf(name.to_owned())
@@ -656,6 +937,9 @@ fn shape_of(file: File<'_>, node: Node<'_>) -> Shape {
                 let index_text = file.text(*index);
                 match (&of, shape_of(file, *index)) {
                     _ if index_text == "number" => Shape::Elements(Box::new(of)),
+                    (Shape::Name(owner), Shape::Literal(Literal::Text(name))) => {
+                        Shape::Field(owner.clone(), name)
+                    }
                     (Shape::TypeOf(one), Shape::Keys(keys)) => match &*keys {
                         Shape::TypeOf(other) if one == other => Shape::Members(Box::new(of)),
                         _ => Shape::Unknown,
@@ -678,6 +962,10 @@ fn shape_of(file: File<'_>, node: Node<'_>) -> Shape {
                 "Generated" | "ColumnType" | "GeneratedAlways" | "Readonly" | "NonNullable" => {
                     shape(0)
                 }
+                "Brand" | "Branded" | "Opaque" | "Tagged" => shape(0),
+                "Exclude" | "Extract" => {
+                    Shape::Without(Box::new(shape(0)), Box::new(shape(1)), name == "Extract")
+                }
                 "z.infer" | "z.output" | "z.TypeOf" | "v.InferOutput" => match shape(0) {
                     Shape::TypeOf(name) => Shape::Inferred(name),
                     _ => Shape::Unknown,
@@ -689,7 +977,7 @@ fn shape_of(file: File<'_>, node: Node<'_>) -> Shape {
     }
 }
 
-fn value_of(file: File<'_>, node: Node<'_>) -> Value {
+pub fn value_of(file: File<'_>, node: Node<'_>) -> Value {
     let text = file.text(node);
     let first = || {
         let first = children(node).first().copied();
@@ -704,10 +992,12 @@ fn value_of(file: File<'_>, node: Node<'_>) -> Value {
         "template_string" if children(node).iter().all(|n| n.kind() == "string_fragment") => {
             known(unescaped(text.trim_matches('`')).map(Literal::Text))
         }
-        "number" => known(text.replace('_', "").parse().ok().map(Literal::Number)),
+        "number" => known(whole_number(text).map(Literal::Number)),
         "unary_expression" => {
-            let number = text.replace([' ', '_'], "").parse().ok();
-            known(number.map(Literal::Number))
+            let number = text
+                .strip_prefix('-')
+                .and_then(|text| whole_number(text.trim()));
+            known(number.map(|number| Literal::Number(-number)))
         }
         "identifier" => Value::Name(text.to_owned()),
         "parenthesized_expression" | "as_expression" | "satisfies_expression" => first(),
@@ -730,6 +1020,12 @@ fn value_of(file: File<'_>, node: Node<'_>) -> Value {
             [name, member] => Value::Member(name.to_owned(), member.to_owned()),
             _ => Value::Unknown,
         },
+        "new_expression" => {
+            let is_set = part(node, "constructor").is_some_and(|name| file.text(name) == "Set");
+            let list = part(node, "arguments").map(children).unwrap_or_default();
+            let first = list.first().filter(|_| is_set);
+            first.map_or(Value::Unknown, |first| value_of(file, *first))
+        }
         "call_expression" => called(file, node),
         _ => Value::Unknown,
     }
@@ -753,7 +1049,7 @@ fn called(file: File<'_>, node: Node<'_>) -> Value {
         }
         "z.literal" => return Value::Schema(Box::new(Value::List(vec![argument(0)]))),
         "pgEnum" => return Value::Schema(Box::new(argument(1))),
-        "Object.freeze" => return argument(0),
+        "Object.freeze" | "Object.values" => return argument(0),
         _ if last == "enum" && name.contains("Schema(") => {
             return Value::Schema(Box::new(argument(1)));
         }
@@ -833,8 +1129,9 @@ fn drizzle_column(file: File<'_>, node: Node<'_>) -> (Option<String>, Shape) {
         list.map_or(Shape::Unknown, |list| listed_shape(value_of(file, *list)))
     } else {
         match name {
-            "text" | "varchar" | "char" | "integer" | "int" | "smallint" | "bigint" | "serial"
-            | "bigserial" | "tinyint" | "mediumint" => Shape::Plain,
+            "text" | "varchar" | "char" => Shape::Plain(texts()),
+            "integer" | "int" | "smallint" | "bigint" | "serial" | "bigserial" | "tinyint"
+            | "mediumint" => Shape::Plain(numbers()),
             "boolean" => Shape::Bool,
             // `statusEnum('status')`
             _ if !name.is_empty() && name.chars().all(char::is_alphanumeric) => {

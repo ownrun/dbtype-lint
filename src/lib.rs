@@ -4,9 +4,11 @@
 
 pub mod amount;
 pub mod bytes;
+mod checks;
 pub mod code;
 pub mod database;
 pub mod go;
+mod go_checks;
 pub mod migrations;
 pub mod pattern;
 pub mod report;
@@ -14,6 +16,7 @@ pub mod rule;
 pub mod rust;
 pub mod sql;
 pub mod typescript;
+mod typescript_checks;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -63,6 +66,16 @@ impl Values {
             Self::Text(_) => Self::Text(Rule::any()),
             Self::Number(_) => Self::Number(Amounts::from(i128::MIN)),
             Self::Bytes(_) => Self::Bytes(Bytes::any()),
+        }
+    }
+
+    /// No value of this kind.
+    fn none(&self) -> Self {
+        let none = Amounts::new([]);
+        match self {
+            Self::Text(_) => Self::Text(Rule::listed([])),
+            Self::Number(_) => Self::Number(none),
+            Self::Bytes(_) => Self::Bytes(Bytes::length(&none)),
         }
     }
 
@@ -437,7 +450,14 @@ impl Pairs {
                 .and(&Values::ascii())
                 .differences(&rust, self.code);
             if !notes.is_empty() {
-                notes.push("Rust counts bytes, so this is only about ASCII texts".to_owned());
+                let what = match self.code {
+                    "TypeScript" => "an emoji twice",
+                    _ => "bytes",
+                };
+                let code = self.code;
+                notes.push(format!(
+                    "{code} counts {what}, so this is only about ASCII texts"
+                ));
                 return self.findings.push(differ(notes));
             }
         }

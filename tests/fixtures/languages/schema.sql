@@ -21,3 +21,14 @@ CREATE TABLE public.user_accounts (
     theme text CHECK (theme IN ('dark', 'light')),
     tier integer NOT NULL CHECK (tier IN (1, 2))
 );
+CREATE TABLE public.people (
+    handle text NOT NULL CHECK (handle ~ '^[a-z][a-z0-9_]{2,9}$'),
+    nick varchar(20) NOT NULL,
+    motto text NOT NULL CHECK (length(motto) BETWEEN 1 AND 40),
+    age smallint NOT NULL CHECK (age BETWEEN 0 AND 150),
+    digest bytea NOT NULL CHECK (length(digest) = 32),
+    plan text NOT NULL CHECK (plan IN ('free', 'pro')),
+    state text NOT NULL CHECK (state IN ('on', 'off')),
+    zip text NOT NULL CHECK (length(zip) = 5),
+    phone text NOT NULL CHECK (length(phone) <= 15)
+);

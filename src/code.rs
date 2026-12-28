@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 
-use tree_sitter::{Language as Grammar, Node, Parser, Tree};
+use tree_sitter::{Language as Grammar, Node, Parser, Range, Tree};
 
 use crate::Values;
 use crate::amount::Amounts;
@@ -77,8 +77,15 @@ pub fn values_of(all: &BTreeSet<Literal>) -> Option<Values> {
     texts.map(Values::Text).or(numbers.map(Values::Number))
 }
 
+/// A function, or the declaration of a variable. It is read again when all files are known.
+#[derive(Debug, Clone, Copy)]
+pub struct Source<'a> {
+    pub file: File<'a>,
+    pub range: Range,
+}
+
 /// A file that is being read.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub struct File<'a> {
     pub path: &'a Arc<Path>,
     pub text: &'a str,
@@ -89,6 +96,22 @@ impl<'a> File<'a> {
         let mut parser = Parser::new();
         parser.set_language(grammar).ok()?;
         parser.parse(self.text, None)
+    }
+
+    /// Only this part of the file. The places stay the same.
+    pub fn parse_part(&self, grammar: &Grammar, part: Range) -> Option<Tree> {
+        let mut parser = Parser::new();
+        parser.set_language(grammar).ok()?;
+        parser.set_included_ranges(&[part]).ok()?;
+        parser.parse(self.text, None)
+    }
+
+    pub fn typescript(&self) -> Grammar {
+        let is_tsx = self.path.extension().is_some_and(|ending| ending == "tsx");
+        match is_tsx {
+            true => tree_sitter_typescript::LANGUAGE_TSX.into(),
+            false => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
+        }
     }
 
     pub fn text(&self, node: Node<'_>) -> &'a str {
@@ -129,6 +152,20 @@ pub fn children(node: Node<'_>) -> Vec<Node<'_>> {
     node.named_children(&mut node.walk())
         .filter(|child| child.kind() != "comment")
         .collect()
+}
+
+/// A whole number such as `1_000` or `0x20`.
+pub fn whole_number(text: &str) -> Option<i128> {
+    let text = text.replace('_', "").to_lowercase();
+    let based = [("0x", 16), ("0o", 8), ("0b", 2)]
+        .into_iter()
+        .find_map(|(start, base)| Some((text.strip_prefix(start)?, base)));
+    match based {
+        Some((digits, base)) => i128::from_str_radix(digits, base).ok(),
+        // `0755` is another number in Go, and an error in TypeScript.
+        None if text.starts_with('0') && text != "0" => None,
+        None => text.parse().ok(),
+    }
 }
 
 /// The text of a literal with the escapes that Go and TypeScript share.

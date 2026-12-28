@@ -2,9 +2,14 @@ match: public.orders.color and Color
 match: public.orders.kind and OrderRow["kind"]
 match: public.orders.level and Level
 match: public.orders.size and Size
+match: public.people.age and Age
+match: public.people.handle and Handle
+match: public.people.plan and Person["plan"]
+match: public.people.state and Person["state"]
 match: public.user_accounts.plan and Plan
 match: public.user_accounts.role_name and userAccounts["role"]
 match: public.user_accounts.state and userAccounts["state"]
+partly: public.people.zip accepts all that Zip accepts, maybe more: cannot read this condition (typescript/person.ts:30)
 differ: public.order_status and OrderStatus accept different values
  --> schema.sql:1:13
   |
@@ -16,6 +21,22 @@ differ: public.order_status and OrderStatus accept different values
   |             ^^^^^^^^^^^ the TypeScript type
   = value: only SQL has `sent`
   = example: only SQL accepts "sent"
+
+differ: public.people.motto and Motto accept different values
+  --> schema.sql:27:5
+   |
+27 |     motto text NOT NULL CHECK (length(motto) BETWEEN 1 AND 40),
+   |     ^^^^^ the SQL column
+  --> typescript/person.ts:11:14
+   |
+11 | export class Motto {
+   |              ^^^^^ the TypeScript type
+  --> typescript/person.ts:48:3
+   |
+48 |   motto: Motto | null;
+   |   ^^^^^ Person.motto holds Motto
+  = longest text: SQL allows 40, TypeScript allows 50
+  = example: only TypeScript accepts a text of 41 characters
 
 differ: public.user_accounts.theme and userAccounts["theme"] accept different values
   --> schema.sql:21:5
@@ -83,6 +104,22 @@ unnamed: public.orders.unit needs a type of its own
 13 |     unit text NOT NULL CHECK (length(unit) <= 2),
    |     ^^^^ this column has a rule of its own
 
+unnamed: public.people.digest needs a type of its own
+  --> schema.sql:29:5
+   |
+29 |     digest bytea NOT NULL CHECK (length(digest) = 32),
+   |     ^^^^^^ this column has a rule of its own
+  --> typescript/person.ts:50:3
+   |
+50 |   digest: Uint8Array;
+   |   ^^^^^^ Person.digest has a type without a rule
+
+unnamed: public.people.nick needs a type of its own
+  --> schema.sql:26:5
+   |
+26 |     nick varchar(20) NOT NULL,
+   |     ^^^^ this column takes any text
+
 not checked: cannot compare public.orders.source: the type of its field is unclear
   --> schema.sql:11:5
    |
@@ -93,4 +130,18 @@ not checked: cannot compare public.orders.source: the type of its field is uncle
 25 |   source: Source;
    |   ^^^^^^ the linter does not know the type of this field
 
-7 match, 0 partly, 3 differ, 0 missing, 5 unnamed, 1 not checked, 0 left out
+not checked: cannot compare public.people.phone: cannot read the rule of Phone
+  --> typescript/person.ts:35:10
+   |
+35 |   return normalize(value) as Phone;
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^ cannot tell what this function makes
+  --> schema.sql:33:5
+   |
+33 |     phone text NOT NULL CHECK (length(phone) <= 15)
+   |     ^^^^^ the SQL column
+  --> typescript/person.ts:54:3
+   |
+54 |   phone: Phone;
+   |   ^^^^^ Person.phone holds Phone
+
+11 match, 1 partly, 4 differ, 0 missing, 7 unnamed, 2 not checked, 0 left out

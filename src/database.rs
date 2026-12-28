@@ -275,6 +275,11 @@ fn mysql_words(tokens: &[TokenWithSpan]) -> Vec<TokenWithSpan> {
             break;
         }
         let before = kept.last().and_then(keyword);
+        // `cast(name AS char charset utf8mb4)`
+        if depth > 1 && before == Some(Keyword::CHAR) && is_word(token, "charset") {
+            at += 2;
+            continue;
+        }
         let other = match keyword(token) {
             Some(Keyword::CHECK) => Some("CONSTRAINT"),
             // The parser takes KEY for a column.

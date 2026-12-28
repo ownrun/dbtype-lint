@@ -681,11 +681,11 @@ impl Reader<'_> {
 
     fn is_length(&self, expr: &Expr) -> bool {
         if self.is(expr, "octet_length(value)") {
-            self.needs_ascii(expr, "this counts bytes, Rust counts characters");
+            self.needs_ascii(expr, "this counts bytes, not characters");
             return true;
         }
         if self.database == Database::Mysql && self.is(expr, "length(value)") {
-            self.needs_ascii(expr, "MySQL counts bytes here, Rust counts characters");
+            self.needs_ascii(expr, "MySQL counts bytes here, not characters");
             return true;
         }
         self.is(expr, "char_length(value)")

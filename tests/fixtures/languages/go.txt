@@ -1,6 +1,12 @@
 match: public.orders.color and Color
 match: public.orders.size and Size
+match: public.people.age and Age
+match: public.people.digest and Digest
+match: public.people.handle and Handle
+match: public.people.plan and Plan
+match: public.people.state and State
 partly: public.orders.unit accepts all that Unit accepts, maybe more: code can make other values than the constants (go/models/order.go:81)
+partly: public.people.zip accepts all that Zip accepts, maybe more: cannot read this condition (go/people/person.go:61)
 differ: public.order_status and OrderStatus accept different values
  --> schema.sql:1:13
   |
@@ -60,6 +66,22 @@ differ: public.orders.level and Level accept different values
   = numbers: SQL allows 0 to 2, Go allows 0 to 2, 4
   = example: only Go accepts 4
 
+differ: public.people.motto and Motto accept different values
+  --> schema.sql:27:5
+   |
+27 |     motto text NOT NULL CHECK (length(motto) BETWEEN 1 AND 40),
+   |     ^^^^^ the SQL column
+  --> go/people/person.go:36:6
+   |
+36 | type Motto string
+   |      ^^^^^ the Go type
+  --> go/people/person.go:77:2
+   |
+77 | 	Motto  Motto        `db:"motto"`
+   |  ^^^^^ Person.Motto holds Motto
+  = longest text: SQL allows 40, Go allows 50
+  = example: only Go accepts a text of 41 characters
+
 differ: public.user_accounts.role_name and Role accept different values
   --> schema.sql:18:5
    |
@@ -98,6 +120,12 @@ unnamed: public.orders.note needs a type of its own
 8 |     note varchar(5) NOT NULL,
   |     ^^^^ this column takes any text
 
+unnamed: public.people.nick needs a type of its own
+  --> schema.sql:26:5
+   |
+26 |     nick varchar(20) NOT NULL,
+   |     ^^^^ this column takes any text
+
 unnamed: public.user_accounts.plan needs a type of its own
   --> schema.sql:19:5
    |
@@ -117,6 +145,20 @@ not checked: cannot compare public.orders.source: the type of its field is uncle
     |
 102 | 	Source Source
     |  ^^^^^^ the type of this field writes its values with code of its own
+
+not checked: cannot compare public.people.phone: cannot read the rule of Phone
+  --> go/people/person.go:70:2
+   |
+70 | 	s, err := normalize(s)
+   |  ^^^^^^^^^^^^^^^^^^^^^^ cannot read this step
+  --> schema.sql:33:5
+   |
+33 |     phone text NOT NULL CHECK (length(phone) <= 15)
+   |     ^^^^^ the SQL column
+  --> go/people/person.go:83:2
+   |
+83 | 	Phone  Phone        `db:"phone"`
+   |  ^^^^^ Person.Phone holds Phone
 
 not checked: cannot compare public.user_accounts.state: the type of its field is unclear
   --> schema.sql:20:5
@@ -152,4 +194,4 @@ not checked: cannot compare public.user_accounts.tier: cannot read the rule of T
 27 | 	Tier     Tier
    |  ^^^^ Account.Tier holds Tier
 
-2 match, 1 partly, 5 differ, 0 missing, 4 unnamed, 4 not checked, 0 left out
+7 match, 2 partly, 6 differ, 0 missing, 5 unnamed, 5 not checked, 0 left out

@@ -333,6 +333,11 @@ impl Rule {
     /// Whether every character of every text is ASCII. Then bytes and characters are the same.
     pub fn is_ascii(&self) -> bool {
         self.0.iter().all(|case| {
+            // Without `^` and `$`, a pattern also has a set of all characters.
+            let mut patterns = case.patterns.iter().filter(|(_, matches)| *matches);
+            if patterns.any(|(pattern, _)| pattern.sets().all(Set::is_ascii)) {
+                return true;
+            }
             let is_listed = |words: &BTreeSet<String>| words.iter().all(|word| word.is_ascii());
             (case.first.is_ascii() && case.rest.is_ascii())
                 || case.listed.as_ref().is_some_and(is_listed)

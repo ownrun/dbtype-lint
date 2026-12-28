@@ -32,11 +32,11 @@ pub enum Definition {
     Struct(ItemStruct),
     Enum(ItemEnum),
     /// All values of a type in another language.
-    Given(Result<Values, Unreadable>),
+    Given(Result<Reading, Unreadable>),
     /// The constants of a Go type. Code can make other values too.
     Constants(Values),
-    /// A type without a rule.
-    Free,
+    /// A type without a rule, that holds all of these.
+    Free(Values),
     /// A method writes other texts than the constants.
     ByHand,
     /// A struct or an interface in another language.
@@ -60,12 +60,14 @@ pub struct Column {
 
 #[derive(Debug, Clone)]
 pub enum Holds {
-    /// Whether a type of this file or package can be meant.
     Named {
         name: String,
-        is_own: bool,
+        /// The other package that the code names. If not, a type of this file or package is meant.
+        package: Option<String>,
     },
     Plain,
+    /// A type of the language itself, and all its values.
+    Basic(Values),
     Bool,
     Unclear(&'static str),
 }
@@ -98,7 +100,7 @@ pub struct Reading {
 }
 
 impl Reading {
-    const fn exact(values: Values) -> Self {
+    pub const fn exact(values: Values) -> Self {
         Self {
             values,
             unread: None,
@@ -115,7 +117,7 @@ impl Reading {
     }
 
     /// What a type accepts that can be made in both ways.
-    fn or(self, other: Self) -> Self {
+    pub fn or(self, other: Self) -> Self {
         let ascii = self.on_ascii().zip(other.on_ascii());
         let unread = self.unread.or(other.unread);
         Self {
@@ -498,13 +500,13 @@ impl Crate {
     fn read_values(&self, ty: &RustType, outer: &[&str]) -> Result<Reading, Unreadable> {
         let item = match &ty.definition {
             Definition::Struct(item) => item,
-            Definition::Given(values) => return values.clone().map(Reading::exact),
+            Definition::Given(reading) => return reading.clone(),
             Definition::Constants(values) => return Ok(Reading::exact(values.clone())),
-            Definition::Free => {
+            Definition::Free(values) => {
                 return Ok(Reading {
-                    values: Values::Text(Rule::any()),
+                    values: values.clone(),
                     unread: Some(Unreadable {
-                        what: "this type has no list of values".to_owned(),
+                        what: "this type has no rule".to_owned(),
                         place: ty.place.clone(),
                     }),
                     ascii: None,
@@ -660,23 +662,28 @@ impl Crate {
 
     /// The type of a field in another language.
     fn held_in<'a>(&'a self, holds: &Holds, owner: &RustType) -> Held<'a> {
-        let (name, is_own) = match holds {
-            Holds::Named { name, is_own } => (name.as_str(), *is_own),
-            Holds::Plain => return Held::Plain,
+        let (name, package) = match holds {
+            Holds::Named { name, package } => (name.as_str(), package.as_deref()),
+            Holds::Plain | Holds::Basic(_) => return Held::Plain,
             Holds::Bool => return Held::Bool,
             Holds::Unclear(why) => return Held::Unclear(why),
         };
-        let is_near = |ty: &RustType| match self.language {
-            // A folder is a package.
-            Language::Go => ty.path.parent() == owner.path.parent(),
+        // A folder is a package, and most have its name.
+        let is_near = |ty: &RustType| match (self.language, package) {
+            (Language::Go, Some(package)) => {
+                let folder = ty.path.parent().and_then(Path::file_name);
+                folder.is_some_and(|folder| folder == package)
+            }
+            (Language::Go, None) => ty.path.parent() == owner.path.parent(),
             _ => ty.path == owner.path,
         };
         let find = |name: &str| {
             let all: Vec<_> = self.types.iter().filter(|ty| ty.name == name).collect();
             let near: Vec<_> = all.iter().copied().filter(|ty| is_near(ty)).collect();
             match (&all[..], &near[..]) {
-                (_, [only]) if is_own => Some(*only),
-                ([only], _) => Some(*only),
+                (_, [only]) => Some(*only),
+                // A type of another package only counts if its folder has the name of the package.
+                ([only], _) if package.is_none() || self.language != Language::Go => Some(*only),
                 _ => None,
             }
         };
@@ -756,7 +763,7 @@ impl Crate {
             Definition::Enum(item) if is_unnamed(item) || by_hand.into_iter().any(writes) => {
                 Held::Unclear("the type of this field writes its texts with code of its own")
             }
-            Definition::Free => Held::Plain,
+            Definition::Free(_) => Held::Plain,
             Definition::ByHand => {
                 Held::Unclear("the type of this field writes its values with code of its own")
             }

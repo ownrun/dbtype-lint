@@ -233,6 +233,14 @@ pub fn character(hir: &Hir) -> Option<Set> {
                 (u32::from(range.start()), u32::from(range.end()))
             })))
         }
+        HirKind::Class(Class::Bytes(class)) => {
+            let set = Set::new(
+                class
+                    .iter()
+                    .map(|range| (range.start().into(), range.end().into())),
+            );
+            set.is_ascii().then_some(set)
+        }
         HirKind::Literal(literal) => {
             let mut chars = std::str::from_utf8(&literal.0).ok()?.chars();
             let one = u32::from(chars.next()?);
