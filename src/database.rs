@@ -155,7 +155,7 @@ fn mysql_type(data_type: &DataType) -> ValueType {
         Type::Text | Type::MediumText | Type::LongText => texts(Rule::any()),
         Type::TinyText => ValueType::OddText("tinytext holds 255 bytes, use varchar"),
         Type::Char(_) | Type::Character(_) => ValueType::OddText(CUT),
-        Type::TinyInt(_) => signed(8),
+        Type::TinyInt(_) | Type::Bool | Type::Boolean => signed(8),
         Type::TinyIntUnsigned(_) => unsigned(8),
         Type::SmallInt(_) | Type::Int2(_) => signed(16),
         Type::SmallIntUnsigned(_) | Type::Int2Unsigned(_) => unsigned(16),
@@ -243,16 +243,21 @@ fn without_not_null(tokens: &[TokenWithSpan]) -> Vec<TokenWithSpan> {
     kept
 }
 
+/// How many brackets this opens.
+const fn opened(token: &TokenWithSpan) -> i32 {
+    match token.token {
+        Token::LParen => 1,
+        Token::RParen => -1,
+        _ => 0,
+    }
+}
+
 /// The parts between the commas that are not in brackets.
 pub fn parts(tokens: &[TokenWithSpan]) -> Vec<&[TokenWithSpan]> {
     let mut depth = 0_i32;
     tokens
         .split(|token| {
-            match token.token {
-                Token::LParen => depth += 1,
-                Token::RParen => depth -= 1,
-                _ => {}
-            }
+            depth += opened(token);
             depth == 0 && token.token == Token::Comma
         })
         .collect()
@@ -265,11 +270,7 @@ fn mysql_words(tokens: &[TokenWithSpan]) -> Vec<TokenWithSpan> {
     let mut depth = 0_i32;
     let mut at = 0;
     while let Some(token) = tokens.get(at) {
-        match token.token {
-            Token::LParen => depth += 1,
-            Token::RParen => depth -= 1,
-            _ => {}
-        }
+        depth += opened(token);
         // `PARTITION BY` after the columns.
         if is_create && depth == 0 && keyword(token) == Some(Keyword::PARTITION) {
             break;
@@ -278,6 +279,36 @@ fn mysql_words(tokens: &[TokenWithSpan]) -> Vec<TokenWithSpan> {
         // `cast(name AS char charset utf8mb4)`
         if depth > 1 && before == Some(Keyword::CHAR) && is_word(token, "charset") {
             at += 2;
+            continue;
+        }
+        let next = |count: usize| tokens.get(at + count).and_then(keyword);
+        // `varchar(9) CHARACTER SET binary` is `varbinary(9)`.
+        let length = match (keyword(token), next(1)) {
+            (Some(Keyword::CHARSET), Some(Keyword::BINARY)) => 2,
+            (Some(Keyword::CHARACTER), Some(Keyword::SET)) if next(2) == Some(Keyword::BINARY) => 3,
+            _ => 0,
+        };
+        let is_text = |token: &&mut TokenWithSpan| {
+            matches!(keyword(token), Some(Keyword::VARCHAR | Keyword::TEXT))
+        };
+        let mut last = kept.iter_mut().rev().take(4).filter(|_| length > 0);
+        if let Some(name) = last.find(is_text) {
+            let is_long = keyword(name) == Some(Keyword::TEXT);
+            name.token = Token::make_keyword(if is_long { "BLOB" } else { "VARBINARY" });
+            at += length;
+            continue;
+        }
+        // The rule stays, but MySQL does not ask it.
+        let is_off = [next(1), next(3), next(4)];
+        if keyword(token) == Some(Keyword::ALTER)
+            && at > 0
+            && matches!(is_off[0], Some(Keyword::CHECK | Keyword::CONSTRAINT))
+            && is_off[1..] == [Some(Keyword::NOT), Some(Keyword::ENFORCED)]
+        {
+            kept.push(with(token, Token::make_keyword("DROP")));
+            kept.push(with(token, Token::make_keyword("CONSTRAINT")));
+            kept.push(tokens[at + 2].clone());
+            at += 5;
             continue;
         }
         let other = match keyword(token) {
@@ -304,13 +335,9 @@ fn mysql_words(tokens: &[TokenWithSpan]) -> Vec<TokenWithSpan> {
                 _ => false,
             };
         if is_list {
-            let mut open = 0_i32;
+            let mut open = 0;
             let end = tokens[at..].iter().position(|token| {
-                match token.token {
-                    Token::LParen => open += 1,
-                    Token::RParen => open -= 1,
-                    _ => {}
-                }
+                open += opened(token);
                 open == 0
             });
             let end = at + end.unwrap_or(tokens.len() - at);
@@ -364,11 +391,7 @@ fn with_short_types(tokens: &[TokenWithSpan]) -> Vec<TokenWithSpan> {
             (is_added(0) && !is_word(token, "COLUMN"))
                 || (is_added(1) && before.is_some_and(|t| is_word(t, "COLUMN")))
         };
-        match token.token {
-            Token::LParen => depth += 1,
-            Token::RParen => depth -= 1,
-            _ => {}
-        }
+        depth += opened(token);
         kept.push(token.clone());
         at += 1;
         if !is_column || is_end(token) {

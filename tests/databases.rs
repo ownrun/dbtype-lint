@@ -1,11 +1,13 @@
 //! MySQL 8.4 and SQLite 3.54 gave the same answers for these rules.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
 
 use dbtype_lint::Values;
-use dbtype_lint::database::Database::{self, Mysql, Sqlite};
+use dbtype_lint::database::Database::{self, Mysql, Postgres, Sqlite};
+use dbtype_lint::migrations::Migrations;
 use dbtype_lint::sql::Schema;
 
 fn values(database: Database, column: &str) -> anyhow::Result<Result<Values, String>> {
@@ -199,6 +201,64 @@ fn migrations_of_other_databases_are_followed() -> anyhow::Result<()> {
         let lines: String = lines.map(|line| format!("{line}\n")).collect();
         let expected = std::fs::read_to_string(format!("{folder}/{name}.txt"))?;
         assert_eq!(lines, expected, "{name}");
+    }
+    Ok(())
+}
+
+/// What the linter makes of each column, type and rule.
+fn shown(schema: &Schema) -> BTreeMap<String, String> {
+    let items = schema.items.iter().map(|(name, item)| {
+        let values = schema.values(item).map_err(|err| err.what);
+        let rules = item.checks.len();
+        // `pg_dump` writes every schema.
+        let name = name.strip_prefix("public.").unwrap_or(name);
+        (name.to_owned(), format!("{values:?}, {rules} rules"))
+    });
+    items.collect()
+}
+
+/// `run.sh` there runs the migrations in PostgreSQL 17, MySQL 8.4 and SQLite 3.54.
+#[test]
+fn migrations_give_the_schema_of_the_database() -> anyhow::Result<()> {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/replayed");
+    for (database, name) in [(Postgres, "postgres"), (Mysql, "mysql"), (Sqlite, "sqlite")] {
+        let new = || Schema {
+            database,
+            ..Schema::default()
+        };
+        let mut migrations = Migrations::new(database);
+        for file in ["1.sql", "2.sql"] {
+            let path: Arc<Path> = Arc::from(folder.join(name).join(file));
+            migrations.read(&path, &std::fs::read_to_string(&path)?);
+        }
+        let mut followed = new();
+        migrations.finish(&mut followed);
+        let mut real = new();
+        let path: Arc<Path> = Arc::from(folder.join(format!("{name}.sql")));
+        real.read(&path, &std::fs::read_to_string(&path)?);
+
+        let mut wrong: Vec<_> = [&followed, &real]
+            .iter()
+            .flat_map(|schema| &schema.findings)
+            .map(|finding| format!("{}: {:?}", finding.title, finding.places.first()))
+            .collect();
+        let (followed, real) = (shown(&followed), shown(&real));
+        let names: BTreeSet<_> = followed.keys().chain(real.keys()).collect();
+        // A partition is left out, it has the rules of its table.
+        for item in names
+            .into_iter()
+            .filter(|name| !name.starts_with("parts_1."))
+        {
+            let (ours, theirs) = (followed.get(item), real.get(item));
+            if ours != theirs {
+                wrong.push(format!("{item}\n  ours: {ours:?}\n  real: {theirs:?}"));
+            }
+        }
+        assert!(
+            real.len() > 5 && wrong.is_empty(),
+            "{name}: {}",
+            wrong.join("\n")
+        );
     }
     Ok(())
 }

@@ -1,0 +1,38 @@
+ALTER TYPE app.mood RENAME VALUE 'ok' TO 'fine';
+ALTER TYPE app.mood ADD VALUE 'great' AFTER 'fine';
+ALTER TYPE app.mood ADD VALUE IF NOT EXISTS 'sad';
+ALTER TYPE app.mood RENAME TO feeling;
+ALTER DOMAIN app.code RENAME CONSTRAINT two TO two_letters;
+ALTER DOMAIN app.code DROP CONSTRAINT two_letters;
+ALTER DOMAIN app.code DROP CONSTRAINT IF EXISTS two_letters;
+ALTER DOMAIN app.code ADD CONSTRAINT three CHECK (VALUE ~ '^[A-Z]{3}$');
+ALTER DOMAIN app.code SET DEFAULT 'AAA';
+ALTER DOMAIN app.code RENAME TO country;
+ALTER TABLE app.users RENAME CONSTRAINT grown TO adult;
+ALTER TABLE app.users DROP CONSTRAINT adult, DROP CONSTRAINT IF EXISTS nothing;
+ALTER TABLE app.users ADD CONSTRAINT adult CHECK (age >= 21) NOT VALID;
+ALTER TABLE app.users VALIDATE CONSTRAINT adult;
+ALTER TABLE app.users ALTER COLUMN size TYPE varchar(20), ALTER COLUMN role SET DEFAULT 'user';
+ALTER TABLE app.users ADD COLUMN IF NOT EXISTS role text, ADD COLUMN IF NOT EXISTS color text CHECK (color IN ('red'));
+ALTER TABLE app.users DROP COLUMN IF EXISTS nothing, DROP COLUMN hash;
+ALTER TABLE app.users RENAME TO people;
+ALTER TABLE app.people RENAME COLUMN color TO paint;
+ALTER TABLE app.people DROP CONSTRAINT users_color_check;
+ALTER TABLE app.people ADD CHECK (paint IN ('red', 'blue'));
+ALTER TABLE IF EXISTS missing ADD COLUMN a text;
+ALTER TABLE ONLY notes ADD CHECK (kind <> 'c');
+ALTER TABLE notes DROP CONSTRAINT notes_kind_check2;
+ALTER TABLE notes ALTER COLUMN text TYPE varchar(5) USING left(text, 5);
+CREATE TABLE IF NOT EXISTS notes (other text CHECK (other IN ('z')));
+CREATE INDEX by_kind ON notes (kind) WHERE kind = 'a';
+DROP TABLE old.levels;
+DROP DOMAIN old.level;
+DROP SCHEMA old CASCADE;
+DROP TYPE IF EXISTS nothing;
+CREATE DOMAIN level AS int CHECK (VALUE BETWEEN 1 AND 5);
+CREATE TABLE levels (level level, "Order" text CHECK ("Order" IN ('asc', 'desc')));
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'level') THEN
+    CREATE DOMAIN level AS int CHECK (VALUE = 9);
+  END IF;
+END $$;

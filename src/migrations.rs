@@ -317,10 +317,37 @@ fn can_change(operation: &[TokenWithSpan]) -> bool {
         Keyword::PARTITION,
     ];
     match words[..] {
+        _ if words.contains(&Keyword::ENFORCED) => true,
         [Keyword::ADD | Keyword::DROP | Keyword::RENAME, next, ..] if keys.contains(&next) => false,
         [Keyword::ALTER, Keyword::CONSTRAINT | Keyword::INDEX, ..] => false,
         _ => words.iter().any(|word| CHANGES.contains(word)),
     }
+}
+
+/// The names in `IF NOT EXISTS (SELECT ... FROM pg_type WHERE typname = 'mood')`.
+fn names_if_missing(condition: &[TokenWithSpan]) -> Vec<&str> {
+    let end = start(condition).unwrap_or(condition.len());
+    let condition = &condition[..end];
+    let words: Vec<_> = condition.iter().filter_map(keyword).collect();
+    let is_not = words
+        .windows(3)
+        .find(|words| words[0] == Keyword::IF)
+        .is_some_and(|words| words[1..] == [Keyword::NOT, Keyword::EXISTS]);
+    let is_catalog = condition.iter().any(|token| match &token.token {
+        Token::Word(word) => {
+            let word = word.value.to_lowercase();
+            word.starts_with("pg_") || word == "information_schema"
+        }
+        _ => false,
+    });
+    if !is_not || !is_catalog || words.contains(&Keyword::OR) {
+        return Vec::new();
+    }
+    let texts = condition.iter().filter_map(|token| match &token.token {
+        Token::SingleQuotedString(name) => Some(name.as_str()),
+        _ => None,
+    });
+    texts.collect()
 }
 
 /// Texts that a script runs, such as `ALTER TABLE %I DROP CONSTRAINT x`. The result says whether they
@@ -737,13 +764,35 @@ impl Migrations {
         let controls: Vec<_> = pieces.iter().filter(is_control).collect();
         let is_open = !controls.is_empty() || has(Keyword::RETURN);
 
+        let has_elsif = tokens.iter().any(|token| match &token.token {
+            Token::Word(word) => ["ELSIF", "ELSEIF"].contains(&word.value.to_uppercase().as_str()),
+            _ => false,
+        });
+        let missing = match controls[..] {
+            [only] if !has(Keyword::RETURN) && !has(Keyword::ELSE) && !has_elsif => {
+                names_if_missing(only)
+            }
+            _ => Vec::new(),
+        };
+        let is_named = |name: &str| missing.iter().any(|one| one.eq_ignore_ascii_case(name));
+        let is_there = |piece: &&[TokenWithSpan]| {
+            start(piece).is_none_or(|at| {
+                let name = name_of(&piece[at..]);
+                keyword(&piece[at]) == Some(Keyword::CREATE)
+                    && is_named(last(&name))
+                    && (self.types.contains_key(&name) || self.tables.contains_key(&name))
+            })
+        };
+        // It only makes what is there already.
+        if pieces.iter().all(is_there) {
+            return;
+        }
+
         let mut trial = self.clone();
-        let mut has_change = false;
         for piece in &pieces {
             let Some(at) = start(piece) else {
                 continue;
             };
-            has_change = true;
             let is_handler = first(piece) == Some(Keyword::EXCEPTION);
             // Such as a type that is there already. PostgreSQL takes back the whole script then.
             match trial.change(path, &piece[at..], is_open || !has(Keyword::EXCEPTION)) {
@@ -756,55 +805,13 @@ impl Migrations {
                 Ok(()) => {}
             }
         }
-        if !has_change {
-            return;
-        }
-        let has_elsif = tokens.iter().any(|token| match &token.token {
-            Token::Word(word) => ["ELSIF", "ELSEIF"].contains(&word.value.to_uppercase().as_str()),
-            _ => false,
-        });
-        let is_first_time = match controls[..] {
-            [only] if !has(Keyword::RETURN) && !has(Keyword::ELSE) && !has_elsif => {
-                self.is_missing(only, &trial)
-            }
-            _ => false,
-        };
+        let (before, after) = (self.names(), trial.names());
+        let is_first_time = after.difference(&before).any(|(_, name)| is_named(name));
         if is_open && !is_first_time && trial.differs_from(self, here) {
             let what = "a script that changes tables or types only in some cases";
             trial.left_out.push((what.to_owned(), here.clone()));
         }
         *self = trial;
-    }
-
-    /// `IF NOT EXISTS (SELECT ... FROM pg_type WHERE typname = 'mood')`, for something that the
-    /// script then creates, and that is not there yet.
-    fn is_missing(&self, condition: &[TokenWithSpan], after: &Self) -> bool {
-        let end = start(condition).unwrap_or(condition.len());
-        let condition = &condition[..end];
-        let words: Vec<_> = condition.iter().filter_map(keyword).collect();
-        let position = words.iter().position(|word| *word == Keyword::IF);
-        let is_not = position
-            .is_some_and(|at| words.get(at + 1..at + 3) == Some(&[Keyword::NOT, Keyword::EXISTS]));
-        let is_catalog = condition.iter().any(|token| match &token.token {
-            Token::Word(word) => {
-                let word = word.value.to_lowercase();
-                word.starts_with("pg_") || word == "information_schema"
-            }
-            _ => false,
-        });
-        let is_joined = words.contains(&Keyword::OR);
-        let before = self.names();
-        let after = after.names();
-        let added: Vec<_> = after.difference(&before).map(|(_, name)| *name).collect();
-        is_not
-            && is_catalog
-            && !is_joined
-            && condition.iter().any(|token| match &token.token {
-                Token::SingleQuotedString(name) => {
-                    added.iter().any(|added| added.eq_ignore_ascii_case(name))
-                }
-                _ => false,
-            })
     }
 
     /// Everything that has a name, with what it belongs to.
@@ -915,6 +922,20 @@ impl Migrations {
         if is_alter && is_domain {
             // The parser does not know it. Its changes look like those of a table.
             tokens[1].token = Token::make_keyword("TABLE");
+            let at = head_length(&tokens);
+            let word = |at: usize| tokens.get(at).and_then(keyword);
+            // `SET DEFAULT 'a'` is about the value, as it is after `ALTER COLUMN x`.
+            if matches!(word(at), Some(Keyword::SET | Keyword::DROP))
+                && matches!(word(at + 1), Some(Keyword::DEFAULT | Keyword::NOT))
+            {
+                let words = [
+                    Token::make_keyword("ALTER"),
+                    Token::make_keyword("COLUMN"),
+                    Token::make_word("value", None),
+                ];
+                let span = tokens[at].span;
+                tokens.splice(at..at, words.map(|token| TokenWithSpan::new(token, span)));
+            }
         }
         let statement = match self.database.parse(&tokens) {
             Ok(statement) => statement,
@@ -1119,6 +1140,9 @@ impl Migrations {
         };
         let is_check = |rule: &Constraint| matches!(rule.rule, TableConstraint::Check(_));
         copy.constraints.retain(is_check);
+        // MySQL counts them in the order of their old names.
+        // shortcut: a rule with `NOT ENFORCED` counts too. Keep such rules if a copied table has one.
+        copy.constraints.sort_by(|a, b| a.name.cmp(&b.name));
         let rules = copy.constraints.iter_mut().enumerate();
         rules.for_each(|(at, rule)| rule.name = format!("{}_chk_{}", last(name), at + 1));
         self.tables.insert(name.to_owned(), copy);
@@ -1369,8 +1393,24 @@ impl Migrations {
             _ => None,
         };
         let ty = self.types.get_mut(&found);
-        let rules = &mut ty.ok_or_else(|| Failure::from(NOT_CREATED))?.constraints;
+        let Type {
+            constraints: rules,
+            body,
+            ..
+        } = ty.ok_or_else(|| Failure::from(NOT_CREATED))?;
         match operation {
+            AlterTableOperation::AlterColumn { op, .. } => {
+                let Body::Domain(_, default) = body else {
+                    return Err("it is no domain".into());
+                };
+                match op {
+                    AlterColumnOperation::SetDefault { value } => {
+                        *default = Some(Box::new(value.clone()));
+                    }
+                    AlterColumnOperation::DropDefault => *default = None,
+                    _ => {}
+                }
+            }
             AlterTableOperation::AddConstraint { .. } => rules.extend(added),
             AlterTableOperation::DropConstraint {
                 name, if_exists, ..
