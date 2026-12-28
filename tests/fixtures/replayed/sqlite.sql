@@ -11,3 +11,4 @@ CREATE TABLE "people" (
 );
 CREATE INDEX users_role ON "people" (role) WHERE role = 'admin';
 CREATE TABLE "plain" (kind TEXT CHECK (kind GLOB '[a-z]*' AND length(kind) < 9), size INT CHECK (size > 0));
+CREATE TABLE "empty_ones" (id INTEGER PRIMARY KEY, a TEXT NOT NULL, b TEXT, c TEXT NOT NULL, d TEXT, e TEXT NOT NULL DEFAULT '');

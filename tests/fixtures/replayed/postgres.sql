@@ -128,6 +128,78 @@ ALTER SEQUENCE app.users_small_seq OWNED BY app.people.small;
 
 
 --
+-- Name: empty_ones; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.empty_ones (
+    id integer NOT NULL,
+    a text NOT NULL,
+    b text,
+    k character varying(9) NOT NULL,
+    d integer NOT NULL,
+    e text NOT NULL,
+    f text,
+    g integer NOT NULL,
+    h text,
+    i text DEFAULT 'x'::text NOT NULL,
+    j bigint NOT NULL
+);
+
+
+--
+-- Name: empty_ones_d_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.empty_ones ALTER COLUMN d ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.empty_ones_d_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: empty_ones_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.empty_ones_id_seq
+    AS integer
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: empty_ones_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.empty_ones_id_seq OWNED BY public.empty_ones.id;
+
+
+--
+-- Name: empty_ones_j_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.empty_ones_j_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: empty_ones_j_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.empty_ones_j_seq OWNED BY public.empty_ones.j;
+
+
+--
 -- Name: fast; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -214,11 +286,33 @@ ALTER TABLE ONLY app.people ALTER COLUMN small SET DEFAULT nextval('app.users_sm
 
 
 --
+-- Name: empty_ones id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.empty_ones ALTER COLUMN id SET DEFAULT nextval('public.empty_ones_id_seq'::regclass);
+
+
+--
+-- Name: empty_ones j; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.empty_ones ALTER COLUMN j SET DEFAULT nextval('public.empty_ones_j_seq'::regclass);
+
+
+--
 -- Name: people users_pkey; Type: CONSTRAINT; Schema: app; Owner: -
 --
 
 ALTER TABLE ONLY app.people
     ADD CONSTRAINT users_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: empty_ones empty_ones_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.empty_ones
+    ADD CONSTRAINT empty_ones_pkey PRIMARY KEY (e, g);
 
 
 --

@@ -10,12 +10,15 @@ pub mod database;
 pub mod go;
 mod go_checks;
 pub mod migrations;
+mod order;
 pub mod pattern;
 pub mod prisma;
+mod queries;
 pub mod report;
 pub mod rule;
 pub mod rust;
 pub mod sql;
+mod stored;
 pub mod typescript;
 mod typescript_checks;
 
@@ -166,8 +169,13 @@ pub struct Report {
     pub known: usize,
     /// Rules that no type can hold, with their places. They are not compared.
     pub left_out: Vec<(String, Place)>,
+    /// What has to come first, the migration or the code.
+    pub order: Vec<String>,
     pub sources: BTreeMap<PathBuf, String>,
 }
+
+/// A file and its text.
+type Loaded = (Arc<Path>, String);
 
 /// Read the files below each path that have the extension. Skip the SQL tests.
 fn files(
@@ -197,7 +205,8 @@ fn files(
 
 /// Compare the types and tables below `sql`, and those that the files below `migrations` leave, with
 /// the crates, folders or files in `rust`. The file `known` lists columns that may go without a type, or without a comparison, for now. It can also
-/// name the Rust type of a column or of an SQL type: `users.status = Status`.
+/// name the Rust type of a column or of an SQL type: `users.status = Status`. With `since`, also find
+/// out if the change since that version in git has a safe order.
 pub fn check(
     database: Database,
     sql: &[PathBuf],
@@ -205,10 +214,12 @@ pub fn check(
     language: Language,
     code: &[PathBuf],
     known: Option<&Path>,
+    since: Option<&str>,
 ) -> anyhow::Result<Report> {
     let mut sources = BTreeMap::new();
-    let mut load = |paths: Vec<PathBuf>| {
-        paths
+    let paths = (sql, migrations, code);
+    let new = read(database, paths, language, &mut |path, extensions, skips| {
+        files(path, extensions, skips)?
             .into_iter()
             .map(|path| {
                 let text = std::fs::read_to_string(&path)
@@ -216,53 +227,15 @@ pub fn check(
                 sources.insert(path.clone(), text.clone());
                 Ok((Arc::from(path), text))
             })
-            .collect::<anyhow::Result<Vec<(Arc<Path>, String)>>>()
-    };
-    let sql_paths: Vec<_> = sql
-        .iter()
-        .map(|path| files(path, &["sql"], |_| false))
-        .collect::<anyhow::Result<_>>()?;
-    let mut schema = sql::Schema {
-        database,
-        ..sql::Schema::default()
-    };
-    load(sql_paths.concat())?
-        .iter()
-        .for_each(|(path, text)| schema.read(path, text));
-    let mut steps = Vec::new();
-    for path in migrations {
-        let mut found = files(path, &["sql"], |_| false)?;
-        found.retain(|path| !migrations::is_down(path));
-        found.sort_by_cached_key(|path| migrations::order(path));
-        steps.extend(found);
-    }
-    let mut followed = migrations::Migrations::new(database);
-    load(steps)?
-        .iter()
-        .for_each(|(path, text)| followed.read(path, text));
-    followed.finish(&mut schema);
-
-    let skips: fn(&Path) -> bool = match language {
-        Language::Rust => |path| Language::Rust.skips(path),
-        Language::Go => |path| Language::Go.skips(path),
-        Language::TypeScript => |path| Language::TypeScript.skips(path),
-    };
-    let code_paths: Vec<_> = code
-        .iter()
-        .map(|path| {
-            let source = path.join("src");
-            let is_crate = language == Language::Rust && source.is_dir();
-            files(
-                if is_crate { &source } else { path },
-                language.extensions(),
-                skips,
-            )
-        })
-        .collect::<anyhow::Result<_>>()?;
-    let source = read_code(language, &load(code_paths.concat())?);
-
+            .collect()
+    })?;
+    let order::Version {
+        schema,
+        source,
+        code,
+    } = &new;
     let mut findings = [&schema.findings[..], &source.findings[..]].concat();
-    let mut unnamed = unnamed(&schema);
+    let mut unnamed = unnamed(schema);
     let mut lines = Vec::new();
     if let Some(path) = known {
         let text =
@@ -283,41 +256,139 @@ pub fn check(
         .items
         .iter()
         .filter(|(name, item)| item.is_type && links.iter().all(|line| line.column != **name))
-        .for_each(|(name, item)| pairs.compare(&schema, &source, name, item));
+        .for_each(|(name, item)| pairs.compare(schema, source, name, item));
     findings.append(&mut pairs.findings);
     links
         .iter()
-        .for_each(|line| pairs.compare_link(&schema, &source, line));
+        .for_each(|line| pairs.compare_link(schema, source, line));
     links.iter().for_each(|line| {
         unnamed.remove(&line.column);
     });
     unnamed = unnamed
         .into_iter()
         .filter_map(|(name, finding)| {
-            let finding = pairs.compare_column(&schema, &source, &name, finding)?;
+            let finding = pairs.compare_column(schema, source, &name, finding)?;
             Some((name, finding))
         })
         .collect();
     findings.append(&mut pairs.findings);
     let all = unnamed.len();
+    let mut others = stored::findings(schema, source);
+    others.extend(queries::in_schema(schema));
+    others.extend(queries::in_code(schema, language, code, false));
+    let (listed, kept): (Vec<_>, Vec<_>) = kept
+        .into_iter()
+        .partition(|line| others.iter().any(|(name, _)| *name == line.column));
+    others.retain(|(name, _)| listed.iter().all(|line| line.column != *name));
+    listed.iter().for_each(|line| {
+        unnamed.remove(&line.column);
+    });
+    findings.extend(others.into_iter().map(|(_, finding)| finding));
     findings.extend(accept_known(&mut unnamed, kept));
     let known = all - unnamed.len();
     findings.extend(unnamed.into_values());
-    findings.extend(refused_defaults(&schema));
+    findings.extend(refused_defaults(schema));
+    let mut order = Vec::new();
+    if let Some(since) = since {
+        let old = old_version(database, paths, language, since)?;
+        let (lines, finding) = order::order(&old, &new, &links, since);
+        order = lines;
+        findings.extend(finding);
+    }
     findings.sort_by_key(|finding| finding.kind);
     Ok(Report {
         matches: pairs.matches,
         partly: pairs.partly,
         findings,
         known,
-        left_out: left_out(&schema),
+        left_out: left_out(schema),
+        order,
         sources,
     })
+}
+
+type Skips = fn(&Path) -> bool;
+type Load<'a> = dyn FnMut(&Path, &[&str], Skips) -> anyhow::Result<Vec<Loaded>> + 'a;
+
+/// Read the schema and the code. `load` gives the files below a path that have an extension.
+fn read(
+    database: Database,
+    (sql, migrations, code): (&[PathBuf], &[PathBuf], &[PathBuf]),
+    language: Language,
+    load: &mut Load<'_>,
+) -> anyhow::Result<order::Version> {
+    let mut schema = sql::Schema {
+        database,
+        ..sql::Schema::default()
+    };
+    for path in sql {
+        let found = load(path, &["sql"], |_| false)?;
+        found
+            .iter()
+            .for_each(|(path, text)| schema.read(path, text));
+    }
+    let mut followed = migrations::Migrations::new(database);
+    for path in migrations {
+        let mut found = load(path, &["sql"], |_| false)?;
+        found.retain(|(path, _)| !migrations::is_down(path));
+        found.sort_by_cached_key(|(path, _)| migrations::order(path));
+        found
+            .iter()
+            .for_each(|(path, text)| followed.read(path, text));
+    }
+    followed.finish(&mut schema);
+
+    let skips: Skips = match language {
+        Language::Rust => |path| Language::Rust.skips(path),
+        Language::Go => |path| Language::Go.skips(path),
+        Language::TypeScript => |path| Language::TypeScript.skips(path),
+    };
+    let mut all = Vec::new();
+    for path in code {
+        let source = path.join("src");
+        let is_crate = language == Language::Rust && source.is_dir();
+        let path = if is_crate { &source } else { path };
+        all.extend(load(path, language.extensions(), skips)?);
+    }
+    Ok(order::Version {
+        source: read_code(language, &all),
+        schema,
+        code: all,
+    })
+}
+
+/// The same files in an earlier version.
+fn old_version(
+    database: Database,
+    paths: (&[PathBuf], &[PathBuf], &[PathBuf]),
+    language: Language,
+    since: &str,
+) -> anyhow::Result<order::Version> {
+    let read = read(database, paths, language, &mut |path, extensions, skips| {
+        let all = order::old_files(since, &[path.to_owned()], extensions)?;
+        let all = all.into_iter().filter(|(own, _)| {
+            // The same files as `files` finds.
+            let below = own.strip_prefix(path).unwrap_or(own);
+            let folders = below.parent().unwrap_or(below);
+            let is_plain = folders
+                .iter()
+                .all(|one| Path::new(one).extension().is_none());
+            is_plain && !below.iter().any(|one| skips(Path::new(one)))
+        });
+        Ok(all.map(|(path, text)| (Arc::from(path), text)).collect())
+    })?;
+    let is_empty = read.schema.items.is_empty() || read.code.is_empty();
+    anyhow::ensure!(
+        !is_empty,
+        "{since} has no tables or no code in these folders"
+    );
+    Ok(read)
 }
 
 fn read_code(language: Language, files: &[(Arc<Path>, String)]) -> rust::Crate {
     let mut source = rust::Crate::default();
     source.language = language;
+    source.replaced = files.iter().flat_map(|(_, text)| replaced(text)).collect();
     let files = files.iter();
     match language {
         Language::Rust => {
@@ -341,6 +412,22 @@ fn read_code(language: Language, files: &[(Arc<Path>, String)]) -> rust::Crate {
         }
     }
     source
+}
+
+/// The columns that a query in this code gives another value if they are NULL.
+fn replaced(text: &str) -> Vec<String> {
+    let text = text.to_lowercase();
+    let calls = ["coalesce(", "ifnull("];
+    let found = calls.iter().flat_map(|call| text.split(call).skip(1));
+    let names = found.filter_map(|rest| {
+        let argument = rest.split([',', ')']).next()?;
+        let name = argument.rsplit('.').next()?;
+        Some(
+            name.trim_matches([' ', '`', '"', '\\', '\n', '\t'])
+                .to_owned(),
+        )
+    });
+    names.collect()
 }
 
 /// The name without schema, separators and capitals. `context.space_name` and `SpaceName` are equal.
@@ -532,7 +619,7 @@ impl Pairs {
             Held::Type(ty) => ty,
             // MySQL and SQLite store a bool as 0 or 1.
             Held::Bool
-                if schema.database != Database::Postgres
+                if !schema.database.is_postgres()
                     && matches!(schema.values(item), Ok(Values::Number(amounts))
                         if amounts == Amounts::new([(0, 1)])) =>
             {

@@ -1,0 +1,16 @@
+model User {
+  id    Int     @id
+  email String?
+  phone String?
+  orders Order[]
+
+  @@map("users")
+}
+
+model Order {
+  id      Int  @id
+  ownerId Int  @map("owner_id")
+  owner   User @relation(fields: [ownerId], references: [id])
+
+  @@map("orders")
+}

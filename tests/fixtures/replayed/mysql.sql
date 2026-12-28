@@ -43,6 +43,20 @@ CREATE TABLE `days` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `empty_ones` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `a` varchar(9) NOT NULL,
+  `b` varchar(8) DEFAULT NULL,
+  `f` varchar(9) DEFAULT NULL,
+  `d` varchar(9) DEFAULT NULL,
+  `e` varchar(9) DEFAULT NULL,
+  `g` int DEFAULT NULL,
+  `h` int NOT NULL DEFAULT '1',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
 CREATE TABLE `first_` (
   `b` varchar(3) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,
   CONSTRAINT `first__chk_1` CHECK ((`b` = _utf8mb4'y'))

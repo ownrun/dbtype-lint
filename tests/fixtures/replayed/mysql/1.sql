@@ -33,3 +33,4 @@ DELIMITER ;
 CREATE TRIGGER lower_it BEFORE INSERT ON base FOR EACH ROW BEGIN
   IF NEW.state = 'NEW' THEN SET NEW.state = 'new'; END IF;
 END;
+CREATE TABLE empty_ones (id int AUTO_INCREMENT PRIMARY KEY, a varchar(9), b varchar(9) NOT NULL, c varchar(9) NOT NULL, d varchar(9), e varchar(9) NULL);

@@ -6,7 +6,7 @@ use std::process::Command;
 use std::sync::Arc;
 
 use dbtype_lint::Values;
-use dbtype_lint::database::Database::{self, Mysql, Postgres, Sqlite};
+use dbtype_lint::database::Database::{self, Cockroach, Mariadb, Mysql, Postgres, Sqlite};
 use dbtype_lint::migrations::Migrations;
 use dbtype_lint::sql::Schema;
 
@@ -215,16 +215,27 @@ fn shown(schema: &Schema) -> BTreeMap<String, String> {
         let rules = item.checks.len();
         // `pg_dump` writes every schema.
         let name = name.strip_prefix("public.").unwrap_or(name);
-        (name.to_owned(), format!("{values:?}, {rules} rules"))
+        let null = item.takes_null;
+        (
+            name.to_owned(),
+            format!("{values:?}, {rules} rules, NULL: {null:?}"),
+        )
     });
     items.collect()
 }
 
-/// `run.sh` there runs the migrations in PostgreSQL 17, MySQL 8.4 and SQLite 3.54.
+/// `run.sh` there runs the migrations in PostgreSQL 17, MySQL 8.4, SQLite 3.54, MariaDB 13.1 and
+/// CockroachDB 25.4.
 #[test]
 fn migrations_give_the_schema_of_the_database() -> anyhow::Result<()> {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/replayed");
-    for (database, name) in [(Postgres, "postgres"), (Mysql, "mysql"), (Sqlite, "sqlite")] {
+    for (database, name) in [
+        (Postgres, "postgres"),
+        (Mysql, "mysql"),
+        (Sqlite, "sqlite"),
+        (Mariadb, "mariadb"),
+        (Cockroach, "cockroach"),
+    ] {
         let new = || Schema {
             database,
             ..Schema::default()
@@ -247,10 +258,10 @@ fn migrations_give_the_schema_of_the_database() -> anyhow::Result<()> {
             .collect();
         let (followed, real) = (shown(&followed), shown(&real));
         let names: BTreeSet<_> = followed.keys().chain(real.keys()).collect();
-        // A partition is left out, it has the rules of its table.
+        // A partition is left out, it has the rules of its table. CockroachDB adds a hidden key.
         for item in names
             .into_iter()
-            .filter(|name| !name.starts_with("parts_1."))
+            .filter(|name| !name.starts_with("parts_1.") && !name.ends_with(".rowid"))
         {
             let (ours, theirs) = (followed.get(item), real.get(item));
             if ours != theirs {

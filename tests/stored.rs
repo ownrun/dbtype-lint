@@ -1,0 +1,181 @@
+//! Columns without a rule, values in SQL, and the order of a change.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/stored");
+
+fn lint(folder: &Path, arguments: &[&str]) -> anyhow::Result<(String, Option<i32>)> {
+    let output = Command::new(env!("CARGO_BIN_EXE_dbtype-lint"))
+        .current_dir(folder)
+        .args(arguments)
+        .output()?;
+    let text = [output.stdout, output.stderr].concat();
+    Ok((String::from_utf8(text)?, output.status.code()))
+}
+
+/// The first line of each finding, and where it is in the code.
+fn found(text: &str) -> Vec<&str> {
+    let is_finding = |line: &&str| line.starts_with("differ:") || line.starts_with("outdated:");
+    text.lines().filter(is_finding).collect()
+}
+
+#[test]
+fn every_column_is_compared_with_its_field() -> anyhow::Result<()> {
+    for language in ["rust", "go", "typescript"] {
+        let code = format!("--{language}");
+        let (text, _) = lint(
+            Path::new(FIXTURES),
+            &["--sql", "schema.sql", &code, language],
+        )?;
+        let expected = std::fs::read_to_string(format!("{FIXTURES}/{language}.txt"))?;
+        let expected: Vec<_> = expected.lines().collect();
+        assert_eq!(found(&text), expected, "{language}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_known_column_is_left_alone() -> anyhow::Result<()> {
+    let arguments = ["--sql", "schema.sql", "--go", "go", "--known", "known.txt"];
+    let (text, _) = lint(Path::new(FIXTURES), &arguments)?;
+    let found = found(&text);
+    assert!(
+        found.iter().any(|line| line.contains("orders.amount")),
+        "{text}"
+    );
+    let known = ["orders.status", "orders.note", "outdated"];
+    let is_silent = |line: &&str| known.iter().all(|name| !line.contains(name));
+    assert!(found.iter().all(is_silent), "{text}");
+    Ok(())
+}
+
+#[test]
+fn sqlite_keeps_any_number_in_any_column() -> anyhow::Result<()> {
+    let arguments = [
+        "--database",
+        "sqlite",
+        "--sql",
+        "schema.sql",
+        "--rust",
+        "rust",
+    ];
+    let (text, _) = lint(Path::new(FIXTURES), &arguments)?;
+    assert!(text.contains("orders.note can be NULL"), "{text}");
+    assert!(
+        !text.contains("do not fit") && !text.contains("other kinds"),
+        "{text}"
+    );
+    Ok(())
+}
+
+/// A table and an enum with these values, and a column with this name.
+fn write(folder: &Path, sql: &[&str], code: &[&str], column: &str) -> anyhow::Result<()> {
+    let list = sql.iter().map(|value| format!("'{value}'"));
+    let list = list.collect::<Vec<_>>().join(", ");
+    std::fs::create_dir_all(folder.join("app/src"))?;
+    std::fs::create_dir_all(folder.join("db"))?;
+    std::fs::write(
+        folder.join("db/schema.sql"),
+        format!(
+            "CREATE TABLE orders (id bigint PRIMARY KEY, \
+             status text NOT NULL CHECK (status IN ({list})), {column} integer NOT NULL);\n"
+        ),
+    )?;
+    let names = code.join(", ");
+    let arms = code
+        .iter()
+        .map(|name| format!("Self::{name} => \"{name}\","));
+    let arms: String = arms.collect();
+    let reads = code
+        .iter()
+        .map(|name| format!("\"{name}\" => Ok(Self::{name}),"));
+    let reads: String = reads.collect();
+    let last = code.last().copied().unwrap_or_default();
+    std::fs::write(
+        folder.join("app/src/lib.rs"),
+        format!(
+            "pub enum Status {{ {names} }}
+impl Status {{ pub fn as_str(&self) -> &'static str {{ match self {{ {arms} }} }} }}
+impl std::str::FromStr for Status {{
+    type Err = ();
+    fn from_str(text: &str) -> Result<Self, ()> {{ match text {{ {reads} _ => Err(()) }} }}
+}}
+#[derive(Queryable, Selectable)]
+#[diesel(table_name = orders)]
+pub struct Order {{ pub id: i64, pub status: Status, pub {column}: i32 }}
+const DONE: &str = \"UPDATE orders SET status = '{last}'\";
+"
+        ),
+    )?;
+    Ok(())
+}
+
+fn git(folder: &Path, arguments: &[&str]) -> anyhow::Result<()> {
+    let own = ["-c", "user.name=test", "-c", "user.email=test@example.com"];
+    let mut command = Command::new("git");
+    command.current_dir(folder).args(own).args(arguments);
+    // The settings of the person who runs the tests can ask for a signature.
+    command.env("GIT_CONFIG_GLOBAL", "/dev/null");
+    anyhow::ensure!(command.output()?.status.success(), "git {arguments:?}");
+    Ok(())
+}
+
+#[test]
+fn a_change_has_an_order() -> anyhow::Result<()> {
+    let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("order");
+    if folder.exists() {
+        std::fs::remove_dir_all(&folder)?;
+    }
+    let both = ["New", "Paid"];
+    write(&folder, &both, &both, "size")?;
+    git(&folder, &["init", "--quiet"])?;
+    git(&folder, &["add", "."])?;
+    git(&folder, &["commit", "--quiet", "--message", "old"])?;
+    let run = |since: &str| lint(&folder, &["--since", since, "--sql", "db", "--rust", "app"]);
+
+    let (text, code) = run("HEAD")?;
+    assert!(!text.contains("order:") && code == Some(0), "{text}");
+
+    let all = ["New", "Paid", "Sent"];
+    write(&folder, &all, &all, "size")?;
+    let (text, code) = run("HEAD")?;
+    assert!(
+        text.contains("order: run the migration before the new code: in HEAD, orders.status refuses \"Sent\", which Status allows")
+            && text.contains("can never hold `Sent` (app/src/lib.rs:10)"),
+        "{text}"
+    );
+    assert_eq!(code, Some(0), "{text}");
+
+    write(&folder, &["New"], &["New"], "size")?;
+    let (text, code) = run("HEAD")?;
+    assert!(
+        text.contains("order: stop the code of HEAD before the migration: after it, orders.status refuses \"Paid\"")
+            && !text.contains("run the migration before"),
+        "{text}"
+    );
+    assert_eq!(code, Some(0), "{text}");
+
+    write(&folder, &both, &both, "amount")?;
+    let (text, code) = run("HEAD")?;
+    assert!(
+        text.contains("differ: the change since HEAD has no safe order")
+            && text.contains("no column for Order.amount")
+            && text.contains("no column for Order.size"),
+        "{text}"
+    );
+    assert_eq!(code, Some(1), "{text}");
+
+    let (text, code) = run("nothing")?;
+    assert!(
+        text.contains("git does not know the version nothing"),
+        "{text}"
+    );
+    assert_eq!(code, Some(1), "{text}");
+    let (text, _) = run("--help")?;
+    assert!(
+        text.contains("git does not know the version --help") || text.contains("error:"),
+        "{text}"
+    );
+    Ok(())
+}

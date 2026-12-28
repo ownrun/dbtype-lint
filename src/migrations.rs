@@ -12,7 +12,7 @@ use sqlparser::ast::{
     AlterColumnOperation, AlterTableOperation, AlterTypeOperation, ArrayElemTypeDef, ColumnDef,
     ColumnOption, CreateTable, CreateTableLikeKind, DataType, Expr, Ident, ObjectName, ObjectType,
     RenameTableNameKind, Spanned as _, Statement, TableConstraint, UserDefinedTypeRepresentation,
-    Value, visit_expressions_mut,
+    Value, visit_expressions, visit_expressions_mut,
 };
 use sqlparser::keywords::Keyword;
 use sqlparser::tokenizer::{Location, Span, Token, TokenWithSpan};
@@ -29,6 +29,10 @@ struct Column {
     default: Option<(Expr, Arc<Path>)>,
     collation: Collation,
     doubt: Option<Unreadable>,
+    /// Nothing if a script changes it only in some cases.
+    takes_null: Option<bool>,
+    /// A part of the primary key, which is never NULL.
+    is_key: bool,
 }
 
 impl Column {
@@ -39,6 +43,11 @@ impl Column {
             && self.collation == other.collation
             && self.doubt.is_some() == other.doubt.is_some()
     }
+}
+
+/// The rule after a column has no name in MariaDB. It goes away with the next change of the column.
+fn column_rule(column: &str) -> String {
+    format!("rule of {column}")
 }
 
 #[derive(Debug, Clone)]
@@ -68,6 +77,10 @@ struct Table {
     collation: Option<String>,
     /// Some columns come from a query or from another table.
     has_others: bool,
+    /// A change of the table could not be followed.
+    is_unsure: bool,
+    /// The conditions of its partial indexes, by the names of the indexes.
+    indexes: Vec<(String, Expr, Arc<Path>)>,
 }
 
 impl Table {
@@ -82,25 +95,31 @@ impl Table {
         let column = self.column(old)?;
         column.name = lower(new);
         column.place = place(path, new.span);
+        let (from, to) = (column_rule(&lower(old)), column_rule(&lower(new)));
+        let own = self.constraints.iter_mut().filter(|rule| rule.name == from);
+        own.for_each(|rule| rule.name.clone_from(&to));
         let rename = |ident: &mut Ident| {
             if lower(ident) == lower(old) {
                 ident.value.clone_from(&new.value);
             }
         };
+        let rename_in = |expr: &mut Expr| {
+            let _ = visit_expressions_mut(expr, |expr| {
+                match expr {
+                    Expr::Identifier(ident) => rename(ident),
+                    Expr::CompoundIdentifier(parts) => {
+                        parts.last_mut().into_iter().for_each(rename);
+                    }
+                    _ => {}
+                }
+                ControlFlow::<()>::Continue(())
+            });
+        };
+        let indexes = self.indexes.iter_mut();
+        indexes.for_each(|(_, condition, _)| rename_in(condition));
         let rules = self.constraints.iter_mut();
         rules.for_each(|rule| match &mut rule.rule {
-            TableConstraint::Check(check) => {
-                let _ = visit_expressions_mut(&mut check.expr, |expr| {
-                    match expr {
-                        Expr::Identifier(ident) => rename(ident),
-                        Expr::CompoundIdentifier(parts) => {
-                            parts.last_mut().into_iter().for_each(rename);
-                        }
-                        _ => {}
-                    }
-                    ControlFlow::<()>::Continue(())
-                });
-            }
+            TableConstraint::Check(check) => rename_in(&mut check.expr),
             TableConstraint::ForeignKey(key) => key.columns.iter_mut().for_each(rename),
             _ => {}
         });
@@ -433,7 +452,7 @@ impl Migrations {
                 return;
             }
         };
-        let tokens = if self.database == Database::Mysql {
+        let tokens = if self.database.is_mysql() {
             self.without_procedures(path, tokens)
         } else {
             tokens
@@ -540,7 +559,7 @@ impl Migrations {
             [
                 Keyword::SET | Keyword::PREPARE | Keyword::SELECT | Keyword::WITH,
                 ..,
-            ] if self.database == Database::Mysql => self.read_prepared(path, tokens, &here),
+            ] if self.database.is_mysql() => self.read_prepared(path, tokens, &here),
             [Keyword::DROP, Keyword::SCHEMA, ..] => self.drop_schemas(tokens),
             [Keyword::CREATE, ..]
                 if words.contains(&Keyword::FUNCTION) || words.contains(&Keyword::PROCEDURE) =>
@@ -551,6 +570,9 @@ impl Migrations {
                     self.left_out.push((what, here));
                 }
             }
+            [Keyword::CREATE, Keyword::INDEX, ..]
+            | [Keyword::CREATE, Keyword::UNIQUE, Keyword::INDEX, ..]
+            | [Keyword::DROP, Keyword::INDEX, ..] => self.read_index(path, tokens),
             _ if start(tokens) == tokens.iter().position(|token| keyword(token).is_some()) => {
                 if let Err((name, why)) = self.change(path, tokens, true) {
                     self.give_up(&name, why, &here);
@@ -580,6 +602,7 @@ impl Migrations {
         let mut found = false;
         tables.for_each(|(_, table)| {
             found = true;
+            table.is_unsure = true;
             let columns = table.columns.iter_mut();
             columns.for_each(|column| column.doubt = Some(doubt.clone()));
         });
@@ -589,6 +612,46 @@ impl Migrations {
             ty.doubt = Some(doubt.clone());
         });
         found
+    }
+
+    /// The condition in `CREATE INDEX one ON users (name) WHERE status = 'new'`.
+    fn read_index(&mut self, path: &Arc<Path>, tokens: &[TokenWithSpan]) {
+        match self.database.parse(tokens) {
+            Ok(Statement::CreateIndex(index)) => {
+                let table = find(&self.tables, &known(&index.table_name));
+                let table = table.and_then(|name| self.tables.get_mut(&name));
+                let (Some(table), Some(condition)) = (table, index.predicate) else {
+                    return;
+                };
+                let name = index.name.as_ref().map(known).unwrap_or_default();
+                let has = table.indexes.iter().any(|(own, ..)| *own == last(&name));
+                if !(has && index.if_not_exists) {
+                    let own = (last(&name).to_owned(), condition, Arc::clone(path));
+                    table.indexes.push(own);
+                }
+            }
+            Ok(Statement::Drop { names, .. }) => {
+                let names: Vec<_> = names.iter().map(known).collect();
+                let is_dropped = |own: &str| names.iter().any(|name| last(name) == own);
+                let tables = self.tables.values_mut();
+                tables.for_each(|table| table.indexes.retain(|(own, ..)| !is_dropped(own)));
+            }
+            _ => {}
+        }
+    }
+
+    /// A script that makes `ALTER TABLE %I ALTER COLUMN %I SET NOT NULL` can mean every column.
+    fn forget_null(&mut self, texts: &str) {
+        let words: Vec<_> = texts.split_whitespace().map(str::to_uppercase).collect();
+        let changes =
+            |words: &[String]| ["SET", "DROP"].contains(&words[0].as_str()) && words[1] == "NOT";
+        if words.windows(2).any(changes) {
+            let columns = self
+                .tables
+                .values_mut()
+                .flat_map(|table| &mut table.columns);
+            columns.for_each(|column| column.takes_null = None);
+        }
     }
 
     /// Doubt everything that the text names.
@@ -728,6 +791,9 @@ impl Migrations {
             })
             .collect();
         let has = |word: Keyword| tokens.iter().any(|token| keyword(token) == Some(word));
+        if has(Keyword::EXECUTE) {
+            self.forget_null(&texts.join(" "));
+        }
         if has(Keyword::EXECUTE) && !is_about_keys(&texts) {
             let why = "a script makes the statement";
             let found = match dynamic_change(&texts.join(" ")) {
@@ -869,6 +935,9 @@ impl Migrations {
             table.columns.iter_mut().for_each(|column| {
                 let was = old.columns.iter().find(|c| c.name == column.name);
                 let is_now = now.columns.iter().any(|c| c.name == column.name);
+                if was.is_none_or(|was| was.takes_null != column.takes_null) {
+                    column.takes_null = None;
+                }
                 let is_same = is_now
                     && was.is_some_and(|was| was.is_same(column))
                     && rules(old, &column.name) == rules(&now, &column.name);
@@ -935,6 +1004,38 @@ impl Migrations {
                 ];
                 let span = tokens[at].span;
                 tokens.splice(at..at, words.map(|token| TokenWithSpan::new(token, span)));
+            }
+        }
+        if is_alter && self.database.is_mysql() {
+            let length = head_length(&tokens);
+            if let Some(at) = condition(&tokens[length.min(tokens.len())..]) {
+                let all = parts(&tokens);
+                if let [first, others @ ..] = &all[..]
+                    && !others.is_empty()
+                {
+                    self.change(path, first, replaces)?;
+                    return others.iter().try_for_each(|part| {
+                        self.change(path, &[&first[..length], part].concat(), replaces)
+                    });
+                }
+                let at = length + at;
+                let is_not = is_word(&tokens[at + 1], "NOT");
+                let end = at + if is_not { 3 } else { 2 };
+                let own = match tokens.get(end).map(|token| &token.token) {
+                    Some(Token::Word(word)) => word.value.to_lowercase(),
+                    _ => String::new(),
+                };
+                let table = find(&self.tables, &name_of(&tokens));
+                let table = table.and_then(|name| self.tables.get(&name));
+                let is_there = table.is_some_and(|table| {
+                    let mut names = table.columns.iter().map(|column| &column.name);
+                    let mut rules = table.constraints.iter().map(|rule| &rule.name);
+                    names.any(|name| *name == own) || rules.any(|name| *name == own)
+                });
+                if is_there == is_not {
+                    return Ok(());
+                }
+                tokens.drain(at..end);
             }
         }
         let statement = match self.database.parse(&tokens) {
@@ -1080,19 +1181,32 @@ impl Migrations {
             constraints: Vec::new(),
             collation: table_collation(&table.table_options.to_string()),
             has_others: table.query.is_some() || table.like.is_some() || table.inherits.is_some(),
+            is_unsure: false,
+            indexes: Vec::new(),
         };
         if self.copy_table(name, &created, table.like.as_ref()) {
             return Ok(());
         }
         self.tables.insert(name.to_owned(), created);
-        table
-            .columns
-            .iter()
-            .try_for_each(|column| self.add_column(path, name, column))?;
-        table
-            .constraints
-            .iter()
+        let (columns, rules) = (table.columns.iter(), table.constraints.iter());
+        // The names of the rules depend on their order.
+        let is_late = self.database == Database::Cockroach;
+        columns.clone().try_for_each(|column| {
+            self.push_column(path, name, column)?;
+            if is_late {
+                Ok(())
+            } else {
+                self.own_rules(path, name, column)
+            }
+        })?;
+        rules
+            .clone()
             .try_for_each(|rule| self.constrain(path, name, rule, None))?;
+        if is_late {
+            columns
+                .clone()
+                .try_for_each(|column| self.own_rules(path, name, column))?;
+        }
         if self.database == Database::Mysql {
             self.count_rules(name, table);
         }
@@ -1140,6 +1254,10 @@ impl Migrations {
         };
         let is_check = |rule: &Constraint| matches!(rule.rule, TableConstraint::Check(_));
         copy.constraints.retain(is_check);
+        if self.database == Database::Mariadb {
+            self.tables.insert(name.to_owned(), copy);
+            return true;
+        }
         // MySQL counts them in the order of their old names.
         // shortcut: a rule with `NOT ENFORCED` counts too. Keep such rules if a copied table has one.
         copy.constraints.sort_by(|a, b| a.name.cmp(&b.name));
@@ -1161,6 +1279,16 @@ impl Migrations {
         table: &str,
         column: &ColumnDef,
     ) -> Result<(), Failure> {
+        self.push_column(path, table, column)?;
+        self.own_rules(path, table, column)
+    }
+
+    fn push_column(
+        &mut self,
+        path: &Arc<Path>,
+        table: &str,
+        column: &ColumnDef,
+    ) -> Result<(), Failure> {
         let database = self.database;
         let options = || column.options.iter().map(|option| &option.option);
         let default = default_of(path, options());
@@ -1171,10 +1299,28 @@ impl Migrations {
             default,
             collation: database.collation(options(), self.table(table)?.collation.as_deref()),
             doubt: None,
+            takes_null: Some(Database::takes_null(&column.data_type, options())),
+            is_key: options().any(|option| matches!(option, ColumnOption::PrimaryKey(_))),
         };
         self.table(table)?.columns.push(added);
+        Ok(())
+    }
+
+    /// The rules after a column.
+    fn own_rules(
+        &mut self,
+        path: &Arc<Path>,
+        table: &str,
+        column: &ColumnDef,
+    ) -> Result<(), Failure> {
+        let is_maria = self.database == Database::Mariadb;
         column.options.iter().try_for_each(|option| {
             let rule = match &option.option {
+                ColumnOption::Check(check) if is_maria => {
+                    let rule = TableConstraint::Check(check.clone());
+                    let name = Ident::new(column_rule(&lower(&column.name)));
+                    return self.constrain(path, table, &rule, Some(&name));
+                }
                 ColumnOption::Check(check) => TableConstraint::Check(check.clone()),
                 ColumnOption::ForeignKey(key) => {
                     let mut key = key.clone();
@@ -1194,6 +1340,20 @@ impl Migrations {
         rule: &TableConstraint,
         name: Option<&Ident>,
     ) -> Result<(), Failure> {
+        if let TableConstraint::PrimaryKey(key) = rule {
+            let named = key.columns.iter().filter_map(|one| match &one.column.expr {
+                Expr::Identifier(name) => Some(lower(name)),
+                _ => None,
+            });
+            let named: Vec<_> = named.collect();
+            let columns = self.table(table)?.columns.iter_mut();
+            columns
+                .filter(|one| named.contains(&one.name))
+                .for_each(|one| {
+                    one.is_key = true;
+                    one.takes_null = Some(false);
+                });
+        }
         let is_kept = match rule {
             TableConstraint::Check(check) => check.enforced != Some(false),
             TableConstraint::ForeignKey(_) => true,
@@ -1261,11 +1421,38 @@ impl Migrations {
                 .filter(|(name, _)| schema(name) == schema(owner))
                 .flat_map(|(_, rules)| rules.iter().map(|rule| rule.name.as_str()))
                 .collect();
+            let is_check = suffix == "check";
+            let own = || self.tables.get(owner).into_iter();
+            let own = || own().flat_map(|table| table.constraints.iter().map(|rule| &rule.name));
+            if self.database == Database::Mariadb && is_check {
+                // The first number that is free in this table.
+                let mut names = (1..).map(|at| format!("constraint_{at}"));
+                let free = names.find(|name| !own().any(|own| own == name));
+                return free.unwrap_or_default();
+            }
+            if let (Database::Cockroach, TableConstraint::Check(check)) = (self.database, rule) {
+                // `check_a_b`, in the order of the text.
+                let mut first = "check".to_owned();
+                let mut used = BTreeSet::new();
+                let _ = visit_expressions(&check.expr, |expr| {
+                    if let Expr::Identifier(name) = expr
+                        && columns.contains(&lower(name))
+                        && used.insert(lower(name))
+                    {
+                        first = format!("{first}_{}", lower(name));
+                    }
+                    ControlFlow::<()>::Continue(())
+                });
+                let numbered = (1..).map(|at| format!("{first}{at}"));
+                let mut names = std::iter::once(first.clone()).chain(numbered);
+                let free = names.find(|name| !own().any(|own| own == name));
+                return free.unwrap_or_default();
+            }
             let parts: Vec<_> = std::iter::once(last(owner))
                 .chain(used.iter().map(String::as_str))
                 .chain([suffix])
                 .collect();
-            if self.database == Database::Mysql {
+            if self.database.is_mysql() {
                 // MySQL counts them.
                 let start = if suffix == "check" { "chk" } else { "ibfk" };
                 let start = format!("{}_{start}_", last(owner));
@@ -1542,12 +1729,17 @@ impl Migrations {
                 column.place = place(path, new.span);
                 column.data_type = plain_type(data_type);
                 column.default = default_of(path, options.iter());
+                let takes_null = Database::takes_null(data_type, options.iter());
+                column.takes_null = Some(takes_null && !column.is_key);
                 column.collation = database.collation(options.iter(), collation.as_deref());
                 column.doubt = None;
+                let own = Ident::new(column_rule(&lower(new)));
+                table.constraints.retain(|rule| rule.name != own.value);
+                let own = (database == Database::Mariadb).then_some(&own);
                 options.iter().try_for_each(|option| match option {
                     ColumnOption::Check(check) => {
                         let rule = TableConstraint::Check(check.clone());
-                        self.constrain(path, &name, &rule, None)
+                        self.constrain(path, &name, &rule, own)
                     }
                     _ => Ok(()),
                 })?;
@@ -1559,6 +1751,8 @@ impl Migrations {
                         column.default = Some((value.clone(), Arc::clone(path)));
                     }
                     AlterColumnOperation::DropDefault => column.default = None,
+                    AlterColumnOperation::SetNotNull => column.takes_null = Some(false),
+                    AlterColumnOperation::DropNotNull => column.takes_null = Some(true),
                     AlterColumnOperation::SetDataType { data_type, .. } => {
                         column.data_type = plain_type(data_type);
                     }
@@ -1572,7 +1766,7 @@ impl Migrations {
                     return Err(Failure::Exists);
                 }
                 if let Some(mut table) = self.tables.remove(&name) {
-                    if database == Database::Mysql {
+                    if database.is_mysql() {
                         // The names that MySQL made follow the table.
                         let start = |table: &str| format!("{}_chk_", last(table));
                         table.constraints.iter_mut().for_each(|rule| {
@@ -1673,6 +1867,12 @@ impl Migrations {
             schema.items.insert(name, item);
         });
         self.tables.into_iter().for_each(|(name, table)| {
+            let has_all = !table.has_others && !table.is_unsure;
+            schema.tables.insert(name.clone(), has_all);
+            let conditions = table.indexes.iter();
+            let conditions = conditions
+                .map(|(_, condition, path)| (name.clone(), condition.clone(), Arc::clone(path)));
+            schema.conditions.extend(conditions);
             if table.has_others {
                 let what = format!("{name}: columns that a query or another table makes");
                 schema.left_out.push((what, table.place));
@@ -1691,6 +1891,7 @@ impl Migrations {
                 );
                 item.compare_with(column.collation);
                 item.doubt = column.doubt;
+                item.takes_null = column.takes_null;
                 let key = format!("{name}.{}", column.name);
                 schema.items.insert(key, item);
             });
@@ -1701,6 +1902,15 @@ impl Migrations {
         });
         schema.left_out.extend(self.left_out);
     }
+}
+
+/// Where `IF EXISTS` or `IF NOT EXISTS` is. MariaDB has it for each change of a table, and the parser
+/// does not know that.
+fn condition(tokens: &[TokenWithSpan]) -> Option<usize> {
+    let is_it = |pair: &[TokenWithSpan]| {
+        is_word(&pair[0], "IF") && (is_word(&pair[1], "EXISTS") || is_word(&pair[1], "NOT"))
+    };
+    tokens.windows(2).position(is_it)
 }
 
 /// The name in a statement such as `ALTER TABLE IF EXISTS ONLY app.users`.

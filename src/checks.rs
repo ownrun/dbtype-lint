@@ -629,7 +629,8 @@ mod tests {
         Ok(())
     }
 
-    /// PostgreSQL 17, MySQL 8.4 and SQLite 3.53 took these values, see `run.sh` in `rules`.
+    /// PostgreSQL 17, MySQL 8.4, SQLite 3.53, MariaDB 13.1 and CockroachDB 25.4 took these values, see
+    /// `run.sh` in `rules`.
     #[test]
     fn sql_rules_are_read_as_the_database_does() -> anyhow::Result<()> {
         let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
@@ -641,6 +642,8 @@ mod tests {
             (Database::Postgres, "postgres"),
             (Database::Mysql, "mysql"),
             (Database::Sqlite, "sqlite"),
+            (Database::Mariadb, "mariadb"),
+            (Database::Cockroach, "cockroach"),
         ] {
             let (rules, answers) = (
                 read(&format!("rules/{name}.txt"))?,

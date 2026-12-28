@@ -1,4 +1,4 @@
-//! What PostgreSQL, MySQL and SQLite read in different ways.
+//! What the databases read in different ways. CockroachDB is close to PostgreSQL, and MariaDB to MySQL.
 
 use sqlparser::ast::{
     BinaryLength, CharacterLength, ColumnOption, DataType, EnumMember, ObjectName, Statement,
@@ -16,10 +16,15 @@ use crate::sql::ValueType;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, clap::ValueEnum)]
 pub enum Database {
+    /// It has the parser of PostgreSQL itself, so YugabyteDB is the same here.
     #[default]
+    #[value(aliases = ["yugabyte", "yugabytedb"])]
     Postgres,
     Mysql,
     Sqlite,
+    Mariadb,
+    #[value(alias = "cockroachdb")]
+    Cockroach,
 }
 
 /// What `=` does not see in two texts.
@@ -32,16 +37,26 @@ pub struct Collation {
 const CUT: &str = "char(n) ignores spaces at the end, use text or varchar";
 
 impl Database {
+    pub fn is_mysql(self) -> bool {
+        matches!(self, Self::Mysql | Self::Mariadb)
+    }
+
+    pub fn is_postgres(self) -> bool {
+        matches!(self, Self::Postgres | Self::Cockroach)
+    }
+
     fn dialect(self) -> &'static dyn Dialect {
         match self {
-            Self::Postgres => &PostgreSqlDialect {},
-            Self::Mysql => &MySqlDialect {},
+            Self::Postgres | Self::Cockroach => &PostgreSqlDialect {},
+            Self::Mysql | Self::Mariadb => &MySqlDialect {},
             Self::Sqlite => &SQLiteDialect {},
         }
     }
 
     pub fn tokens(self, text: &str) -> Result<Vec<TokenWithSpan>, (Location, String)> {
-        Tokenizer::new(self.dialect(), text)
+        // Drizzle writes this between statements. MySQL has no comment that starts with `-->`.
+        let text = text.replace("--> statement-breakpoint", "--  statement-breakpoint");
+        Tokenizer::new(self.dialect(), &text)
             .tokenize_with_location()
             .map_err(|err| (err.location, err.message))
     }
@@ -60,10 +75,33 @@ impl Database {
             .cloned()
             .collect();
         match self {
-            Self::Postgres => without_not_null(&tokens),
-            Self::Mysql => mysql_words(&tokens),
+            Self::Postgres => with_known_not_null(&tokens),
+            Self::Cockroach => cockroach_words(&tokens),
+            Self::Mysql | Self::Mariadb => mysql_words(&tokens),
             Self::Sqlite => sqlite_words(&with_short_types(&tokens)),
         }
+    }
+
+    /// Whether a column can be NULL, from what its table says after its name.
+    /// shortcut: in SQLite, a primary key of another type than INTEGER can be NULL too. Say so when
+    /// somebody has such a column.
+    pub fn takes_null<'a>(
+        data_type: &DataType,
+        mut options: impl Iterator<Item = &'a ColumnOption>,
+    ) -> bool {
+        let is_counted = data_type.to_string().to_lowercase().contains("serial");
+        let refuses = |option: &ColumnOption| match option {
+            ColumnOption::NotNull | ColumnOption::PrimaryKey(_) => true,
+            // `GENERATED ALWAYS AS IDENTITY`
+            ColumnOption::Generated {
+                generation_expr, ..
+            } => generation_expr.is_none(),
+            ColumnOption::DialectSpecific(words) => words
+                .iter()
+                .any(|word| word.to_string().to_lowercase().starts_with("auto")),
+            _ => false,
+        };
+        !is_counted && !options.any(refuses)
     }
 
     /// How the rules of a column compare texts.
@@ -83,15 +121,16 @@ impl Database {
         let name = own.as_deref().or(table);
         match self {
             // It has a type of its own, `citext`.
-            Self::Postgres => Collation::default(),
-            Self::Mysql => Collation {
+            Self::Postgres | Self::Cockroach => Collation::default(),
+            Self::Mysql | Self::Mariadb => Collation {
                 ignores_capitals: !name.is_some_and(|name| {
                     name == "binary" || name.ends_with("_bin") || name.ends_with("_cs")
                 }),
                 // shortcut: without a name it is the one of MySQL 8. Ask for it if somebody has an
                 // older server and does not name it.
-                ignores_last_spaces: name
-                    .is_some_and(|name| name != "binary" && !name.contains("_0900_")),
+                ignores_last_spaces: name.map_or(self == Self::Mariadb, |name| {
+                    name != "binary" && !name.contains("_0900_") && !name.contains("nopad")
+                }),
             },
             Self::Sqlite => Collation {
                 ignores_capitals: name == Some("nocase"),
@@ -104,7 +143,18 @@ impl Database {
     pub fn value_type(self, data_type: &DataType) -> (ValueType, bool) {
         match self {
             Self::Postgres => crate::sql::postgres_type(data_type),
-            Self::Mysql => (mysql_type(data_type), false),
+            Self::Cockroach => match data_type {
+                DataType::Int(_) | DataType::Integer(_) => {
+                    (numbers(i64::MIN.into(), i64::MAX.into()), false)
+                }
+                DataType::String(length) => {
+                    let length = length.and_then(|length| usize::try_from(length).ok());
+                    (texts(Rule::length(0, length)), false)
+                }
+                DataType::Bytes(_) => (ValueType::Known(Values::Bytes(Bytes::any())), false),
+                _ => crate::sql::postgres_type(data_type),
+            },
+            Self::Mysql | Self::Mariadb => (mysql_type(data_type), false),
             Self::Sqlite => (sqlite_type(data_type), false),
         }
     }
@@ -199,7 +249,19 @@ const LINE_ENDS: &str = r"\n\x0B\x0C\r\x{85}\x{2028}\x{2029}";
 ///
 /// shortcut: `^[^\n]+$` refuses `\r\n` and is read as if it did not. Look at the character before `$` if
 /// a rule about `\r` ever matters.
-pub fn mysql_pattern(text: &str, takes_line: bool) -> Option<(String, bool)> {
+pub fn mysql_pattern(text: &str, takes_line: bool, is_maria: bool) -> Option<(String, bool)> {
+    // MariaDB has the patterns of Perl, MySQL those of ICU.
+    // shortcut: before PCRE2 10.43, `\w` has no marks. Look at the version if a rule about them matters.
+    let line_ends = if is_maria { r"\n" } else { LINE_ENDS };
+    let (letters, numbers, small, large) = match is_maria {
+        true => (r"\p{L}", r"\p{N}", r"\p{Ll}", r"\p{Lu}"),
+        false => (
+            r"\p{Alphabetic}",
+            r"\p{Nd}",
+            r"\p{Lowercase}",
+            r"\p{Uppercase}",
+        ),
+    };
     let mut found = String::new();
     let mut has_end = false;
     let mut is_in_set = false;
@@ -210,6 +272,9 @@ pub fn mysql_pattern(text: &str, takes_line: bool) -> Option<(String, bool)> {
             '\\' => match chars.next()? {
                 'd' => found.push_str(r"\p{Nd}"),
                 'D' => found.push_str(r"\P{Nd}"),
+                'w' if is_maria => found.push_str(r"[\p{L}\p{N}\p{Mn}\p{Pc}]"),
+                'W' if is_maria => found.push_str(r"[^\p{L}\p{N}\p{Mn}\p{Pc}]"),
+                'u' if is_maria => return None,
                 c @ ('w' | 'W' | 's' | 'S' | 'n' | 'r' | 't' | 'f' | 'x' | 'u' | 'A' | 'z') => {
                     found.extend(['\\', c]);
                 }
@@ -222,14 +287,14 @@ pub fn mysql_pattern(text: &str, takes_line: bool) -> Option<(String, bool)> {
                 // `[[:alpha:]]`
                 let rest: String = chars.clone().collect();
                 let (name, _) = rest.strip_prefix(':')?.split_once(":]")?;
-                found.push_str(match name {
-                    "alpha" => r"\p{Alphabetic}",
-                    "digit" => r"\p{Nd}",
-                    "alnum" => r"\p{Alphabetic}\p{Nd}",
-                    "lower" => r"\p{Lowercase}",
-                    "upper" => r"\p{Uppercase}",
+                match name {
+                    "alpha" => found.push_str(letters),
+                    "digit" => found.push_str(r"\p{Nd}"),
+                    "alnum" => found.extend([letters, numbers]),
+                    "lower" => found.push_str(small),
+                    "upper" => found.push_str(large),
                     _ => return None,
-                });
+                }
                 chars.nth(name.len() + 2);
             }
             '[' => {
@@ -244,11 +309,14 @@ pub fn mysql_pattern(text: &str, takes_line: bool) -> Option<(String, bool)> {
             // Sets that are put together.
             '-' | '&' if is_in_set && chars.peek() == Some(&c) => return None,
             '&' | '~' if is_in_set => found.extend(['\\', c]),
-            '.' if !is_in_set => found.push_str(&format!("[^{LINE_ENDS}]")),
+            '.' if !is_in_set => found.push_str(&format!("[^{line_ends}]")),
             '$' if !is_in_set => {
                 has_end = true;
                 if takes_line {
-                    found.push_str(&format!(r"(?:\r\n|[{LINE_ENDS}])?"));
+                    found.push_str(&match is_maria {
+                        true => r"\n?".to_owned(),
+                        false => format!(r"(?:\r\n|[{line_ends}])?"),
+                    });
                 }
                 found.push('$');
             }
@@ -286,9 +354,63 @@ fn with(token: &TokenWithSpan, new: Token) -> TokenWithSpan {
     }
 }
 
-/// Without `CONSTRAINT name NOT NULL column` between the columns, which PostgreSQL 18 writes. It
-/// says nothing about values.
-fn without_not_null(tokens: &[TokenWithSpan]) -> Vec<TokenWithSpan> {
+/// CockroachDB shows a table with `'new':::STRING`, `FAMILY "primary" (id)` and `INDEX name (id ASC)`,
+/// which say nothing about the values.
+fn cockroach_words(tokens: &[TokenWithSpan]) -> Vec<TokenWithSpan> {
+    let mut kept: Vec<TokenWithSpan> = Vec::new();
+    let mut at = 0;
+    let is = |at: usize, wanted: &Token| tokens.get(at).is_some_and(|one| one.token == *wanted);
+    // The place behind the bracket that closes the one here.
+    let behind = |at: usize| {
+        let mut depth = 0;
+        let end = tokens.iter().skip(at).position(|one| {
+            match one.token {
+                Token::LParen => depth += 1,
+                Token::RParen => depth -= 1,
+                _ => {}
+            }
+            depth == 0
+        });
+        end.map_or(tokens.len(), |end| at + end + 1)
+    };
+    while at < tokens.len() {
+        if is(at, &Token::DoubleColon) && is(at + 1, &Token::Colon) {
+            at += 3;
+            if is(at, &Token::LParen) {
+                at = behind(at);
+            }
+            if is(at, &Token::LBracket) {
+                at += 2;
+            }
+            continue;
+        }
+        let word = |at: usize, text: &str| tokens.get(at).is_some_and(|one| is_word(one, text));
+        if word(at, "NOT") && word(at + 1, "VISIBLE") {
+            at += 2;
+            continue;
+        }
+        let first = at + 1 + usize::from(word(at + 1, "UNIQUE") || word(at + 1, "INVERTED"));
+        if is(at, &Token::Comma) && (word(first, "INDEX") || word(first, "FAMILY")) {
+            // Up to the next part of the table.
+            at = first;
+            while at < tokens.len() && !is(at, &Token::Comma) && !is(at, &Token::RParen) {
+                at = if is(at, &Token::LParen) {
+                    behind(at)
+                } else {
+                    at + 1
+                };
+            }
+            continue;
+        }
+        kept.push(tokens[at].clone());
+        at += 1;
+    }
+    kept
+}
+
+/// PostgreSQL 18 writes `CONSTRAINT name NOT NULL column` between the columns, which the parser does
+/// not know. A primary key says the same about NULL, and nothing about other values.
+fn with_known_not_null(tokens: &[TokenWithSpan]) -> Vec<TokenWithSpan> {
     let mut kept: Vec<TokenWithSpan> = Vec::new();
     let mut at = 0;
     while at < tokens.len() {
@@ -308,6 +430,16 @@ fn without_not_null(tokens: &[TokenWithSpan]) -> Vec<TokenWithSpan> {
                 Some(Token::Comma | Token::RParen)
             );
         if is_rule {
+            let span = rest[0].span;
+            let word = |token: Token| TokenWithSpan { token, span };
+            kept.extend([
+                rest[0].clone(),
+                word(Token::make_keyword("PRIMARY")),
+                word(Token::make_keyword("KEY")),
+                word(Token::LParen),
+                rest[named + 3].clone(),
+                word(Token::RParen),
+            ]);
             at += named + 4;
         } else {
             kept.push(rest[0].clone());
@@ -345,8 +477,13 @@ fn mysql_words(tokens: &[TokenWithSpan]) -> Vec<TokenWithSpan> {
     let mut at = 0;
     while let Some(token) = tokens.get(at) {
         depth += opened(token);
-        // `PARTITION BY` after the columns.
-        if is_create && depth == 0 && keyword(token) == Some(Keyword::PARTITION) {
+        // `PARTITION BY` after the columns, and `WITH SYSTEM VERSIONING` of MariaDB.
+        let is_system = tokens
+            .get(at + 1)
+            .is_some_and(|next| is_word(next, "SYSTEM"));
+        let is_end =
+            keyword(token) == Some(Keyword::PARTITION) || (is_word(token, "WITH") && is_system);
+        if is_create && depth == 0 && is_end {
             break;
         }
         let before = kept.last().and_then(keyword);
@@ -391,6 +528,12 @@ fn mysql_words(tokens: &[TokenWithSpan]) -> Vec<TokenWithSpan> {
             Some(Keyword::KEY) => Some("INDEX"),
             _ => None,
         };
+        // MariaDB has this word for a computed column too.
+        if is_word(token, "PERSISTENT") && at > 0 && tokens[at - 1].token == Token::RParen {
+            kept.push(with(token, Token::make_keyword("STORED")));
+            at += 1;
+            continue;
+        }
         if let Some(word) = other.filter(|_| is_alter && before == Some(Keyword::DROP)) {
             kept.push(with(token, Token::make_keyword(word)));
             at += 1;

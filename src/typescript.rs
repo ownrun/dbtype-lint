@@ -15,6 +15,7 @@ use crate::code::{File, Language, Literal, Source, children, unescaped, values_o
 use crate::report::{Finding, Place, Unreadable};
 use crate::rule::Rule;
 use crate::rust::{Column, Definition, Holds, Reading, RustType};
+use crate::stored::{Basic, Native};
 use crate::typescript_checks::{Body, Returns, find};
 
 type FilePath = Arc<Path>;
@@ -254,12 +255,23 @@ impl<'a> TypeScript<'a> {
             let explicit = decorators(field)
                 .iter()
                 .find_map(|node| option_of(file, *node, "name"));
+            let own_decorators = decorators(field);
+            let decorators = own_decorators.iter().map(|node| file.text(*node));
+            let decorators: String = decorators.flat_map(str::split_whitespace).collect();
+            let is_optional = children_text(file, field, name).starts_with('?');
             let column = Column {
                 field: format!("{owner}.{own}"),
                 is_explicit: explicit.is_some(),
                 name: explicit.unwrap_or(own),
                 place: file.place(name),
                 holds: Holds::Plain,
+                native: Native {
+                    takes_null: (is_optional || decorators.contains("nullable:true"))
+                        .then_some(true),
+                    basic: None,
+                    // `@Column(() => Name)` has several columns.
+                    is_column: decorators.contains("@Column(") && !decorators.contains("=>"),
+                },
             };
             columns.push((column, shape));
         }
@@ -753,6 +765,17 @@ impl<'a> TypeScript<'a> {
             let mut columns = Vec::new();
             for (column, shape) in &row.columns {
                 let mut column = column.clone();
+                let native = &mut column.native;
+                if native.takes_null.is_none() {
+                    native.takes_null = self.takes_null(shape, &column.place.path, 0);
+                }
+                if native.basic.is_none() {
+                    native.basic = match shape {
+                        Shape::Plain(values) if !native.is_column => Some(Basic::of(values)),
+                        Shape::Bool => Some(Basic::Bool),
+                        _ => None,
+                    };
+                }
                 column.holds = self.holds(shape, &column, &wrappers, &mut found);
                 columns.push(column);
             }
@@ -770,6 +793,26 @@ impl<'a> TypeScript<'a> {
             ));
         }
         (found, self.findings)
+    }
+
+    /// Whether null is one of the values. Nothing if a part of the type is not known.
+    fn takes_null(&self, shape: &Shape, path: &FilePath, depth: u8) -> Option<bool> {
+        match shape {
+            Shape::Nothing => Some(true),
+            Shape::Union(parts) => {
+                let mut all = parts.iter().map(|part| self.takes_null(part, path, depth));
+                if all.clone().any(|one| one == Some(true)) {
+                    return Some(true);
+                }
+                all.all(|one| one == Some(false)).then_some(false)
+            }
+            Shape::Name(name) if depth < 20 => match Self::one(&self.types, name, path) {
+                Some((path, shape)) => self.takes_null(shape, path, depth + 1),
+                None => Self::one(&self.enums, name, path).map(|_| false),
+            },
+            Shape::Literal(_) | Shape::Plain(_) | Shape::Bool | Shape::Template(_) => Some(false),
+            _ => None,
+        }
     }
 
     /// `type Order = z.infer<typeof orderSchema>`, with a `z.object` in the constant.
@@ -812,6 +855,7 @@ impl<'a> TypeScript<'a> {
                 is_explicit: false,
                 place: file.place(own),
                 holds: Holds::Plain,
+                native: Native::default(),
             };
             column.holds = self.object_field(file, value, &column, types);
             columns.push(column);
@@ -1256,6 +1300,7 @@ fn drizzle_table(file: File<'_>, name: Node<'_>, value: Node<'_>) -> Option<Row>
             name: explicit.unwrap_or(name),
             place: file.place(own),
             holds: Holds::Plain,
+            native: drizzle_native(file, function, value),
         };
         Some((column, shape))
     });
@@ -1265,6 +1310,75 @@ fn drizzle_table(file: File<'_>, name: Node<'_>, value: Node<'_>) -> Option<Row>
         table: Some(table),
         columns: columns.collect(),
     })
+}
+
+/// What comes after a part of a node.
+fn children_text<'t>(file: File<'t>, node: Node<'_>, after: Node<'_>) -> &'t str {
+    let start = after.end_byte() - node.start_byte();
+    file.text(node)
+        .get(start..)
+        .unwrap_or_default()
+        .trim_start()
+}
+
+/// Drizzle has these for columns whose values the linter does not compare.
+const BUILDERS: &[&str] = &[
+    "text",
+    "varchar",
+    "char",
+    "integer",
+    "int",
+    "bigint",
+    "timestamp",
+    "datetime",
+    "date",
+    "time",
+    "json",
+    "jsonb",
+    "uuid",
+    "real",
+    "numeric",
+    "decimal",
+    "float",
+    "double",
+    "doublePrecision",
+    "blob",
+    "mysqlEnum",
+];
+
+/// Drizzle columns can be null without `notNull()`.
+fn drizzle_native(file: File<'_>, table: Node<'_>, node: Node<'_>) -> Native {
+    let text: String = file.text(node).split_whitespace().collect();
+    let name = text.split(['(', '.']).next().unwrap_or_default();
+    let whole = |bits: u32| {
+        let half = 1_i128 << (bits - 1);
+        Some(Basic::Whole(Amounts::new([(-half, half - 1)])))
+    };
+    let (is_mysql, is_unsigned) = (
+        file.text(table) == "mysqlTable",
+        text.contains("unsigned:true"),
+    );
+    let basic = match name {
+        "text" | "varchar" | "char" if !text.contains("mode:") => Some(Basic::Text),
+        "boolean" => Some(Basic::Bool),
+        _ if is_unsigned || text.contains("mode:") => None,
+        "integer" | "int" | "serial" if !is_mysql || name == "int" => whole(32),
+        "smallint" | "smallserial" => whole(16),
+        "tinyint" => whole(8),
+        "mediumint" => whole(24),
+        "bigint" | "bigserial" => whole(64),
+        _ => None,
+    };
+    // A function of the project can choose the name of the column itself.
+    let is_known = basic.is_some() || BUILDERS.contains(&name);
+    let is_filled = ["notNull()", "primaryKey(", "serial("]
+        .iter()
+        .any(|part| text.contains(part));
+    Native {
+        takes_null: is_known.then_some(!is_filled),
+        basic,
+        is_column: is_known,
+    }
 }
 
 /// The name of a column and its type.

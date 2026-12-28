@@ -32,7 +32,7 @@ CREATE TABLE drizzle_rows (
     size text NOT NULL CHECK (size IN ('a', 'b'))
 );
 CREATE TYPE prisma_size AS ENUM ('S', 'M');
-CREATE TABLE "PrismaThing" (
+CREATE TABLE "PrismaThing" (id integer NOT NULL,
     state text NOT NULL CHECK (state IN ('a', 'b')),
     "kindName" text NOT NULL CHECK ("kindName" IN ('a', 'b')),
     size prisma_size NOT NULL,

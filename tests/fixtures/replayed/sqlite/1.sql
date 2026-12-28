@@ -12,3 +12,4 @@ CREATE TABLE users (
 CREATE TABLE plain (kind TEXT CHECK (kind GLOB '[a-z]*'));
 CREATE INDEX users_role ON users (role) WHERE role = 'admin';
 CREATE VIEW admins AS SELECT * FROM users WHERE role = 'admin';
+CREATE TABLE empty_ones (id INTEGER PRIMARY KEY, a TEXT, b TEXT NOT NULL, c TEXT NOT NULL);

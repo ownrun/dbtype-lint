@@ -5,9 +5,11 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::Values;
+use crate::amount::Amounts;
 use crate::report::Place;
 use crate::rule::Rule;
 use crate::rust::{Column, Definition, Holds, Reading, RustType};
+use crate::stored::{Basic, Native};
 
 #[derive(Debug, Default)]
 pub struct Prisma {
@@ -66,6 +68,7 @@ impl Prisma {
                     name: explicit.unwrap_or_else(|| own.to_owned()),
                     place: line.place(own),
                     holds: Holds::Plain,
+                    native: native(ty),
                 };
                 Some((column, ty.to_owned()))
             });
@@ -117,6 +120,24 @@ impl Prisma {
             .collect();
         let enums = self.enums.into_iter().map(|(_, ty)| ty);
         enums.chain(rows).collect()
+    }
+}
+
+fn native(ty: &str) -> Native {
+    let inner = ty.trim_end_matches('?');
+    let whole = |half: i128| Some(Basic::Whole(Amounts::new([(-half, half - 1)])));
+    Native {
+        takes_null: (!ty.ends_with("[]") && !ty.starts_with("Unsupported"))
+            .then_some(inner.len() < ty.len()),
+        basic: match inner {
+            "String" => Some(Basic::Text),
+            "Int" => whole(1 << 31),
+            "BigInt" => whole(1 << 63),
+            "Boolean" => Some(Basic::Bool),
+            "Bytes" => Some(Basic::Bytes),
+            _ => None,
+        },
+        is_column: true,
     }
 }
 

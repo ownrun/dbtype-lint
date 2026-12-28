@@ -44,6 +44,11 @@ struct Arguments {
     #[arg(long)]
     known: Option<PathBuf>,
 
+    /// An earlier version in git, such as `origin/main`. Print whether the migration or the new code
+    /// has to come first, and find changes where both orders fail.
+    #[arg(long)]
+    since: Option<String>,
+
     /// Also print the pairs that match.
     #[arg(long)]
     verbose: bool,
@@ -65,6 +70,7 @@ fn main() -> anyhow::Result<ExitCode> {
         language,
         code,
         arguments.known.as_deref(),
+        arguments.since.as_deref(),
     )?;
     let printer = Printer::new(report.sources, std::io::stdout().is_terminal());
     if arguments.verbose {
@@ -85,6 +91,8 @@ fn main() -> anyhow::Result<ExitCode> {
     report.left_out.iter().for_each(|(what, place)| {
         println!("left out: {what} ({}:{})", place.path.display(), place.line);
     });
+    let order = report.order.iter();
+    order.for_each(|line| println!("order: {line}"));
     report
         .findings
         .iter()

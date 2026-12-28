@@ -1,0 +1,13 @@
+differ: orders.amount holds numbers that do not fit into orders.amount
+differ: orders.id holds numbers that do not fit into Order.id
+differ: orders.note can be NULL, and orders.note cannot
+differ: orders.owner_id holds numbers that do not fit into Order.ownerId
+differ: users.id holds numbers that do not fit into User.id
+differ: the table orders has no column for orders.gone
+differ: the table users has no column for User.mail
+differ: the table users has no column for User.phone
+differ: ON DELETE SET NULL can never empty orders.owner_id
+differ: orders.status can never hold `payed`
+differ: orders.status can never hold `lost_too`
+differ: orders.status can never hold `open`
+differ: orders.status can never hold `lost`

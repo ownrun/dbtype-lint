@@ -615,6 +615,10 @@ type Position = (Vec<Option<Progress>>, Option<String>);
 /// Reads both rules side by side, one character at a time, and keeps each different state once.
 /// Characters that no set tells apart lead to the same state, so one of them stands for all.
 fn shortest(a: &Rule, b: &Rule, wanted: impl Fn(bool, bool) -> bool) -> Option<String> {
+    // Without this, a limit of a million characters takes minutes.
+    if a == b {
+        return None;
+    }
     let cases: Vec<&Case> = a.0.iter().chain(&b.0).collect();
     let words: BTreeSet<&String> = cases.iter().flat_map(|case| case.words()).collect();
     let letters = words
@@ -696,6 +700,9 @@ pub fn first_difference(a: &Rule, b: &Rule) -> Option<String> {
 
 /// The shortest text that the first rule accepts and the second does not.
 pub fn beyond(a: &Rule, b: &Rule) -> Option<String> {
+    if *b == Rule::any() {
+        return None;
+    }
     shortest(a, b, |a, b| a && !b)
 }
 
