@@ -346,8 +346,7 @@ impl Schema {
                         self.database
                             .collation(options.clone(), collation.as_deref()),
                     );
-                    item.takes_null =
-                        Some(Database::takes_null(&column.data_type, options.clone()));
+                    item.takes_null = Database::takes_null(&column.data_type, options.clone());
                     item.is_reference = options
                         .clone()
                         .any(|option| matches!(option, ColumnOption::ForeignKey(_)));

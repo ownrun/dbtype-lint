@@ -1,3 +1,5 @@
+differ: boxes.kind and Base$Kind by name accept different values
+differ: boxes.amount holds numbers that do not fit into Base.amount
 differ: orders.amount holds numbers that do not fit into Order.amount
 differ: orders.shipped_at can be NULL, and Order.shippedAt cannot
 differ: the table orders has no column for Order.gone

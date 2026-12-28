@@ -228,10 +228,10 @@ not checked: cannot compare public.people.plan: the type of its field is unclear
    |           ^^^^ the linter does not know the type of this field
 
 not checked: cannot compare public.people.zip: cannot read the rule of Slug
-  --> java/shop/UserAccount.java:34:8
+  --> java/shop/UserAccount.java:36:13
    |
-34 | record Slug(String value) {
-   |        ^^^^ the linter does not read what a class in Java or Kotlin checks
+36 |         if (value.length() != 5) throw new IllegalArgumentException();
+   |             ^^^^^^^^^^^^^^ this counts an emoji twice, SQL counts characters
   --> schema.sql:32:5
    |
 32 |     zip text NOT NULL CHECK (length(zip) = 5),
@@ -240,5 +240,6 @@ not checked: cannot compare public.people.zip: cannot read the rule of Slug
    |
 31 |     Optional<Slug> zip;
    |                    ^^^ Person.zip holds Slug
+  = both accept the same ASCII texts
 
 2 match, 0 partly, 6 differ, 1 missing, 13 unnamed, 5 not checked, 0 left out

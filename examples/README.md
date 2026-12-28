@@ -84,7 +84,8 @@ The next projects are compared at one commit, and the last column counts what di
 - `size of a number`: the column holds larger numbers than the field.
 - `SET NULL`: the foreign key empties a column that is `NOT NULL`.
 
-A difference is no proof of a bug: the other code of the project can prevent it.
+A difference is no proof of a bug: the other code of the project can prevent it. For example, `canceled` in
+Fleet is only sent and never stored, and Formbricks lets nobody choose `members` for an exemption.
 
 | Project | Language | Database | Match | Differ | What differs |
 | --- | --- | --- | --- | --- | --- |
@@ -95,7 +96,7 @@ A difference is no proof of a bug: the other code of the project can prevent it.
 | [documenso](https://github.com/documenso/documenso), signing of documents | TypeScript | PostgreSQL | 31 | 0 |  |
 | [alf.io](https://github.com/alfio-event/alf.io), ticket sales | Java | PostgreSQL | 7 | 3 | 3 values |
 | [hoppscotch](https://github.com/hoppscotch/hoppscotch), an API client | TypeScript | PostgreSQL | 7 | 0 |  |
-| [fleet](https://github.com/fleetdm/fleet), device management | Go | MySQL | 5 | 39 | 37 NULL, 2 values |
+| [fleet](https://github.com/fleetdm/fleet), device management | Go | MySQL | 5 | 37 | 35 NULL, 2 values |
 | [ente](https://github.com/ente-io/ente), photos with encryption | Go | PostgreSQL | 5 | 8 | 3 values, 5 value in SQL |
 | [lakekeeper](https://github.com/lakekeeper/lakekeeper), an Iceberg catalog | Rust | PostgreSQL | 5 | 0 |  |
 | [concourse](https://github.com/concourse/concourse), a build server | Go | PostgreSQL | 4 | 0 |  |
@@ -106,7 +107,7 @@ A difference is no proof of a bug: the other code of the project can prevent it.
 | [supabase-auth](https://github.com/supabase/auth), the login server of Supabase | Go | PostgreSQL | 1 | 29 | 28 NULL, 1 size of a number |
 | [kaka-api](https://github.com/navikt/kaka-api), quality reviews | Kotlin | PostgreSQL | 0 | 66 | 66 NULL |
 | [harness](https://github.com/harness/harness), code hosting | Go | PostgreSQL | 0 | 27 | 25 NULL, 2 `SET NULL` |
-| [thingsboard](https://github.com/thingsboard/thingsboard), an IoT platform | Java | PostgreSQL | 0 | 15 | 15 NULL |
+| [thingsboard](https://github.com/thingsboard/thingsboard), an IoT platform | Java | PostgreSQL | 0 | 23 | 23 NULL |
 | [dolphinscheduler](https://github.com/apache/dolphinscheduler), a workflow scheduler | Java | PostgreSQL, MySQL | 0 | 9 | 9 size of a number |
 | [zed](https://github.com/zed-industries/zed), the server of a code editor | Rust | PostgreSQL | 0 | 7 | 7 NULL |
 | [authelia](https://github.com/authelia/authelia), a login server | Go | SQLite, MySQL | 0 | 6 | 6 NULL |

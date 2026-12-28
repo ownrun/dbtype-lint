@@ -83,13 +83,14 @@ impl Database {
         }
     }
 
-    /// Whether a column can be NULL, from what its table says after its name.
+    /// Whether a column can be NULL, from what its table says after its name. A column that the
+    /// database computes depends on others.
     /// shortcut: in SQLite, a primary key of another type than INTEGER can be NULL too. Say so when
     /// somebody has such a column.
     pub fn takes_null<'a>(
         data_type: &DataType,
-        mut options: impl Iterator<Item = &'a ColumnOption>,
-    ) -> bool {
+        options: impl Iterator<Item = &'a ColumnOption> + Clone,
+    ) -> Option<bool> {
         let is_counted = data_type.to_string().to_lowercase().contains("serial");
         let refuses = |option: &ColumnOption| match option {
             ColumnOption::NotNull | ColumnOption::PrimaryKey(_) => true,
@@ -102,7 +103,11 @@ impl Database {
                 .any(|word| word.to_string().to_lowercase().starts_with("auto")),
             _ => false,
         };
-        !is_counted && !options.any(refuses)
+        let is_computed = |option: &ColumnOption| matches!(option, ColumnOption::Generated { generation_expr, .. } if generation_expr.is_some());
+        match is_counted || options.clone().any(refuses) {
+            true => Some(false),
+            false => (!options.clone().any(is_computed)).then_some(true),
+        }
     }
 
     /// How the rules of a column compare texts.

@@ -60,7 +60,7 @@ The exit code is 1 if there is a finding. Add `--verbose` to see the pairs that 
 After `actions/checkout`, on a runner with Rust, such as `ubuntu-latest`:
 
 ```yaml
-- uses: ownrun/dbtype-lint@v0.8.3
+- uses: ownrun/dbtype-lint@v0.8.4
   with:
     sql: db/types.sql
     rust: shop
@@ -211,7 +211,8 @@ These checks need no rule and no type with a name. They are about fields that ma
 - **NULL** is only checked where reading it fails or breaks the type: structs with `FromRow`, `Queryable`
   or `DeriveEntityModel`, Go fields with a `db` tag, TypeScript types, and
   primitive fields of JPA entities, such as `int` in Java and `Int` in Kotlin. A column with a default does
-  not count, and neither does one that the code reads with `COALESCE` or `IFNULL`.
+  not count, and neither does one that the code reads with `COALESCE` or `IFNULL`, or that the database
+  computes.
 - **A missing column** is only reported if the code names the table, as Diesel, SeaORM, GORM, Bun, Drizzle,
   Prisma, TypeORM, JPA and Exposed do, and if every migration of the table could be followed.
 - **Values in SQL** are looked for in the texts of the code, in partial indexes, and in rules over several
@@ -343,8 +344,11 @@ Both are read with `--java` and with `--kotlin`. The option only decides the nam
 - **Jakarta Validation:** `@Size`, `@NotBlank`, `@NotEmpty`, `@Pattern`, `@Min`, `@Max`, `@Positive` and
   `@Negative` on a field of an entity. In a Kotlin constructor, only `@field:Size` checks the field.
 - **SQL in code:** also `@Query` with `nativeQuery = true`. JPQL is skipped.
-- **Not read:** checks in the code of a class, such as `require(...)` in a `value class`, entities with
-  annotations on their methods, fields from a base class, and Room.
+- **Classes with one value:** the checks in the constructor, such as `require(value.length <= 20)` in Kotlin or
+  `if (value.isBlank()) throw ...` in a Java record. The linter reads lengths, numbers, patterns, `isBlank` and
+  the like. A class is `not checked` if its constructor is private or changes the value.
+- **Base classes:** an entity has the fields of its `@MappedSuperclass` too.
+- **Not read:** entities with annotations on their methods, `@AttributeOverride`, and Room.
 
 `len(s)` in Go counts bytes, and lengths in TypeScript, Java and Kotlin count an emoji twice. SQL counts
 characters. Such a check is `partly` read, unless the texts can only be ASCII.

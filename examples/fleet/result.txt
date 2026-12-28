@@ -18,7 +18,6 @@ differ: windows_zero_touch_hosts.status and WindowsZeroTouchStatus accept differ
 differ: abm_tokens.server_uuid can be NULL, and ABMToken.ServerUUID cannot
 differ: apple_software_update_assets.expiration_date can be NULL, and AppleSoftwareUpdateAsset.ExpirationDate cannot
 differ: apple_software_update_assets.posting_date can be NULL, and AppleSoftwareUpdateAsset.PostingDate cannot
-differ: calendar_events.uuid can be NULL, and CalendarEvent.UUID cannot
 differ: carve_metadata.name can be NULL, and CarveMetadata.Name cannot
 differ: cron_stats.errors can be NULL, and CronStats.Errors cannot
 differ: cve_meta.description can be NULL, and CVEMeta.Description cannot
@@ -38,7 +37,6 @@ differ: host_users.user_type can be NULL, and HostUser.Type cannot
 differ: hosts.detail_updated_at can be NULL, and Host.DetailUpdatedAt cannot
 differ: invites.name can be NULL, and Invite.Name cannot
 differ: jobs.error can be NULL, and Job.Error cannot
-differ: mdm_apple_declarations.token can be NULL, and MDMAppleDeclaration.Token cannot
 differ: mdm_apple_declarations.uploaded_at can be NULL, and MDMAppleDeclaration.UploadedAt cannot
 differ: mdm_apple_enrollment_profiles.token can be NULL, and MDMAppleEnrollmentProfile.Token cannot
 differ: nano_users.user_long_name can be NULL, and NanoUser.UserLongName cannot
@@ -53,4 +51,4 @@ differ: software_installers.pre_install_query can be NULL, and SoftwareInstaller
 differ: vpp_apps.country_code can be NULL, and VPPApp.CountryCode cannot
 differ: vpp_apps.title_id can be NULL, and VPPApp.TitleID cannot
 not checked: cannot compare host_mdm.personal_enrollment_type: the type of its field is unclear
-5 match, 0 partly, 39 differ, 0 missing, 655 unnamed, 1 not checked, 7 left out
+5 match, 0 partly, 37 differ, 0 missing, 655 unnamed, 1 not checked, 7 left out
