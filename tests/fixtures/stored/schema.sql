@@ -12,10 +12,16 @@ CREATE TABLE orders (
     filled text CHECK (filled IS NOT NULL),
     CHECK (status <> 'payed' OR shipped_at IS NULL)
 );
-CREATE TABLE parcels (
+CREATE TABLE ${schema}.parcels (
+    size bigint NOT NULL,
     id bigint PRIMARY KEY,
     note text,
     weight bigint NOT NULL
+);
+CREATE TABLE lines (
+    order_id bigint NOT NULL,
+    parcel_id bigint,
+    FOREIGN KEY (order_id, parcel_id) REFERENCES parcels (order_id, id) ON DELETE SET NULL (parcel_id)
 );
 CREATE INDEX lost_orders ON orders (id) WHERE (status = ANY (ARRAY['new'::text, 'lost_too'::text]));
 CREATE INDEX open_orders ON orders (id) WHERE status = 'open';

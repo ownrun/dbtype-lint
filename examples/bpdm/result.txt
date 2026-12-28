@@ -1,0 +1,4 @@
+match: address_relations.type and AddressRelationType by name
+match: site_relations.type and SiteRelationType by name
+left out: logistic_addresses: a rule over alt_latitude, alt_longitude, alt_altitude, alt_admin_area_l1_region, alt_postcode, alt_city, alt_delivery_service_type, alt_delivery_service_number, alt_delivery_service_qualifier, alt_country_id (code/bpdm-pool/src/main/resources/db/migration/V7_6_0_2__reference_address_countries.sql:43)
+2 match, 0 partly, 0 differ, 0 missing, 103 unnamed, 0 not checked, 1 left out

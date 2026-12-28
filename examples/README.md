@@ -23,6 +23,8 @@ linter prints, and a test keeps it up to date.
 | [demo-sqlite](demo-sqlite) | SQLite: `GLOB`, and a migration that builds a table again |
 | [demo-go](demo-go) | Go: constants, `iota`, struct tags and a constructor with a check |
 | [demo-typescript](demo-typescript) | TypeScript: a list with `as const`, a union in an interface and a zod schema |
+| [demo-java](demo-java) | Java: `@Enumerated` with and without `EnumType.STRING`, `@Pattern`, and `int` for NULL |
+| [demo-kotlin](demo-kotlin) | Kotlin: an enum with texts, a table of Exposed, and a value in a query |
 | [demo-links](demo-links) | A struct that holds plain texts, so `known.txt` names the types. |
 
 ## Public projects
@@ -30,7 +32,8 @@ linter prints, and a test keeps it up to date.
 The other folders are for public projects. Their `run.sh` first downloads the code at a fixed commit
 to the folder `code`, only the parts that the linter reads, and never runs it. It needs Git 2.49.
 
-`result.txt` has the result without the lines of code, and CI checks that it stays the same. A change
+`result.txt` has the result without the lines of code and without the `unnamed` columns, and CI checks that
+it stays the same. A change
 in the linter that breaks real code shows up here.
 
 ### Bugs that the projects fixed
@@ -55,6 +58,31 @@ a value that the database refused.
 
 Both differences here are harmless. They show what the linter finds, and are no bug reports.
 
+### Whole projects
+
+The rest shows the linter on more languages and databases. None of these results is a bug report. `unnamed`
+columns, which have no type of their own, are only counted in the last line of a result.
+
+| Project | Language | Database | Match | Differ | Note |
+| --- | --- | --- | --- | --- | --- |
+| [coder](https://github.com/coder/coder), development environments | Go | PostgreSQL | 106 | 5 | Go still has the deprecated scope `all`, and only SQL has `window` |
+| [hatchet](https://github.com/hatchet-dev/hatchet), a task queue | Go | PostgreSQL | 72 | 0 | Go has no type for 28 SQL types in the folders that are read |
+| [paperclip](https://github.com/paperclipai/paperclip), agents for companies | TypeScript | PostgreSQL | 81 | 0 | 81 lists of values match, and nothing differs |
+| [dependency-track](https://github.com/DependencyTrack/dependency-track), a check of software components | Java | PostgreSQL | 8 | 1 | Only SQL has `UNASSIGNED`, which the severity of a policy cannot be |
+| [hiero-mirror-node](https://github.com/hiero-ledger/hiero-mirror-node), an archive of a public ledger | Java | PostgreSQL | 8 | 0 | `known.txt` names four types, such as `token_type = TokenTypeEnum` |
+| [kestra](https://github.com/kestra-io/kestra), a workflow engine | Java | PostgreSQL, MySQL | 2 | 0 | The states match in both. `log_level` is an enum of SLF4J |
+| [memos](https://github.com/usememos/memos), notes | Go | SQLite, MySQL | 6 | 0 |  |
+| [midday](https://github.com/midday-ai/midday), tools for freelancers | TypeScript | PostgreSQL | 4 | 0 |  |
+| [vibe-kanban](https://github.com/BloopAI/vibe-kanban), a board for coding agents | Rust | SQLite, PostgreSQL | 3 | 0 | The types for PostgreSQL are in the crate `api-types`, which is not read |
+| [bpdm](https://github.com/eclipse-tractusx/bpdm), business partner data | Kotlin | PostgreSQL | 2 | 0 |  |
+
+These have no rule to compare with a type. They show that the linter can follow their tables and reports
+nothing wrong: [cap](https://github.com/CapSoftware/Cap), [codex](https://github.com/openai/codex),
+[homarr](https://github.com/homarr-labs/homarr), [komga](https://github.com/gotson/komga),
+[openfga](https://github.com/openfga/openfga), [openstatus](https://github.com/openstatusHQ/openstatus),
+[pocket-id](https://github.com/pocket-id/pocket-id), [screenpipe](https://github.com/screenpipe/screenpipe),
+[tabby](https://github.com/TabbyML/tabby), [trino-gateway](https://github.com/trinodb/trino-gateway).
+
 ### Add a project
 
 It has to be public, and its tables or its migrations have to be SQL files. Do not add a bug that the
@@ -62,4 +90,4 @@ project does not know of yet: tell the project first. Add a folder with:
 
 - `run.sh`: download the code at a fixed commit, and run the linter.
 - `known.txt`, if it needs one: the file for `--known`.
-- `result.txt`: the lines of the output that CI compares. Add the folder to `ci.yml` too.
+- `result.txt`: the lines of the output that CI compares.

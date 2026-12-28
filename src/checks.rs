@@ -1,4 +1,4 @@
-//! What a function lets through that checks a value, in Go and TypeScript.
+//! What a function lets through that checks a value, in other languages than Rust.
 
 use std::cell::Cell;
 use std::collections::BTreeSet;
@@ -144,6 +144,47 @@ impl Test {
             return None;
         }
         Self::matching(&hir)
+    }
+
+    /// A pattern of Java that has to fit the whole text.
+    pub fn java_pattern(text: &str) -> Option<Self> {
+        // `[^...]` without the end, as Java has them.
+        const SPACE: &str = r"\t\n\x0B\f\r ";
+        const LINE_ENDS: &str = r"\n\r\x{85}\x{2028}\x{2029}";
+        let mut found = String::from("^(?:");
+        let mut is_in_set = false;
+        let mut chars = text.chars().peekable();
+        while let Some(c) = chars.next() {
+            let next = chars.peek().copied();
+            match c {
+                '\\' => match chars.next()? {
+                    's' if is_in_set => found.push_str(SPACE),
+                    's' => found.push_str(&format!("[{SPACE}]")),
+                    'S' if !is_in_set => found.push_str(&format!("[^{SPACE}]")),
+                    c if "dDwWnrtf".contains(c) || c.is_ascii_punctuation() => {
+                        found.extend(['\\', c]);
+                    }
+                    _ => return None,
+                },
+                // `[a[b]]` and `[a&&b]` are more than a list.
+                '[' if is_in_set => return None,
+                '&' if is_in_set && next == Some('&') => return None,
+                '[' | ']' => {
+                    is_in_set = c == '[';
+                    found.push(c);
+                }
+                '.' if !is_in_set => found.push_str(&format!("[^{LINE_ENDS}]")),
+                // `a++` never gives back what it took.
+                '*' | '+' | '?' | '}' if !is_in_set && next == Some('+') => return None,
+                '(' if !is_in_set && next == Some('?') => {
+                    chars.next();
+                    chars.next_if_eq(&':')?;
+                    found.push_str("(?:");
+                }
+                c => found.push(c),
+            }
+        }
+        Self::js_pattern(&(found + ")$"), "u")
     }
 
     /// The values with this answer, or more if a part cannot be read.
@@ -563,7 +604,7 @@ mod tests {
         Ok(())
     }
 
-    /// Go, Rust and Node ran these functions, see `run.sh` there.
+    /// Go, Rust, Java and Node ran these functions, see `run.sh` there.
     #[test]
     fn functions_are_read_as_they_run() -> anyhow::Result<()> {
         let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/checks");
@@ -575,6 +616,7 @@ mod tests {
             (Language::Go, "rules.go", "go.answers"),
             (Language::Rust, "rules.rs", "rust.answers"),
             (Language::Go, "tags.go", "tags.answers"),
+            (Language::Java, "Rules.java", "java.answers"),
             (Language::TypeScript, "rows.ts", "rows.answers"),
             (Language::TypeScript, "rules.ts", "typescript.answers"),
         ] {

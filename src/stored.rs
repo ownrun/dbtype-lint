@@ -131,6 +131,7 @@ fn null(
         Language::Rust => "this is no `Option`",
         Language::Go => "this is no pointer and no `sql.Null`",
         Language::TypeScript => "this is never null",
+        Language::Java | Language::Kotlin => "this is a primitive type",
     };
     let title = format!("{name} can be NULL, and {} cannot", field.name);
     Some(finding(title, item, "has no `NOT NULL`", field, code))
@@ -146,8 +147,10 @@ fn size(
     let basic = field.native.basic.as_ref()?;
     let values = schema.values(item).ok()?;
     let sql = Basic::of(&values);
-    // Go turns most values into each other. SQLite has no sizes, and keeps any value in any column.
-    let is_strict = language != Language::Go && schema.database != Database::Sqlite;
+    // Go and JDBC turn most values into each other. SQLite has no sizes, and keeps any value in any
+    // column.
+    let is_strict = matches!(language, Language::Rust | Language::TypeScript)
+        && schema.database != Database::Sqlite;
     match (&sql, basic) {
         (Basic::Whole(all), Basic::Whole(fits)) if schema.database != Database::Sqlite => {
             // An id in `int` is never negative, and none is larger than 64 bits.

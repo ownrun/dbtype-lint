@@ -28,9 +28,12 @@ fn refused(schema: &Schema, version: &Version, lines: &[KnownLine]) -> BTreeMap<
     for (name, item) in &schema.items {
         for ty in held(schema, source, lines, (name, item)) {
             // Only what is certain.
-            let reading = source.values(ty).ok();
+            let Ok(values) = schema.values(item) else {
+                continue;
+            };
+            let reading = source.values_beside(ty, &values).ok();
             let reading = reading.filter(|one| one.unread.is_none() && one.ascii.is_none());
-            let (Some(reading), Ok(values)) = (reading, schema.values(item)) else {
+            let Some(reading) = reading else {
                 continue;
             };
             if let Some(example) = values.beyond_missing(&reading.values) {

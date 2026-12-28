@@ -1,4 +1,4 @@
-//! What the readers of Go and TypeScript share.
+//! What the readers of the languages other than Rust share.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -18,6 +18,8 @@ pub enum Language {
     Rust,
     Go,
     TypeScript,
+    Java,
+    Kotlin,
 }
 
 impl Language {
@@ -26,6 +28,8 @@ impl Language {
             Self::Rust => "Rust",
             Self::Go => "Go",
             Self::TypeScript => "TypeScript",
+            Self::Java => "Java",
+            Self::Kotlin => "Kotlin",
         }
     }
 
@@ -34,6 +38,8 @@ impl Language {
             Self::Rust => &["rs"],
             Self::Go => &["go"],
             Self::TypeScript => &["ts", "tsx", "mts", "cts", "prisma"],
+            // Many projects have both.
+            Self::Java | Self::Kotlin => &["java", "kt"],
         }
     }
 
@@ -47,6 +53,26 @@ impl Language {
                 ["node_modules", "dist", "__tests__"].contains(&&*name)
                     || name.contains(".test.")
                     || name.contains(".spec.")
+            }
+            Self::Java | Self::Kotlin => {
+                let folders = [
+                    "test",
+                    "tests",
+                    "androidTest",
+                    "integrationTest",
+                    "testFixtures",
+                ];
+                let ends = [
+                    "Test.java",
+                    "Tests.java",
+                    "IT.java",
+                    "Test.kt",
+                    "Tests.kt",
+                    "IT.kt",
+                ];
+                folders.contains(&&*name)
+                    || name == "target"
+                    || ends.iter().any(|end| name.ends_with(end))
             }
         }
     }
@@ -168,7 +194,7 @@ pub fn whole_number(text: &str) -> Option<i128> {
     }
 }
 
-/// The text of a literal with the escapes that Go and TypeScript share.
+/// The text of a literal with the escapes that these languages share.
 pub fn unescaped(text: &str) -> Option<String> {
     let mut found = String::new();
     let mut chars = text.chars();

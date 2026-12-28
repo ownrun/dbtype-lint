@@ -1,0 +1,39 @@
+differ: job_status and JobStatus accept different values
+ --> schema.sql:1:13
+  |
+1 | CREATE TYPE job_status AS ENUM ('queued', 'running', 'done');
+  |             ^^^^^^^^^^ the SQL type
+ --> src/Jobs.kt:6:12
+  |
+6 | enum class JobStatus(val value: String) {
+  |            ^^^^^^^^^ the Kotlin type
+  = value: only Kotlin has `failed`
+  = example: only Kotlin accepts "failed"
+
+differ: jobs.source and Source by name accept different values
+ --> schema.sql:6:5
+  |
+6 |     source varchar(10) NOT NULL CHECK (source IN ('API', 'CRON'))
+  |     ^^^^^^ the SQL column
+  --> src/Jobs.kt:13:12
+   |
+13 | enum class Source { API, CRON, WEBHOOK }
+   |            ^^^^^^ the Kotlin type
+  --> src/Jobs.kt:16:9
+   |
+16 |     val source = enumerationByName<Source>("source", 10)
+   |         ^^^^^^ Jobs.source holds Source by name
+  = value: only Kotlin has `WEBHOOK`
+  = example: only Kotlin accepts "WEBHOOK"
+
+differ: jobs.status can never hold `finished`
+  --> src/Jobs.kt:19:58
+   |
+19 | const val FINISHED = "SELECT id FROM jobs WHERE status = 'finished'"
+   |                                                          ^^^^^^^^^^ this SQL compares with the value
+ --> schema.sql:5:5
+  |
+5 |     status job_status NOT NULL,
+  |     ^^^^^^ the SQL column
+
+0 match, 0 partly, 3 differ, 0 missing, 0 unnamed, 0 not checked, 0 left out

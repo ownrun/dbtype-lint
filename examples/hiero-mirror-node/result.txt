@@ -1,0 +1,47 @@
+match: entity_type and EntityType
+match: errata_type and ErrataType
+match: hook_extension_point and HookExtensionPoint
+match: hook_type and HookType
+match: airdrop_state and TokenAirdropStateEnum
+match: token_pause_status and TokenPauseStatusEnum
+match: token_supply_type and TokenSupplyTypeEnum
+match: token_type and TokenTypeEnum
+left out: clpr_channel_history: columns that a query or another table makes (code/importer/src/main/resources/db/migration/v2/V2.38.2__revise_clpr_support.sql:80)
+left out: clpr_connector_history: columns that a query or another table makes (code/importer/src/main/resources/db/migration/v2/V2.38.2__revise_clpr_support.sql:113)
+left out: crypto_allowance_history: columns that a query or another table makes (code/importer/src/main/resources/db/migration/v2/V2.0.0__create_tables.sql:214)
+left out: custom_fee_history: columns that a query or another table makes (code/importer/src/main/resources/db/migration/v2/V2.0.0__create_tables.sql:243)
+left out: entity_history: columns that a query or another table makes (code/importer/src/main/resources/db/migration/v2/V2.0.0__create_tables.sql:284)
+left out: entity_stake_history: columns that a query or another table makes (code/importer/src/main/resources/db/migration/v2/V2.0.0__create_tables.sql:302)
+left out: file_data: columns that a query or another table makes (code/importer/src/main/resources/db/migration/v2/V2.2.0__undo_file_data_time_partition.sql:3)
+left out: hook_history: columns that a query or another table makes (code/importer/src/main/resources/db/migration/v2/V2.17.1__add_hooks_support.sql:28)
+left out: ledger_history: columns that a query or another table makes (code/importer/src/main/resources/db/migration/v2/V2.34.1__drop_ledger_proof_columns.sql:12)
+left out: nft_allowance_history: columns that a query or another table makes (code/importer/src/main/resources/db/migration/v2/V2.0.0__create_tables.sql:428)
+left out: nft_history: columns that a query or another table makes (code/importer/src/main/resources/db/migration/v2/V2.0.0__create_tables.sql:411)
+left out: node_history: columns that a query or another table makes (code/importer/src/main/resources/db/migration/v2/V2.4.0__add_node.sql:15)
+left out: registered_node_history: columns that a query or another table makes (code/importer/src/main/resources/db/migration/v2/V2.23.2__add_registered_node.sql:15)
+left out: token_account_history: columns that a query or another table makes (code/importer/src/main/resources/db/migration/v2/V2.0.0__create_tables.sql:590)
+left out: token_airdrop_history: columns that a query or another table makes (code/importer/src/main/resources/db/migration/v2/V2.5.2__add_token_airdrop.sql:15)
+left out: token_allowance_history: columns that a query or another table makes (code/importer/src/main/resources/db/migration/v2/V2.0.0__create_tables.sql:608)
+left out: token_history: columns that a query or another table makes (code/importer/src/main/resources/db/migration/v2/V2.0.0__create_tables.sql:567)
+left out: topic_history: columns that a query or another table makes (code/importer/src/main/resources/db/migration/v2/V2.8.2__topic_custom_fees.sql:13)
+left out: clpr_channel.timestamp_range: no single type int8range is in these files (code/importer/src/main/resources/db/migration/v2/V2.38.2__revise_clpr_support.sql:50)
+left out: clpr_connector.timestamp_range: no single type int8range is in these files (code/importer/src/main/resources/db/migration/v2/V2.38.2__revise_clpr_support.sql:99)
+left out: clpr_message_lookup.timestamp_range: no single type int8range is in these files (code/importer/src/main/resources/db/migration/v2/V2.39.0__clpr_message_lookup.sql:32)
+left out: crypto_allowance.timestamp_range: no single type int8range is in these files (code/importer/src/main/resources/db/migration/v2/V2.0.0__create_tables.sql:210)
+left out: custom_fee.timestamp_range: no single type int8range is in these files (code/importer/src/main/resources/db/migration/v2/V2.0.0__create_tables.sql:238)
+left out: entity.timestamp_range: no single type int8range is in these files (code/importer/src/main/resources/db/migration/v2/V2.0.0__create_tables.sql:279)
+left out: entity_stake.timestamp_range: no single type int8range is in these files (code/importer/src/main/resources/db/migration/v2/V2.0.0__create_tables.sql:298)
+left out: hook.timestamp_range: no single type int8range is in these files (code/importer/src/main/resources/db/migration/v2/V2.17.1__add_hooks_support.sql:15)
+left out: ledger.timestamp_range: no single type int8range is in these files (code/importer/src/main/resources/db/migration/v2/V2.34.1__drop_ledger_proof_columns.sql:2)
+left out: nft.timestamp_range: no single type int8range is in these files (code/importer/src/main/resources/db/migration/v2/V2.0.0__create_tables.sql:406)
+left out: nft_allowance.timestamp_range: no single type int8range is in these files (code/importer/src/main/resources/db/migration/v2/V2.0.0__create_tables.sql:423)
+left out: node.timestamp_range: no single type int8range is in these files (code/importer/src/main/resources/db/migration/v2/V2.4.0__add_node.sql:8)
+left out: registered_node.timestamp_range: no single type int8range is in these files (code/importer/src/main/resources/db/migration/v2/V2.23.2__add_registered_node.sql:9)
+left out: token.timestamp_range: no single type int8range is in these files (code/importer/src/main/resources/db/migration/v2/V2.0.0__create_tables.sql:558)
+left out: token_account.timestamp_range: no single type int8range is in these files (code/importer/src/main/resources/db/migration/v2/V2.0.0__create_tables.sql:584)
+left out: token_airdrop.timestamp_range: no single type int8range is in these files (code/importer/src/main/resources/db/migration/v2/V2.5.2__add_token_airdrop.sql:10)
+left out: token_allowance.timestamp_range: no single type int8range is in these files (code/importer/src/main/resources/db/migration/v2/V2.0.0__create_tables.sql:603)
+left out: topic.timestamp_range: no single type int8range is in these files (code/importer/src/main/resources/db/migration/v2/V2.8.2__topic_custom_fees.sql:10)
+left out: topic_message_lookup.sequence_number_range: no single type int8range is in these files (code/importer/src/main/resources/db/migration/v2/V2.0.0__create_tables.sql:657)
+left out: topic_message_lookup.timestamp_range: no single type int8range is in these files (code/importer/src/main/resources/db/migration/v2/V2.0.0__create_tables.sql:658)
+8 match, 0 partly, 0 differ, 0 missing, 24 unnamed, 0 not checked, 38 left out, 0 known, 0 outdated

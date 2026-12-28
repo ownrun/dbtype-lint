@@ -1,0 +1,23 @@
+match: notification_level and NotificationLevel
+match: severity and Severity
+match: component.classifier and Classifier
+match: component.scope and Scope
+match: notificationrule.trigger_type and NotificationTriggerType
+match: project.classifier and Classifier
+match: project.collection_logic and ProjectCollectionLogic
+match: workload_identity_provider.type and WorkloadIdentityProvider$Type
+left out: project: a rule over classifier, collection_logic (code/migration/src/main/resources/org/dependencytrack/migration/V202605022031__init.sql:886)
+left out: project: a rule over collection_logic, collection_tag_id (code/migration/src/main/resources/org/dependencytrack/migration/V202605022031__init.sql:888)
+left out: user: a rule over type, subject_identifier (code/migration/src/main/resources/org/dependencytrack/migration/V202605022031__init.sql:1265)
+left out: user: a rule over type, dn (code/migration/src/main/resources/org/dependencytrack/migration/V202605211600__user_ldap_dn_nullable.sql:7)
+left out: user: a rule over type, fullname, force_password_change, suspended, non_expiry_password, last_password_change, password (code/migration/src/main/resources/org/dependencytrack/migration/V202609141430__add_service_accounts.sql:30)
+left out: user: a rule over username, type, suspended (code/migration/src/main/resources/org/dependencytrack/migration/V202609141430__add_service_accounts.sql:48)
+left out: workload_identity_provider: a rule over jwks_url, jwks (code/migration/src/main/resources/org/dependencytrack/migration/V202609151603__add_workload_identity_federation.sql:13)
+left out: a function that can change tables or types (code/migration/src/main/resources/org/dependencytrack/migration/R__clone_project.sql:1)
+left out: notificationrule.notify_on: a list of any texts (code/migration/src/main/resources/org/dependencytrack/migration/V202605022031__init.sql:695)
+differ: severity and VulnerabilityPolicyRating$Severity accept different values
+  = value: only SQL has `UNASSIGNED`
+  = example: only SQL accepts "UNASSIGNED"
+not checked: cannot compare component_property.propertytype: the type of its field is unclear
+not checked: cannot compare package_metadata.purl: the type of its field is unclear
+8 match, 0 partly, 1 differ, 0 missing, 245 unnamed, 2 not checked, 9 left out

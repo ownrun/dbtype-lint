@@ -1,0 +1,7 @@
+left out: custom_claims: a rule over user_id, user_group_id (code/backend/resources/migrations/postgres/20261114130000_baseline.sql:64)
+left out: oauth2_sessions: a rule over request_data, client_id (code/backend/resources/migrations/postgres/20261114130000_baseline.sql:106)
+left out: audit_logs.ip_address: no single type inet is in these files (code/backend/resources/migrations/postgres/20261114130000_baseline.sql:45)
+0 match, 0 partly, 0 differ, 0 missing, 66 unnamed, 0 not checked, 3 left out
+left out: custom_claims: a rule over user_id, user_group_id (code/backend/resources/migrations/sqlite/20261114130000_baseline.sql:33)
+left out: oauth2_sessions: a rule over client_id, request_data (code/backend/resources/migrations/sqlite/20261114130000_baseline.sql:171)
+0 match, 0 partly, 0 differ, 0 missing, 82 unnamed, 0 not checked, 2 left out

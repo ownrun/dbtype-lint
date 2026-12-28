@@ -1,4 +1,4 @@
-//! One database, with types in Go and in TypeScript.
+//! One database, with types in the other languages.
 
 use std::process::Command;
 
@@ -17,7 +17,7 @@ fn run(arguments: &[&str]) -> anyhow::Result<String> {
 /// The files have the complete output, with the reason for everything that is not checked.
 #[test]
 fn types_of_other_languages_are_compared() -> anyhow::Result<()> {
-    for language in ["go", "typescript"] {
+    for language in ["go", "typescript", "java", "kotlin"] {
         let output = run(&[&format!("--{language}"), language])?;
         let expected = format!(
             "{}/tests/fixtures/languages/{language}.txt",

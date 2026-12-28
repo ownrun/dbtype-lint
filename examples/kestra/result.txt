@@ -1,0 +1,5 @@
+match: state_type and State$Type
+missing: the SQL type log_level has no Java type
+1 match, 0 partly, 0 differ, 1 missing, 90 unnamed, 0 not checked, 0 left out
+match: executions.state_current and State$Type
+1 match, 0 partly, 0 differ, 0 missing, 93 unnamed, 0 not checked, 0 left out, 0 known, 0 outdated

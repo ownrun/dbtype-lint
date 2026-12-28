@@ -1,0 +1,163 @@
+match: agent_commentary.kind and agentCommentary["kind"]
+match: agent_identity_keys.algorithm and agentIdentityKeys["algorithm"]
+match: agent_setup_progress.status and AgentSetupProgressStatus
+match: ai_connection_defaults.method and AiAuthMethod
+match: ai_connection_defaults.provider and AiProvider
+match: ai_provider_defaults.provider and AiProvider
+match: channels.visibility and ChannelVisibility
+match: chat_deliveries.state and ChatDeliveryState
+match: chat_endpoint_resources.availability and ChatResourceAvailability
+match: chat_endpoints.concurrency_policy and ChatConcurrencyPolicy
+match: chat_endpoints.deployment_mode and ChatDeploymentMode
+match: chat_endpoints.external_execution_policy and chatEndpoints["externalExecutionPolicy"]
+match: chat_endpoints.provider and ChatProvider
+match: chat_endpoints.publication_mode and chatEndpoints["publicationMode"]
+match: chat_endpoints.status and ChatEndpointStatus
+match: chat_external_principals.kind and ChatPrincipalKind
+match: chat_external_principals.provider and ChatProvider
+match: chat_github_registrations.status and chatGitHubRegistrations["status"]
+match: chat_github_reviews.state and chatGitHubReviews["state"]
+match: chat_identity_links.status and ChatIdentityLinkStatus
+match: chat_publications.state and ChatPublicationState
+match: chat_slack_manager_grants.status and chatSlackManagerGrants["status"]
+match: chat_slack_registrations.status and SlackRegistrationStatus
+match: chat_voice_inbound_calls.state and chatVoiceInboundCalls["state"]
+match: chat_voice_reports.status and chatVoiceReports["status"]
+match: chat_voice_sessions.caller_authority and VoiceCallerAuthority
+match: chat_voice_sessions.mode and VoiceSessionMode
+match: chat_voice_sessions.state and VoiceSessionState
+match: companies.agent_identity_policy and AgentIdentityPolicy
+match: companies.ai_billing_policy and AiBillingPolicy
+match: company_skill_policies.default_effect and companySkillPolicies["defaultEffect"]
+match: company_workload_identity_keys.algorithm and companyWorkloadIdentityKeys["algorithm"]
+match: company_workload_identity_keys.status and CompanyWorkloadIdentityKeyStatus
+match: connection_grant_members.subject_type and ConnectionGrantMemberSubjectType
+match: connection_grants.kind and ConnectionGrantKind
+match: connection_grants.status and ConnectionGrantStatus
+match: connection_token_issuances.outcome and ConnectionTokenIssuanceOutcome
+match: connection_token_issuances.path and ConnectionTokenIssuancePath
+match: coordination_dependency_edges.watch_kind and CoordinationWatchKind
+match: decision_training_examples.source_kind and DecisionTrainingSourceKind
+match: document_annotation_comment_reactions.actor_type and documentAnnotationCommentReactions["actorType"]
+match: document_annotation_comment_reactions.reaction and DocumentAnnotationCommentReactionName
+match: email_endpoints.receive_mode and emailEndpoints["receiveMode"]
+match: email_messages.direction and emailMessages["direction"]
+match: email_sends.outcome and EmailDeliveryOutcome
+match: environment_access_members.subject_type and EnvironmentAccessSubjectType
+match: inbox_dismissals.kind and inboxDismissals["kind"]
+match: issue_inbox_archives.archived_by_actor_type and issueInboxArchives["archivedByActorType"]
+match: issue_relations.type and issueRelations["type"]
+match: issue_requirement_links.role and IssueRequirementLinkRole
+match: issues.scope and IssueScope
+match: mcp_oauth_client_changes.operation and mcpOauthClientChanges["operation"]
+match: mcp_oauth_device_requests.ingress_owner and mcpOauthDeviceRequests["ingressOwner"]
+match: record_changes.actor_type and RecordChangeActorType
+match: record_changes.event_kind and RecordChangeEventKind
+match: record_database_namespace_permissions.principal_type and RecordPermissionPrincipalType
+match: record_database_namespaces.access_mode and RecordDatabaseAccessMode
+match: record_database_permissions.principal_type and RecordPermissionPrincipalType
+match: record_databases.access_mode and RecordDatabaseAccessMode
+match: record_issue_links.relationship and RecordIssueLinkRelationship
+match: record_requirements.cached_outcome and RequirementOutcome
+match: record_requirements.override_outcome and recordRequirements["overrideOutcome"]
+match: record_requirements.review_phase and StoredRecordReviewPhase
+match: record_views.layout and RecordViewLayout
+match: requirements.kind and RequirementKind
+match: requirements.scope and RequirementScope
+match: requirements.strength and RequirementStrength
+match: responsibility_permissions.principal_type and ResponsibilityPermissionPrincipalType
+match: routine_event_triggers.kind and RoutineEventTriggerKind
+match: scheduled_board_posts.status and scheduledBoardPosts["status"]
+match: team_members.role and TeamMemberRole
+match: team_members.subject_type and TeamMemberSubjectType
+match: teams.default_resource_visibility and TeamDefaultResourceVisibility
+match: tool_connection_installs.target_type and ToolConnectionInstallTargetType
+match: tool_connections.auth_kind and ToolConnectionAuthKind
+match: tool_connections.connection_purpose and ToolConnectionPurpose
+match: tool_connections.credential_policy and ToolConnectionCredentialPolicy
+match: tool_connections.credential_source and ToolConnectionCredentialSource
+match: tool_connections.ownership and ToolConnectionOwnership
+match: tool_connections.transport and ToolConnectionTransport
+match: user_inbox_agent_policies.mode and userInboxAgentPolicies["mode"]
+left out: ai_subscription_prices: a rule over amount_cents, cadence, status, source (code/packages/db/src/migrations/0322_reflective_kree.sql:23)
+left out: ai_subscriptions: a rule over id, merged_into_id (code/packages/db/src/migrations/0322_reflective_kree.sql:42)
+left out: budget_reservations: a rule over run_id, decision_invocation_id, fast_response_request_id, prompt_injection_invocation_id, responsibility_summary_invocation_id (code/packages/db/src/migrations/0495_tiny_rage.sql:35)
+left out: case_handoffs: a rule over to_agent_id, destination_kind (code/packages/db/src/migrations/0366_superb_adam_warlock.sql:14)
+left out: case_handoffs: a rule over state, destination_kind (code/packages/db/src/migrations/0366_superb_adam_warlock.sql:15)
+left out: chat_endpoints: a rule over provider, publication_mode, external_execution_policy (code/packages/db/src/migrations/0272_light_kate_bishop.sql:80)
+left out: chat_teams_file_transfers: a rule over runtime_generation, conversation_generation, byte_size, version (code/packages/db/src/migrations/0266_brave_living_mummy.sql:40)
+left out: chat_teams_file_transfers: a rule over source_digest, authority_digest, sha256, token_sha256 (code/packages/db/src/migrations/0266_brave_living_mummy.sql:41)
+left out: chat_teams_file_transfers: a rule over attempt_id, attempt_expires_at (code/packages/db/src/migrations/0266_brave_living_mummy.sql:42)
+left out: chat_voice_replies: a rule over delivered_at, spoken_at (code/packages/db/src/migrations/0324_long_franklin_storm.sql:11)
+left out: chat_voice_sessions: a rule over generation, reply_cursor (code/packages/db/src/migrations/0324_long_franklin_storm.sql:42)
+left out: chat_voice_sessions: a rule over expires_at, created_at (code/packages/db/src/migrations/0324_long_franklin_storm.sql:44)
+left out: company_decision_models: a rule over connection_id, grant_id, enabled, provider, model (code/packages/db/src/migrations/0316_premium_slayback.sql:11)
+left out: company_fast_responses: a rule over connection_id, grant_id, model, enabled (code/packages/db/src/migrations/0571_whole_diamondback.sql:3)
+left out: company_prompt_injection_prevention: a rule over connection_id, grant_id, enabled (code/packages/db/src/migrations/0362_large_roughhouse.sql:10)
+left out: company_secret_proposals: a rule over kind, proposed_name, proposed_key, secret_id, secret_proposal_id, target_type, target_id, config_path (code/packages/db/src/migrations/0207_moaning_amazoness.sql:37)
+left out: company_secrets: a rule over scope, owner_user_id, user_secret_definition_id, owner_agent_id, owner_plugin_id, owner_project_id, owner_team_id (code/packages/db/src/migrations/0581_round_northstar.sql:151)
+left out: connection_grants: a rule over kind, is_default (code/packages/db/src/migrations/0232_fixed_hannibal_king.sql:51)
+left out: connection_grants: a rule over credential_secret_refs, external_credential (code/packages/db/src/migrations/0233_living_dreaming_celestial.sql:5)
+left out: connection_grants: a rule over kind, subject_user_id, subject_agent_id, subject_team_id (code/packages/db/src/migrations/0581_round_northstar.sql:180)
+left out: cost_adjustments: a rule over previous_cents, corrected_cents (code/packages/db/src/migrations/0312_easy_eternity.sql:70)
+left out: cost_events: a rule over input_tokens, output_tokens, cost_cents, cached_input_tokens (code/packages/db/src/migrations/0312_easy_eternity.sql:227)
+left out: cost_events: a rule over agent_id, usage_kind (code/packages/db/src/migrations/0495_tiny_rage.sql:37)
+left out: decision_queue_items: a rule over added_by_type, added_by_agent_id, added_by_user_id (code/packages/db/src/migrations/0198_decision_queues_and_triage.sql:15)
+left out: decision_queues: a rule over created_by_type, created_by_agent_id, created_by_user_id (code/packages/db/src/migrations/0198_decision_queues_and_triage.sql:38)
+left out: decision_retention: a rule over archived_at, archived_by_type, archived_by_agent_id, archived_by_user_id (code/packages/db/src/migrations/0200_yellow_maria_hill.sql:36)
+left out: decision_triage: a rule over set_by_type, set_by_agent_id, set_by_user_id (code/packages/db/src/migrations/0198_decision_queues_and_triage.sql:63)
+left out: decision_triage: a rule over decide_by, decide_by_date (code/packages/db/src/migrations/0198_decision_queues_and_triage.sql:67)
+left out: decision_triage_events: a rule over actor_type, actor_agent_id, actor_user_id (code/packages/db/src/migrations/0198_decision_queues_and_triage.sql:89)
+left out: document_annotation_comments: a rule over issue_id, routine_id, case_id (code/packages/db/src/migrations/0144_case_document_annotations.sql:27)
+left out: document_annotation_threads: a rule over issue_id, routine_id, case_id (code/packages/db/src/migrations/0144_case_document_annotations.sql:21)
+left out: execution_admissions: a rule over settlement_id, settled_at (code/packages/db/src/migrations/0426_absent_guardian.sql:19)
+left out: execution_admissions: a rule over settled_at, admitted_project_ids (code/packages/db/src/migrations/0428_retained_admitted_project_sets.sql:8)
+left out: heartbeat_runs: a rule over scope_kind, issue_id (code/packages/db/src/migrations/0313_private_task_access.sql:93)
+left out: inbox_dismissals: a rule over kind, snoozed_until (code/packages/db/src/migrations/0145_inbox_dismissal_snooze_kind.sql:12)
+left out: issues: a rule over status, assignee_agent_id, assignee_user_id, conversation_agent_id, conversation_user_id, conversation_state (code/packages/db/src/migrations/0274_agent_chat.sql:26)
+left out: issues: a rule over conversation_agent_id, channel_id (code/packages/db/src/migrations/0512_stormy_the_hood.sql:156)
+left out: managed_agent_profiles: a rule over qualification, qualified_at, qualified_revision (code/packages/db/src/migrations/0237_clammy_colonel_america.sql:24)
+left out: mcp_event_deliveries: a rule over activity_id, mailbox_item_id (code/packages/db/src/migrations/0317_messy_famine.sql:181)
+left out: mcp_event_subscriptions: a rule over task_id, binding_id (code/packages/db/src/migrations/0317_messy_famine.sql:187)
+left out: mcp_oauth_client_mirror_state: a rule over device_cutover_stack_id, device_cutover_at (code/packages/db/src/migrations/0440_flippant_the_leader.sql:19)
+left out: native_run_finalizations: a rule over result_id, assessment_id (code/packages/db/src/migrations/0227_modern_pandemic.sql:397)
+left out: native_run_finalizations: a rule over assessment_id, decision_id (code/packages/db/src/migrations/0227_modern_pandemic.sql:402)
+left out: pipeline_case_blockers: a rule over case_id, blocked_by_case_id (code/packages/db/src/migrations/0113_pipeline_foundation.sql:23)
+left out: pipeline_case_events: a rule over actor_type, run_id (code/packages/db/src/migrations/0113_pipeline_foundation.sql:59)
+left out: remote_agent_profiles: a rule over qualification, qualified_at, qualified_revision (code/packages/db/src/migrations/0237_clammy_colonel_america.sql:42)
+left out: resource_lifecycle_events: a rule over resource_type, action (code/packages/db/src/migrations/0347_flippant_imperial_guard.sql:4)
+left out: responsibility_links: a rule over project_id, issue_id, routine_id, skill_id (code/packages/db/src/migrations/0499_numerous_whizzer.sql:3)
+left out: responsibility_status_reports: a rule over agent_id, user_id (code/packages/db/src/migrations/0496_broken_dorian_gray.sql:45)
+left out: tool_connections: a rule over credential_refs, credential_secret_refs, credential_source, external_credential (code/packages/db/src/migrations/0233_living_dreaming_celestial.sql:10)
+left out: tool_connections: a rule over transport, config, connection_purpose (code/packages/db/src/migrations/0324_long_franklin_storm.sql:146)
+left out: tool_gateway_rate_limit_counters: a rule over window_ms, limit, count (code/packages/db/src/migrations/0169_tool_gateway_protocol_rate_limit_counters.sql:35)
+left out: work_assessments: a rule over company_id, trigger_actor_company_id (code/packages/db/src/migrations/0227_modern_pandemic.sql:407)
+left out: a script that changes tables or types only in some cases (code/packages/db/src/migrations/0110_document_company_cascade.sql:1)
+left out: a script that changes tables or types only in some cases (code/packages/db/src/migrations/0110_document_company_cascade.sql:17)
+left out: a script that changes tables or types only in some cases (code/packages/db/src/migrations/0148_tool_access_mcp_connections.sql:81)
+left out: a script that changes tables or types only in some cases (code/packages/db/src/migrations/0149_agent_access_phase2_contracts.sql:253)
+left out: a script that changes tables or types only in some cases (code/packages/db/src/migrations/0151_tool_gateway_sessions.sql:16)
+left out: a script that changes tables or types only in some cases (code/packages/db/src/migrations/0152_tool_connection_application_no_cascade.sql:13)
+left out: a script that changes tables or types only in some cases (code/packages/db/src/migrations/0153_tool_stdio_command_templates.sql:19)
+left out: a script that changes tables or types only in some cases (code/packages/db/src/migrations/0159_named_mcp_gateways.sql:34)
+left out: a script that changes tables or types only in some cases (code/packages/db/src/migrations/0160_mcp_gateway_contract_expansion.sql:133)
+left out: a script that changes tables or types only in some cases (code/packages/db/src/migrations/0198_decision_queues_and_triage.sql:97)
+left out: a script that changes tables or types only in some cases (code/packages/db/src/migrations/0200_yellow_maria_hill.sql:43)
+left out: a script that makes statements about tables or types (code/packages/db/src/migrations/0309_loving_the_hood.sql:15)
+left out: a script that changes tables or types only in some cases (code/packages/db/src/migrations/0363_steady_storm.sql:4)
+left out: billing_invoice_lines.amount_cents: a rule about this kind of value (code/packages/db/src/migrations/0312_easy_eternity.sql:25)
+left out: budget_policies.reservation_cents: a rule about this kind of value (code/packages/db/src/migrations/0312_easy_eternity.sql:222)
+left out: budget_reservations.amount_cents: a rule about this kind of value (code/packages/db/src/migrations/0312_easy_eternity.sql:52)
+left out: provider_billing_snapshots.amount_cents: a rule about this kind of value (code/packages/db/src/migrations/0312_easy_eternity.sql:83)
+left out: ai_subscriptions.owner_user_ids: a list of any texts (code/packages/db/src/migrations/0322_reflective_kree.sql:33)
+left out: chat_voice_phone_lines.allowed_caller_numbers: a list of any texts (code/packages/db/src/migrations/0528_sturdy_mandroid.sql:2)
+left out: company_routine_templates.optional_connections: a list of any texts (code/packages/db/src/migrations/0585_neat_cannonball.sql:18)
+left out: company_routine_templates.recommended_skills: a list of any texts (code/packages/db/src/migrations/0585_neat_cannonball.sql:19)
+left out: company_routine_templates.required_connections: a list of any texts (code/packages/db/src/migrations/0585_neat_cannonball.sql:17)
+left out: company_routine_templates.tags: a list of any texts (code/packages/db/src/migrations/0585_neat_cannonball.sql:10)
+left out: company_skills.categories: a list of any texts (code/packages/db/src/migrations/0099_skills_store_foundation.sql:6)
+not checked: cannot compare case_access_sources.source_kind: cannot read its rule
+not checked: cannot compare case_handoffs.actor_type: cannot read its rule
+not checked: cannot compare case_handoffs.state: cannot read its rule
+not checked: cannot compare resource_lifecycle_events.resource_type: cannot read its rule
+81 match, 0 partly, 0 differ, 0 missing, 1772 unnamed, 4 not checked, 77 left out

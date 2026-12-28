@@ -37,6 +37,14 @@ struct Arguments {
     #[arg(long, num_args = 1.., group = "code")]
     typescript: Vec<PathBuf>,
 
+    /// Java folders or files, instead of Rust. Kotlin files in them are read too.
+    #[arg(long, num_args = 1.., group = "code")]
+    java: Vec<PathBuf>,
+
+    /// Kotlin folders or files, instead of Rust. Java files in them are read too.
+    #[arg(long, num_args = 1.., group = "code")]
+    kotlin: Vec<PathBuf>,
+
     /// A file with columns that may go without a type or a comparison for now, one on each line, such as
     /// `shop.orders.note`. Lines that are not needed anymore are errors. With a type, such as
     /// `shop.orders.status = OrderStatus`, the column is compared with that type. It can be an SQL
@@ -60,6 +68,10 @@ fn main() -> anyhow::Result<ExitCode> {
         (Language::Go, &arguments.go)
     } else if !arguments.typescript.is_empty() {
         (Language::TypeScript, &arguments.typescript)
+    } else if !arguments.java.is_empty() {
+        (Language::Java, &arguments.java)
+    } else if !arguments.kotlin.is_empty() {
+        (Language::Kotlin, &arguments.kotlin)
     } else {
         (Language::Rust, &arguments.rust)
     };

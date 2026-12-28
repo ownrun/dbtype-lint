@@ -22,7 +22,7 @@ fn found(text: &str) -> Vec<&str> {
 
 #[test]
 fn every_column_is_compared_with_its_field() -> anyhow::Result<()> {
-    for language in ["rust", "go", "typescript"] {
+    for language in ["rust", "go", "typescript", "java", "kotlin"] {
         let code = format!("--{language}");
         let (text, _) = lint(
             Path::new(FIXTURES),
@@ -175,6 +175,19 @@ fn a_change_has_an_order() -> anyhow::Result<()> {
     let (text, _) = run("--help")?;
     assert!(
         text.contains("git does not know the version --help") || text.contains("error:"),
+        "{text}"
+    );
+    Ok(())
+}
+
+/// `pg_dump` writes the options of a sequence into the statement of the table.
+#[test]
+fn an_identity_with_options_is_followed() -> anyhow::Result<()> {
+    let arguments = ["--migrations", "dump.sql", "--java", "java"];
+    let (text, _) = lint(Path::new(FIXTURES), &arguments)?;
+    assert!(!text.contains("cannot read"), "{text}");
+    assert!(
+        text.contains("orders.status can never hold `lost`"),
         "{text}"
     );
     Ok(())
