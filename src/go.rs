@@ -15,6 +15,7 @@ use crate::go_checks::{self, Body, Returns};
 use crate::report::{Finding, Place, Unreadable};
 use crate::rule::Rule;
 use crate::rust::{Column, Definition, Holds, Reading, RustType};
+use crate::stored::{Basic, Native};
 
 /// The value of a constant, before the other files are read.
 #[derive(Debug, Clone)]
@@ -640,7 +641,9 @@ fn fields(
                 is_explicit: explicit.is_some(),
                 place: file.place(name),
                 holds: holds(file, imports, ty),
+                native: Native::default(),
             };
+            column.native = native(tag, file.text(ty), &column);
             // Without the name of a column, the struct can be the body of a request.
             if let (Holds::Basic(base), true, true) = (
                 &column.holds,
@@ -666,6 +669,26 @@ fn fields(
         table,
         columns,
         ruled,
+    }
+}
+
+/// GORM, Bun and go-pg read NULL as an empty value. Those with the tag `db` fail.
+fn native(tag: &str, ty: &str, column: &Column) -> Native {
+    let inner = ty.trim_start_matches('*');
+    let basic = match &column.holds {
+        Holds::Basic(values) => Some(Basic::of(values)),
+        Holds::Bool if inner == "bool" => Some(Basic::Bool),
+        _ => None,
+    };
+    let is_filled = inner == "time.Time" || basic.is_some() && !inner.starts_with('[');
+    Native {
+        takes_null: match (inner.len() < ty.len(), is_filled) {
+            (true, _) => Some(true),
+            (_, true) if option(tag, "db").is_some() => Some(false),
+            _ => None,
+        },
+        basic,
+        is_column: column.is_explicit,
     }
 }
 

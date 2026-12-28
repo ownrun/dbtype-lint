@@ -1,7 +1,7 @@
 # dbtype-lint
 
 **Check that your database and your code accept the same values.** It reads the SQL of PostgreSQL,
-MySQL and SQLite, and types in Rust, Go and TypeScript.
+MySQL, SQLite, MariaDB and CockroachDB, and types in Rust, Go and TypeScript.
 
 A server often checks a value in its code, and the database checks it again. When the two rules
 differ, the database refuses values that the code accepted, or allows values that it never would.
@@ -43,11 +43,14 @@ If you only have migrations, give their folder:
 dbtype-lint --migrations migrations --rust shop
 ```
 
-For MySQL or SQLite, add `--database mysql` or `--database sqlite`. More is in
-[MySQL and SQLite](#mysql-and-sqlite).
+For another database, add `--database mysql`, `sqlite`, `mariadb` or `cockroach`. More is in
+[Databases](#databases).
 
 For Go or TypeScript, write `--go store` or `--typescript src` instead of `--rust`. More is in
 [Go and TypeScript](#go-and-typescript).
+
+Before a release, add `--since origin/main` to see [what has to come first](#the-order-of-a-change), the
+migration or the new code.
 
 The exit code is 1 if there is a finding. Add `--verbose` to see the pairs that match.
 
@@ -63,7 +66,7 @@ After `actions/checkout`, on a runner with Rust, such as `ubuntu-latest`:
 ```
 
 For a folder with migrations, write `migrations: migrations` instead of `sql`. Each one takes several
-paths, with spaces between them. For another database, add `database: mysql` or `database: sqlite`.
+paths, with spaces between them. For another database, add `database: mysql`.
 For another language, write `go: store` or `typescript: src` instead of `rust`.
 
 ### Start with an old project
@@ -78,7 +81,10 @@ dbtype-lint --sql db/types.sql --rust shop --known db/known.txt
 ```
 
 The action has the same option: `known: db/known.txt`. When a column gets its type, the linter asks
-you to delete its line. Lines that start with `#` are comments. Other findings cannot be listed.
+you to delete its line. Lines that start with `#` are comments.
+
+A line also silences what [Every column](#every-column) finds about its column. Two rules that differ
+cannot be listed.
 
 A line can also [name the type](#name-the-type-of-a-column) of a column, which is better than only
 accepting it.
@@ -90,7 +96,7 @@ not count. If the names differ, [name the type](#name-the-type-of-a-column).
 
 | Finding | Meaning |
 | --- | --- |
-| `differ` | The two sides accept different values, or a `DEFAULT` breaks its own rule |
+| `differ` | The two sides accept different values, a `DEFAULT` breaks its own rule, or one of the [other checks](#every-column) fails |
 | `missing` | An SQL type has a rule, but no Rust type has its name |
 | `unnamed` | A column has a rule of its own that no Rust type repeats, or it is a text without a type |
 | `outdated` | The file for `--known` has a line that is not needed anymore |
@@ -188,6 +194,48 @@ A Rust check with `len()` counts bytes, and SQL counts characters. For ASCII tex
 so a column is compared for those, and the finding says so. A length such as `varchar(20)` alone,
 without a `CHECK`, is not compared.
 
+## Every column
+
+These checks need no rule and no type with a name. They are about fields that match a column:
+
+| Finding | Example |
+| --- | --- |
+| `users.note can be NULL, and User.note cannot` | `note text` and `pub note: String` |
+| `orders.amount holds numbers that do not fit into Order.amount` | `bigint` and `i32` |
+| `orders.size and Order.size hold other kinds of values` | `bigint` and `String` |
+| `the table orders has no column for Order.gone` | a migration dropped or renamed the column |
+| ``orders.status can never hold `cancelled` `` | `WHERE status = 'cancelled'` in a query, but the rule has `canceled` |
+| `ON DELETE SET NULL can never empty orders.owner_id` | the column is `NOT NULL` |
+
+- **NULL** is only checked where reading it fails or breaks the type: structs with `FromRow`, `Queryable`
+  or `DeriveEntityModel`, Go fields with a `db` tag, and TypeScript types. A column with a default does
+  not count, and neither does one that the code reads with `COALESCE` or `IFNULL`.
+- **A missing column** is only reported if the code names the table, as Diesel, SeaORM, GORM, Bun, Drizzle,
+  Prisma and TypeORM do, and if every migration of the table could be followed.
+- **Values in SQL** are looked for in the texts of the code, in partial indexes, and in rules over several
+  columns. A query that is put together from parts, or whose columns are not clear, is skipped. So are
+  tests, and code in a folder of migrations.
+- **SQLite** keeps any value in any column, so sizes and kinds are not checked there.
+
+## The order of a change
+
+A migration and the code that needs it do not arrive at the same moment. `--since` compares with an earlier
+version in git and says what fails in between:
+
+```sh
+dbtype-lint --migrations migrations --rust shop --since origin/main
+```
+
+```
+order: run the migration before the new code: in origin/main, orders.status refuses "sent", which Status allows
+order: stop the code of origin/main before the migration: after it, orders.status refuses "paid", which Status allows
+```
+
+These lines are not errors. If a change needs both, as a renamed column does, no order is safe, and that is a
+finding. In GitHub Actions, add `since: origin/main`, and `fetch-depth: 0` to `actions/checkout`.
+
+A new `NOT NULL` column without a default is not reported, though old code cannot add rows after it.
+
 ## Migrations
 
 `--migrations` follows the SQL files of a folder and compares what they leave. It needs no database.
@@ -204,9 +252,9 @@ without a `CHECK`, is not compared.
 A function that changes tables is not followed when a migration calls it. Columns from
 `CREATE TABLE ... AS` are not known. Both get a `left out` line.
 
-## MySQL and SQLite
+## Databases
 
-The linter reads a rule the way the chosen database does:
+The linter reads a rule the way the chosen database does. PostgreSQL is the default:
 
 | | MySQL | SQLite |
 | --- | --- | --- |
@@ -224,6 +272,16 @@ is `not checked` in MySQL, where it counts bytes.
 
 In MySQL, `REGEXP '^[a-z]+$'` also accepts a line end after the text, which `^[a-z]+$` in other languages
 does not. If that is the only difference, the pair is `partly`. With `\\z` for `$` it is a `match`.
+
+**MariaDB** is read like MySQL, with its own patterns, where `$` accepts only `\n` after the text, and its
+own names for rules, such as `CONSTRAINT_1`. `ADD COLUMN IF NOT EXISTS` works too.
+
+**CockroachDB** is read like PostgreSQL. There, `integer` has 64 bits, `trim` takes away every kind of space,
+and `.` in a pattern does not match a line end. `STRING`, `FAMILY`, `INDEX` in a table and the output of
+`SHOW CREATE ALL TABLES` work too.
+
+**YugabyteDB** uses the parser of PostgreSQL, so it has the same rules. `--database yugabyte` is another name
+for `postgres`. It was not tested with a YugabyteDB server.
 
 A `CHECK` needs MySQL 8.0.16 or newer. Older ones read it and forget it, and the linter cannot know that.
 
@@ -301,7 +359,7 @@ a `CHECK` on the column and a Rust type in the field. In other projects:
 - **Different names:** `listing_type_enum` and `ListingType` are not seen as a pair until a line
   [names the type](#name-the-type-of-a-column).
 
-The linter compares types. It does not check that a query uses them.
+The linter compares types and values. It does not check the types in a query, as `sqlx` does.
 
 ## How it compares
 

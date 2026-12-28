@@ -11,3 +11,9 @@ CREATE TABLE plain_new (kind TEXT CHECK (kind GLOB '[a-z]*' AND length(kind) < 9
 INSERT INTO plain_new (kind) SELECT kind FROM plain;
 DROP TABLE plain;
 ALTER TABLE plain_new RENAME TO plain;
+ALTER TABLE empty_ones ADD COLUMN d TEXT;
+ALTER TABLE empty_ones ADD COLUMN e TEXT NOT NULL DEFAULT '';
+CREATE TABLE empty_new (id INTEGER PRIMARY KEY, a TEXT NOT NULL, b TEXT, c TEXT NOT NULL, d TEXT, e TEXT NOT NULL DEFAULT '');
+INSERT INTO empty_new SELECT id, a, b, c, d, e FROM empty_ones;
+DROP TABLE empty_ones;
+ALTER TABLE empty_new RENAME TO empty_ones;

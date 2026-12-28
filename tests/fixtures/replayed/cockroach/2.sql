@@ -1,0 +1,13 @@
+ALTER TYPE app.status ADD VALUE 'sent';
+ALTER TABLE app.orders DROP CONSTRAINT check_amount;
+ALTER TABLE app.orders ADD CONSTRAINT check_amount CHECK (amount BETWEEN 1 AND 9);
+ALTER TABLE app.orders DROP CONSTRAINT check_kind1;
+ALTER TABLE app.orders ADD COLUMN color STRING CHECK (color IN ('red', 'blue'));
+ALTER TABLE app.orders RENAME COLUMN note TO remark;
+ALTER TABLE plain RENAME TO plains;
+ALTER TABLE plains ADD CHECK (trim(name) != '');
+ALTER TABLE plains ADD COLUMN gone INT8;
+ALTER TABLE plains DROP COLUMN gone;
+CREATE INDEX by_size ON plains (size) WHERE size = 5;
+ALTER TABLE empty_ones ALTER COLUMN a SET NOT NULL;
+ALTER TABLE empty_ones ALTER COLUMN b DROP NOT NULL;

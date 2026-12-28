@@ -1,0 +1,14 @@
+ALTER TABLE base ADD (color varchar(5) COLLATE utf8mb4_bin CHECK (color IN ('red')), depth smallint), ADD INDEX by_size (size);
+ALTER TABLE base DROP FOREIGN KEY up, DROP INDEX IF EXISTS by_state, ADD COLUMN IF NOT EXISTS flag tinyint(1) NOT NULL DEFAULT 0 AFTER size;
+ALTER TABLE base DROP CONSTRAINT sized;
+ALTER TABLE base DROP CONSTRAINT CONSTRAINT_2;
+ALTER TABLE base ADD CONSTRAINT sized CHECK (size > 5);
+ALTER TABLE base ADD CHECK (code <> 'c');
+ALTER TABLE base MODIFY COLUMN state varchar(12) COLLATE utf8mb4_bin NOT NULL;
+ALTER TABLE base MODIFY COLUMN depth bigint unsigned NOT NULL DEFAULT 1;
+ALTER TABLE copied DROP CONSTRAINT CONSTRAINT_1;
+ALTER TABLE copied RENAME TO copies;
+ALTER TABLE copies DROP CONSTRAINT CONSTRAINT_3;
+ALTER TABLE kinds CHANGE `state` `status` enum('a','b','c') COLLATE utf8mb4_bin NOT NULL DEFAULT 'b';
+ALTER TABLE kinds DROP COLUMN `data`;
+ALTER TABLE empty_ones MODIFY a varchar(9) NOT NULL, MODIFY b varchar(8), CHANGE c f varchar(9);

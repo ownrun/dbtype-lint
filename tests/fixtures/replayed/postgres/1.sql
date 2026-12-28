@@ -24,3 +24,4 @@ CREATE TABLE same_name (kind text CONSTRAINT notes_kind_check1 CHECK (kind IN ('
 CREATE TABLE parts (kind text NOT NULL CHECK (kind IN ('p', 'q')), at int) PARTITION BY RANGE (at);
 CREATE TABLE parts_1 PARTITION OF parts FOR VALUES FROM (0) TO (10);
 CREATE UNLOGGED TABLE fast (state text CHECK (state IN ('on', 'off')));
+CREATE TABLE empty_ones (id serial PRIMARY KEY, a text, b text NOT NULL, c text NOT NULL, d int GENERATED ALWAYS AS IDENTITY, e text, f text, g int NOT NULL);

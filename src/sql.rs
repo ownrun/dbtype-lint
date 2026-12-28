@@ -8,10 +8,10 @@ use std::sync::Arc;
 
 use regex_syntax::hir::{Class, ClassUnicode, ClassUnicodeRange, Hir, HirKind, Look, Repetition};
 use sqlparser::ast::{
-    AlterTableOperation, ArrayElemTypeDef, BinaryOperator, CharacterLength, CheckConstraint,
-    ColumnOption, DataType, Expr, Function, FunctionArg, FunctionArgExpr, FunctionArguments, Ident,
-    InTarget, ObjectName, Spanned as _, Statement, TableConstraint, UnaryOperator,
-    UserDefinedTypeRepresentation, Value, visit_expressions_mut,
+    AlterColumnOperation, AlterTableOperation, ArrayElemTypeDef, BinaryOperator, CharacterLength,
+    CheckConstraint, ColumnOption, DataType, Expr, Function, FunctionArg, FunctionArgExpr,
+    FunctionArguments, Ident, InTarget, ObjectName, ReferentialAction, Spanned as _, Statement,
+    TableConstraint, UnaryOperator, UserDefinedTypeRepresentation, Value, visit_expressions_mut,
 };
 use sqlparser::dialect::PostgreSqlDialect;
 use sqlparser::keywords::Keyword;
@@ -20,6 +20,7 @@ use sqlparser::tokenizer::{Span, Token, TokenWithSpan, Tokenizer};
 use crate::Values;
 use crate::amount::Amounts;
 use crate::bytes::Bytes;
+use crate::checks::class;
 use crate::database::{Collation, Database, mysql_pattern, table_collation};
 use crate::pattern::{Pattern, character};
 use crate::report::{Finding, Kind, Place, Unreadable};
@@ -45,6 +46,8 @@ pub struct Item {
     pub default: Option<(Expr, Place)>,
     /// A migration that could not be followed can have changed it.
     pub doubt: Option<Unreadable>,
+    /// Whether the column can be NULL, if that is known.
+    pub takes_null: Option<bool>,
 }
 
 impl Item {
@@ -62,6 +65,7 @@ impl Item {
             checks: Vec::new(),
             default: None,
             doubt: None,
+            takes_null: None,
         }
     }
 
@@ -104,6 +108,7 @@ impl Item {
             checks: checks.into_iter().map(located).collect(),
             default: default.map(located),
             doubt: None,
+            takes_null: None,
         }
     }
 }
@@ -123,6 +128,12 @@ pub enum ValueType {
 pub struct Schema {
     pub database: Database,
     pub items: BTreeMap<String, Item>,
+    /// The tables, and whether all their columns are known.
+    pub tables: BTreeMap<String, bool>,
+    /// The conditions of partial indexes and rules over several columns, with their tables.
+    pub conditions: Vec<(String, Expr, Arc<Path>)>,
+    /// The columns that `ON DELETE SET NULL` empties.
+    pub emptied: Vec<String>,
     /// Rules that no type can hold: over several columns, or about other kinds of values.
     pub left_out: Vec<(String, Place)>,
     pub findings: Vec<Finding>,
@@ -231,21 +242,36 @@ impl Schema {
             (Keyword::CREATE, Keyword::TABLE | Keyword::DOMAIN | Keyword::TYPE) => true,
             // Owners, defaults and storage settings say nothing about values.
             (Keyword::ALTER, Keyword::TABLE | Keyword::DOMAIN | Keyword::TYPE) => {
-                tokens.iter().any(|token| match &token.token {
-                    Token::Word(word) => {
-                        matches!(
-                            word.keyword,
-                            Keyword::ADD | Keyword::DROP | Keyword::RENAME | Keyword::TYPE
-                        ) && token.span != start
-                            && word.keyword != object
-                    }
-                    _ => false,
-                })
+                let next = |at: usize| {
+                    let mut rest = tokens[at + 1..].iter();
+                    rest.find(|token| !matches!(token.token, Token::Whitespace(_)))
+                };
+                // `pg_dump` writes `ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY`.
+                let is_identity = |at: usize| {
+                    next(at).is_some_and(|token| {
+                        token.token.to_string().eq_ignore_ascii_case("generated")
+                    })
+                };
+                tokens
+                    .iter()
+                    .enumerate()
+                    .any(|(at, token)| match &token.token {
+                        Token::Word(word) => {
+                            !is_identity(at)
+                                && matches!(
+                                    word.keyword,
+                                    Keyword::ADD | Keyword::DROP | Keyword::RENAME | Keyword::TYPE
+                                )
+                                && token.span != start
+                                && word.keyword != object
+                        }
+                        _ => false,
+                    })
             }
             _ => false,
         };
         if !is_relevant {
-            return;
+            return self.read_other(tokens, file.path);
         }
         match self.database.parse(tokens) {
             Ok(Statement::CreateDomain(domain)) => {
@@ -282,6 +308,11 @@ impl Schema {
                     let what = format!("{name}: columns that a query makes");
                     self.left_out.push((what, file.place(table.name.span())));
                 }
+                let has_all = table.query.is_none()
+                    && table.like.is_none()
+                    && table.inherits.is_none()
+                    && table.partition_of.is_none();
+                self.tables.insert(name.clone(), has_all);
                 let collation = table_collation(&table.table_options.to_string());
                 let is_about = |check: &CheckConstraint, column: &Ident| {
                     let mut words = values_in(&check.expr.to_string()).into_iter();
@@ -315,11 +346,22 @@ impl Schema {
                         self.database
                             .collation(options.clone(), collation.as_deref()),
                     );
+                    item.takes_null =
+                        Some(Database::takes_null(&column.data_type, options.clone()));
                     item.is_reference = options
                         .clone()
                         .any(|option| matches!(option, ColumnOption::ForeignKey(_)));
                     self.items.insert(column_key(&name, &column.name), item);
                 });
+                let keys = table.columns.iter().flat_map(|column| {
+                    let options = column.options.iter();
+                    options.filter_map(move |option| match &option.option {
+                        ColumnOption::ForeignKey(key) => Some((column, key)),
+                        _ => None,
+                    })
+                });
+                keys.filter(|(_, key)| key.on_delete == Some(ReferentialAction::SetNull))
+                    .for_each(|(column, _)| self.emptied.push(column_key(&name, &column.name)));
                 let columns: Vec<_> = table.columns.iter().map(|c| c.name.clone()).collect();
                 // A rule after one column can be about another.
                 let others = table.columns.iter().flat_map(|column| {
@@ -352,12 +394,16 @@ impl Schema {
                         AlterTableOperation::AddConstraint { constraint, .. } => {
                             self.constrain(file.path, &name, &columns, constraint);
                         }
+                        AlterTableOperation::AlterColumn { column_name, op } => {
+                            self.alter_null(&name, column_name, op);
+                        }
                         AlterTableOperation::AddColumn { .. }
                         | AlterTableOperation::DropColumn { .. }
                         | AlterTableOperation::RenameColumn { .. }
                         | AlterTableOperation::ModifyColumn { .. }
                         | AlterTableOperation::ChangeColumn { .. }
                         | AlterTableOperation::DropConstraint { .. } => {
+                            self.tables.insert(name.clone(), false);
                             self.refuse(file.place(start), "a change of a table", NOT_CURRENT);
                         }
                         _ => {}
@@ -365,6 +411,49 @@ impl Schema {
             }
             Ok(_) => self.refuse(file.place(start), "a change of a type", NOT_CURRENT),
             Err(err) => self.refuse(file.place(start), "this statement", &err.to_string()),
+        }
+    }
+
+    /// `ALTER TABLE users ALTER COLUMN name SET NOT NULL`, and the condition of an index.
+    fn read_other(&mut self, tokens: &[TokenWithSpan], path: &Arc<Path>) {
+        let words = tokens.iter().filter_map(|token| match &token.token {
+            Token::Word(word) => Some(word.keyword),
+            _ => None,
+        });
+        let words: Vec<_> = words.take(3).collect();
+        let is_known = matches!(
+            words[..],
+            [Keyword::ALTER, Keyword::TABLE, ..]
+                | [Keyword::CREATE, Keyword::INDEX, ..]
+                | [Keyword::CREATE, Keyword::UNIQUE, Keyword::INDEX]
+        );
+        if !is_known {
+            return;
+        }
+        let alter = match self.database.parse(tokens) {
+            Ok(Statement::AlterTable(alter)) => alter,
+            Ok(Statement::CreateIndex(index)) => {
+                let table = key(&index.table_name);
+                let condition = index.predicate.map(|expr| (table, expr, Arc::clone(path)));
+                return self.conditions.extend(condition);
+            }
+            _ => return,
+        };
+        for operation in &alter.operations {
+            if let AlterTableOperation::AlterColumn { column_name, op } = operation {
+                self.alter_null(&key(&alter.name), column_name, op);
+            }
+        }
+    }
+
+    fn alter_null(&mut self, table: &str, column: &Ident, change: &AlterColumnOperation) {
+        let takes_null = match change {
+            AlterColumnOperation::SetNotNull => false,
+            AlterColumnOperation::DropNotNull => true,
+            _ => return,
+        };
+        if let Some(item) = self.items.get_mut(&column_key(table, column)) {
+            item.takes_null = Some(takes_null);
         }
     }
 
@@ -379,8 +468,19 @@ impl Schema {
         let file = &File { path };
         match constraint {
             TableConstraint::ForeignKey(key) => key.columns.iter().for_each(|column| {
+                if key.on_delete == Some(ReferentialAction::SetNull) {
+                    self.emptied.push(column_key(table, column));
+                }
                 if let Some(item) = self.items.get_mut(&column_key(table, column)) {
                     item.is_reference = true;
+                }
+            }),
+            TableConstraint::PrimaryKey(key) => key.columns.iter().for_each(|column| {
+                let Expr::Identifier(column) = &column.column.expr else {
+                    return;
+                };
+                if let Some(item) = self.items.get_mut(&column_key(table, column)) {
+                    item.takes_null = Some(false);
                 }
             }),
             TableConstraint::Check(check) if check.enforced != Some(false) => {
@@ -402,6 +502,8 @@ impl Schema {
                     let names: Vec<_> = used.iter().map(|column| column.value.as_str()).collect();
                     let what = format!("{table}: a rule over {}", names.join(", "));
                     self.left_out.push((what, checked(file, check).1));
+                    let own = (table.to_owned(), (*check.expr).clone(), Arc::clone(path));
+                    self.conditions.push(own);
                 }
             }
             _ => {}
@@ -424,6 +526,12 @@ impl Schema {
                 NOT_CURRENT,
             );
         }
+    }
+
+    /// A domain can refuse NULL for all its columns, and the linter does not read that.
+    pub fn is_never_null(&self, item: &Item) -> bool {
+        let base = self.base(item).and_then(|name| self.items.get(name));
+        base.is_some_and(|base| !base.is_list())
     }
 
     /// The type with this name, which can leave out the schema if only one type has the name.
@@ -703,12 +811,18 @@ impl Reader<'_> {
         plain(&bare(expr).to_string()) == plain(&form.replace("value", self.value))
     }
 
+    /// What `trim` takes away.
+    fn space(&self) -> Set {
+        let all = (self.database == Database::Cockroach).then(|| class(r"\s"));
+        all.flatten().unwrap_or_else(space)
+    }
+
     fn is_length(&self, expr: &Expr) -> bool {
         if self.is(expr, "octet_length(value)") {
             self.needs_ascii(expr, "this counts bytes, not characters");
             return true;
         }
-        if self.database == Database::Mysql && self.is(expr, "length(value)") {
+        if self.database.is_mysql() && self.is(expr, "length(value)") {
             self.needs_ascii(expr, "MySQL counts bytes here, not characters");
             return true;
         }
@@ -742,9 +856,7 @@ impl Reader<'_> {
         match bare(expr) {
             Expr::Value(value) => match &value.value {
                 Value::SingleQuotedString(text) => Ok(text.clone()),
-                Value::DoubleQuotedString(text) if self.database == Database::Mysql => {
-                    Ok(text.clone())
-                }
+                Value::DoubleQuotedString(text) if self.database.is_mysql() => Ok(text.clone()),
                 other => self.refuse(expr, format!("expected a text, found {other}")),
             },
             // SQLite takes "a" for a text if there is no such column.
@@ -998,7 +1110,7 @@ impl Reader<'_> {
             // Something else than spaces.
             Expr::BinaryOp { left, op, right } if self.is_trimmed_length(left) => {
                 match (op, self.number(right)?) {
-                    (Op::Gt | Op::NotEq, 0) | (Op::GtEq, 1) => Ok(Rule::beyond(space())),
+                    (Op::Gt | Op::NotEq, 0) | (Op::GtEq, 1) => Ok(Rule::beyond(self.space())),
                     _ => self.refuse(expr, "cannot read this rule"),
                 }
             }
@@ -1025,7 +1137,7 @@ impl Reader<'_> {
                 expr: subject,
                 pattern,
                 ..
-            } if self.database == Database::Mysql && self.is(subject, "value") => {
+            } if self.database.is_mysql() && self.is(subject, "value") => {
                 self.regexp(pattern, !negated, false)
             }
             // MySQL writes `REGEXP` and `NOT REGEXP` like this.
@@ -1101,7 +1213,7 @@ impl Reader<'_> {
                 Op::PGRegexNotMatch if self.database == Database::Sqlite => self.glob(right, false),
                 Op::PGRegexMatch => self.pattern(right, true),
                 Op::PGRegexNotMatch => self.pattern(right, false),
-                Op::Eq if self.is_trimmed(right) => Ok(Rule::trimmed(&space())),
+                Op::Eq if self.is_trimmed(right) => Ok(Rule::trimmed(&self.space())),
                 // pg_dump writes LIKE like this.
                 Op::PGLikeMatch => self.like(right, true),
                 Op::PGNotLikeMatch => self.like(right, false),
@@ -1124,7 +1236,7 @@ impl Reader<'_> {
                 Op::Eq => Ok(Rule::listed([self.text(right)?])),
                 Op::NotEq => Ok(match self.text(right)? {
                     text if text.is_empty() && self.collation.ignores_last_spaces => {
-                        Rule::beyond(space())
+                        Rule::beyond(self.space())
                     }
                     text if text.is_empty() => Rule::length(1, None),
                     text => {
@@ -1138,7 +1250,7 @@ impl Reader<'_> {
                 left,
                 op: Op::NotEq,
                 right,
-            } if self.is_trimmed(left) && self.is(right, "''") => Ok(Rule::beyond(space())),
+            } if self.is_trimmed(left) && self.is(right, "''") => Ok(Rule::beyond(self.space())),
             _ => self.refuse(expr, "cannot read this rule"),
         }
     }
@@ -1187,7 +1299,11 @@ impl Reader<'_> {
     fn pattern(&self, expr: &Expr, matches: bool) -> Result<Rule, Unreadable> {
         let pattern = self.text(expr)?;
         // PostgreSQL counts these as control characters in every language setting.
-        let plain = pattern.replace("[:cntrl:]", r"\u0001-\u001f\u007f-\u009f");
+        let control = match self.database {
+            Database::Cockroach => r"\u0001-\u001f\u007f",
+            _ => r"\u0001-\u001f\u007f-\u009f",
+        };
+        let plain = pattern.replace("[:cntrl:]", control);
         self.check_syntax(expr, &plain)?;
         self.matching(expr, &plain, matches)
     }
@@ -1222,13 +1338,14 @@ impl Reader<'_> {
     /// Read `REGEXP` of MySQL.
     fn regexp(&self, expr: &Expr, matches: bool, has_capitals: bool) -> Result<Rule, Unreadable> {
         let pattern = self.text(expr)?;
-        if pattern.is_empty() {
+        let is_maria = self.database == Database::Mariadb;
+        if pattern.is_empty() && !is_maria {
             return self.refuse(expr, "MySQL gives an error for an empty pattern");
         }
         if !has_capitals {
             self.needs_capitals(expr, &pattern)?;
         }
-        let Some((plain, has_end)) = mysql_pattern(&pattern, self.takes_line) else {
+        let Some((plain, has_end)) = mysql_pattern(&pattern, self.takes_line, is_maria) else {
             return self.refuse(expr, "cannot read this pattern");
         };
         if has_end && matches {
@@ -1286,7 +1403,7 @@ impl Reader<'_> {
 
     fn matching(&self, expr: &Expr, plain: &str, matches: bool) -> Result<Rule, Unreadable> {
         let parsed = regex_syntax::ParserBuilder::new()
-            .dot_matches_new_line(true)
+            .dot_matches_new_line(self.database != Database::Cockroach)
             .build()
             .parse(plain);
         let hir = match parsed {

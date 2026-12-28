@@ -4,7 +4,7 @@ version = "0.8.0"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/ownrun/dbtype-lint"
-description = "Checks that PostgreSQL, MySQL and SQLite columns and types accept the same values as their Rust, Go or TypeScript types"
+description = "Checks that PostgreSQL, MySQL, SQLite, MariaDB and CockroachDB columns and types accept the same values as their Rust, Go or TypeScript types"
 publish = false
 
 [dependencies]

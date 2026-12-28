@@ -1,6 +1,7 @@
 //! Read the rules of Rust types: enums, `nutype` newtypes, and newtypes that check their text in
 //! `FromStr`, `TryFrom` or a constructor.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
@@ -24,6 +25,7 @@ use crate::pattern::Pattern;
 use crate::prisma::{PRISMA, is_prisma};
 use crate::report::{Finding, Kind, Place, Unreadable};
 use crate::rule::{Rule, Set};
+use crate::stored::{Basic, Native};
 use crate::{Values, plain};
 
 type FilePath = Arc<Path>;
@@ -57,6 +59,7 @@ pub struct Column {
     pub is_explicit: bool,
     pub place: Place,
     pub holds: Holds,
+    pub native: Native,
 }
 
 #[derive(Debug, Clone)]
@@ -148,6 +151,9 @@ pub struct Field<'a> {
     pub name: String,
     pub place: Place,
     pub held: Held<'a>,
+    /// The name of its column in the code.
+    pub column: String,
+    pub native: Native,
     /// Diesel names the table, so the name of the struct does not matter.
     is_certain: bool,
 }
@@ -178,7 +184,8 @@ impl RustType {
         };
         let new = found(&item.attrs, ("diesel", "table_name"));
         let old = found(&item.attrs, ("table_name", ""));
-        new.iter().chain(&old).find_map(identifier)
+        let sea = found(&item.attrs, ("sea_orm", "table_name"));
+        new.iter().chain(&old).chain(&sea).find_map(identifier)
     }
 
     /// Whether the name is the one of the table, or its singular: `User` for `users`.
@@ -200,44 +207,81 @@ impl RustType {
         name == table || is_plural("", "s") || is_plural("", "es") || is_plural("y", "ies")
     }
 
-    /// The fields that hold the column. Several only if the code is wrong.
-    fn fields<'a>(&'a self, source: &'a Crate, table: &str, column: &str) -> Vec<Field<'a>> {
+    /// Whether this is a struct for the rows of the table.
+    fn is_row_of(&self, table: &str) -> bool {
+        match &self.definition {
+            Definition::Struct(_) => match self.table() {
+                Some(name) => table.rsplit('.').next() == Some(&name.to_lowercase()),
+                None => self.is_named_after(table),
+            },
+            Definition::Row { table: own, .. } => match own {
+                Some(name) => plain(name) == plain(table),
+                None => self.is_named_after(table),
+            },
+            _ => false,
+        }
+    }
+
+    /// The fields that hold the column of its table. Several only if the code is wrong.
+    fn fields<'a>(&'a self, source: &'a Crate, column: &str) -> Vec<Field<'a>> {
         let item = match &self.definition {
             Definition::Struct(item) => item,
             Definition::Row {
                 table: own,
                 columns,
             } => {
-                let is_row = match own {
-                    Some(name) => plain(name) == plain(table),
-                    None => self.is_named_after(table),
-                };
                 let is_meant = |one: &&Column| match one.is_explicit {
                     true => one.name.to_lowercase() == column,
                     false => plain(&one.name) == plain(column),
                 };
-                let found = columns.iter().filter(|_| is_row).filter(is_meant);
+                let found = columns.iter().filter(is_meant);
                 return found
                     .map(|one| Field {
                         name: one.field.clone(),
                         place: one.place.clone(),
                         held: source.held_in(&one.holds, self),
                         is_certain: own.is_some() || one.is_explicit,
+                        column: one.name.clone(),
+                        native: match own.is_some() || one.is_explicit {
+                            true => one.native.clone(),
+                            false => Native::default(),
+                        },
                     })
                     .collect();
             }
             _ => return Vec::new(),
         };
-        let explicit = self.table();
-        let is_row = match &explicit {
-            Some(name) => table.rsplit('.').next() == Some(&name.to_lowercase()),
-            None => self.is_named_after(table),
-        };
-        let fields = item.fields.iter().filter(|_| is_row);
-        let named = fields.filter_map(|field| {
+        let mut fields = self.struct_fields(source, item, self.table().is_some());
+        fields.retain(|field| field.column.to_lowercase() == column);
+        fields
+    }
+
+    fn struct_fields<'a>(
+        &self,
+        source: &'a Crate,
+        item: &ItemStruct,
+        is_certain: bool,
+    ) -> Vec<Field<'a>> {
+        // Others can be only written, or filled by hand.
+        let derives = metas(&item.attrs).into_iter();
+        let derives: Vec<_> = derives
+            .filter(|meta| meta.path().is_ident("derive"))
+            .flat_map(|meta| flat(meta.to_token_stream()))
+            .collect();
+        let has = |names: &[&str]| derives.iter().any(|one| names.contains(&one.as_str()));
+        let (is_read, is_named) = (has(READ), has(NAMED));
+        let named = item.fields.iter().filter_map(|field| {
             let ident = field.ident.as_ref()?;
             let (name, is_unread) = column_name(&field.attrs, ident)?;
-            (name.to_lowercase() == column).then(|| Field {
+            Some(Field {
+                native: Native {
+                    is_column: is_named && !is_computed(&field.attrs),
+                    ..match is_read && !is_unread && !is_converted(&field.attrs) {
+                        true => source.native(&field.ty),
+                        false => Native::default(),
+                    }
+                },
+                column: name,
                 name: format!("{}.{}", self.name, ident),
                 place: place(&self.path, ident.span()),
                 held: if is_unread {
@@ -245,11 +289,56 @@ impl RustType {
                 } else {
                     source.held_by(&field.ty, self)
                 },
-                is_certain: explicit.is_some(),
+                is_certain,
             })
         });
         named.collect()
     }
+}
+
+/// The traits of structs that a query fills, from sqlx, Diesel and SeaORM.
+const READ: &[&str] = &[
+    "FromRow",
+    "Queryable",
+    "QueryableByName",
+    "DeriveEntityModel",
+];
+
+/// The traits that need a column with the name of each field. `Queryable` goes by the position.
+const NAMED: &[&str] = &[
+    "Selectable",
+    "Insertable",
+    "AsChangeset",
+    "DeriveEntityModel",
+];
+
+/// Such as `diesel(select_expression = ...)` and `sea_orm(ignore)`.
+fn is_computed(attributes: &[Attribute]) -> bool {
+    let named = ["diesel", "sea_orm"].into_iter();
+    let mut options = named.flat_map(|name| {
+        let all = found(attributes, (name, "")).into_iter();
+        all.flat_map(|meta| options(&meta)).collect::<Vec<_>>()
+    });
+    let names = ["select_expression", "skip_insertion", "ignore"];
+    options.any(|one| names.iter().any(|name| one.path().is_ident(name)))
+}
+
+/// `sqlx(try_from = "String")` and others turn the value of the column into another one.
+fn is_converted(attributes: &[Attribute]) -> bool {
+    let known = [
+        "rename",
+        "column_name",
+        "primary_key",
+        "auto_increment",
+        "unique",
+        "indexed",
+    ];
+    let named = ["sqlx", "diesel", "sea_orm"].into_iter();
+    let mut options = named.flat_map(|name| {
+        let all = found(attributes, (name, "")).into_iter();
+        all.flat_map(|meta| options(&meta)).collect::<Vec<_>>()
+    });
+    options.any(|one| !known.iter().any(|name| one.path().is_ident(name)))
 }
 
 /// The column of a field, and whether Diesel stores another type. Nothing if it has no column.
@@ -262,6 +351,7 @@ fn column_name(attributes: &[Attribute], ident: &syn::Ident) -> Option<(String, 
         ("sqlx", "rename"),
         ("diesel", "column_name"),
         ("column_name", ""),
+        ("sea_orm", "column_name"),
     ];
     let mut renames = renames.iter().flat_map(|one| found(attributes, *one));
     let name = match renames.next() {
@@ -296,6 +386,10 @@ pub struct Crate {
     calls: Vec<(FilePath, SynPath, TokenStream)>,
     pub findings: Vec<Finding>,
     pub language: Language,
+    /// The columns in `COALESCE(name, '')` and `IFNULL(name, '')` anywhere in the code.
+    pub replaced: BTreeSet<String>,
+    /// The structs for the rows of a table, by its name and the number of types when it was asked.
+    rows: RefCell<BTreeMap<(String, usize), Vec<usize>>>,
 }
 
 fn place(path: &FilePath, span: Span) -> Place {
@@ -651,14 +745,87 @@ impl Crate {
 
     /// The fields that hold a column of a table. If Diesel names the table of some, only those.
     pub fn fields(&self, table: &str, column: &str) -> Vec<Field<'_>> {
-        let types = self.types.iter();
-        let all: Vec<_> = types
-            .flat_map(|ty| ty.fields(self, table, column))
-            .collect();
+        // Asked for each column of the table, and slow for a large project.
+        let mut known = self.rows.borrow_mut();
+        let rows = known
+            .entry((table.to_owned(), self.types.len()))
+            .or_insert_with(|| {
+                let all = self.types.iter().enumerate();
+                let own = all.filter(|(_, ty)| ty.is_row_of(table));
+                own.map(|(at, _)| at).collect()
+            })
+            .clone();
+        drop(known);
+        let types = rows.iter().filter_map(|at| self.types.get(*at));
+        let all: Vec<_> = types.flat_map(|ty| ty.fields(self, column)).collect();
         let has_certain = all.iter().any(|field| field.is_certain);
         all.into_iter()
             .filter(|field| field.is_certain || !has_certain)
             .collect()
+    }
+
+    /// The fields that the code calls columns, with the table that it names.
+    pub fn columns(&self) -> Vec<(String, Field<'_>)> {
+        let of = |ty: &RustType| match &ty.definition {
+            Definition::Row {
+                table: Some(table),
+                columns,
+            } => {
+                let columns = columns.iter().filter(|one| one.native.is_column);
+                let fields = columns.map(|one| Field {
+                    name: one.field.clone(),
+                    place: one.place.clone(),
+                    held: Held::Plain,
+                    column: one.name.clone(),
+                    native: one.native.clone(),
+                    is_certain: true,
+                });
+                fields.map(|field| (table.clone(), field)).collect()
+            }
+            Definition::Struct(item) => match ty.table() {
+                Some(table) => {
+                    let fields = ty.struct_fields(self, item, true).into_iter();
+                    let fields = fields.filter(|field| field.native.is_column);
+                    fields.map(|field| (table.clone(), field)).collect()
+                }
+                None => Vec::new(),
+            },
+            _ => Vec::new(),
+        };
+        self.types.iter().flat_map(of).collect()
+    }
+
+    /// What a field holds that a query fills.
+    fn native(&self, ty: &Type) -> Native {
+        let inner = without_option(ty);
+        let is_option = !std::ptr::eq(inner, ty) && !matches!(ty, Type::Reference(_));
+        let name = inner.to_token_stream().to_string().replace(' ', "");
+        let last = name.rsplit("::").next().unwrap_or(&name);
+        let basic = match last {
+            "String" => Some(Basic::Text),
+            "bool" => Some(Basic::Bool),
+            "Vec<u8>" => Some(Basic::Bytes),
+            _ => integer(last).map(Basic::Whole),
+        };
+        // An alias can be an `Option` too.
+        let known = [
+            "Uuid",
+            "DateTime<Utc>",
+            "NaiveDateTime",
+            "NaiveDate",
+            "OffsetDateTime",
+        ];
+        let is_known = basic.is_some()
+            || known.contains(&last)
+            || self.types.iter().any(|one| one.name == last);
+        Native {
+            takes_null: match is_option {
+                true => Some(true),
+                false => is_known.then_some(false),
+            },
+            basic,
+            is_column: true,
+        }
     }
 
     /// The type of a field in another language.

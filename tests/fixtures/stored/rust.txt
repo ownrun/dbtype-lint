@@ -1,0 +1,16 @@
+differ: orders.amount holds numbers that do not fit into Order.amount
+differ: orders.note can be NULL, and Order.note cannot
+differ: orders.shipped_at can be NULL, and Order.shipped_at cannot
+differ: parcels.weight and Row.weight hold other kinds of values
+differ: the table parcels has no column for Row.gone
+differ: the table users has no column for Model.email
+differ: ON DELETE SET NULL can never empty orders.owner_id
+differ: orders.status can never hold `payed`
+differ: orders.status can never hold `lost_too`
+differ: orders.status can never hold `open`
+differ: orders.status can never hold `cancelled`
+differ: orders.status can never hold `done`
+differ: orders.status can never hold `sent`
+differ: orders.status can never hold `again`
+differ: orders.status can never hold `created`
+differ: orders.status can never hold `lost`
