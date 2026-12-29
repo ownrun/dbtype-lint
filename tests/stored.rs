@@ -516,6 +516,11 @@ fn findings_can_be_ignored_or_only_maybe_wrong() -> anyhow::Result<()> {
     );
     assert!(text.contains("maybe: this SQL names `orders.id`"), "{text}");
 
+    let (text, _) = lint(&folder, &[&options[..], &["--maybe", "--github"]].concat())?;
+    let shown = || text.lines().filter(|one| one.starts_with("::error "));
+    assert!(shown().any(|one| one.contains("no column `a4`")), "{text}");
+    assert!(shown().all(|one| !one.contains("`a5`")), "{text}");
+
     for ignored in ["unknown-column", "unknown-column=go/users.go"] {
         let (text, _) = lint(&folder, &[&options[..], &["--ignore", ignored]].concat())?;
         assert_eq!(differ(&text), Vec::<String>::new(), "{text}");

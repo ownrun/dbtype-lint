@@ -87,6 +87,9 @@ For another language, write `go: store`, `typescript: src`, `java: src` or `kotl
 The action downloads the binary of its release, also if you pin the commit of that release. For other source, such
 as that of `main`, it builds the linter, which needs Rust.
 
+GitHub shows up to ten findings at their lines in the pull request, and the log has all of them. If you run the
+linter in a step of your own, `--github` does the same.
+
 ### Start with an old project
 
 An old project can have many columns without a type, or with one that cannot be compared. Put them in

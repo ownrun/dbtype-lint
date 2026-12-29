@@ -74,4 +74,4 @@ runs:
         SINCE: ${{ inputs.since }}
         IGNORE: ${{ inputs.ignore }}
       # shellcheck disable=SC2086 # The paths are split at spaces.
-      run: ~/.dbtype-lint/bin/dbtype-lint --database "$DATABASE" ${SQL:+--sql $SQL} ${MIGRATIONS:+--migrations $MIGRATIONS} ${RUST:+--rust $RUST} ${GO:+--go $GO} ${TYPESCRIPT:+--typescript $TYPESCRIPT} ${JAVA:+--java $JAVA} ${KOTLIN:+--kotlin $KOTLIN} ${KNOWN:+--known "$KNOWN"} ${SINCE:+--since "$SINCE"} ${IGNORE:+--ignore $IGNORE}
+      run: ~/.dbtype-lint/bin/dbtype-lint --github --database "$DATABASE" ${SQL:+--sql $SQL} ${MIGRATIONS:+--migrations $MIGRATIONS} ${RUST:+--rust $RUST} ${GO:+--go $GO} ${TYPESCRIPT:+--typescript $TYPESCRIPT} ${JAVA:+--java $JAVA} ${KOTLIN:+--kotlin $KOTLIN} ${KNOWN:+--known "$KNOWN"} ${SINCE:+--since "$SINCE"} ${IGNORE:+--ignore $IGNORE}
