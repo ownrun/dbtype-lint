@@ -1,6 +1,6 @@
 //! Read the syntax tree of Python: expressions, imports, classes and what they assign.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use tree_sitter::Node;
 
@@ -23,6 +23,7 @@ pub(super) enum Expr {
     Either(Vec<Expr>),
     /// Also a tuple.
     List(Vec<Expr>),
+    Map(Vec<(Expr, Expr)>),
     /// The code of a `lambda`.
     Lambda(String),
     /// `[one.value for one in Status]`: the code, and what it goes through.
@@ -116,6 +117,82 @@ fn path_of(text: &str) -> Option<Vec<String>> {
     is_path.then(|| parts.into_iter().map(str::to_owned).collect())
 }
 
+/// Put what a name stands for in its place.
+fn rename(expr: &mut Expr, names: &BTreeMap<String, Expr>) {
+    let path = |name: &mut Vec<String>| {
+        if let Some(Expr::Name(new)) = name.first().and_then(|first| names.get(first)) {
+            name.splice(..1, new.iter().cloned());
+        }
+    };
+    match expr {
+        Expr::Name(name) => match name.first().and_then(|first| names.get(first)) {
+            Some(Expr::Name(_)) => path(name),
+            Some(value) if name.len() == 1 => *expr = value.clone(),
+            _ => {}
+        },
+        Expr::Call(call) => {
+            path(&mut call.name);
+            let all = call.arguments.iter_mut().map(|(_, value)| value);
+            all.chain(call.spread.as_deref_mut())
+                .for_each(|one| rename(one, names));
+        }
+        Expr::Of(name, all) => {
+            path(name);
+            all.iter_mut().for_each(|one| rename(one, names));
+        }
+        Expr::Either(all) | Expr::List(all) => all.iter_mut().for_each(|one| rename(one, names)),
+        Expr::Map(all) => all.iter_mut().for_each(|(key, value)| {
+            rename(key, names);
+            rename(value, names);
+        }),
+        Expr::Each(_, from) => path(from),
+        Expr::Text(_)
+        | Expr::Number(_)
+        | Expr::Flag(_)
+        | Expr::None
+        | Expr::Lambda(_)
+        | Expr::Other => {}
+    }
+}
+
+impl Top {
+    /// Give the names from these libraries their whole path, also if the import renames them:
+    /// `from enum import Enum as PyEnum`.
+    pub(super) fn name_libraries(&mut self) {
+        const KNOWN: &[&str] = &[
+            "enum",
+            "strenum",
+            "backports",
+            "typing",
+            "typing_extensions",
+            "sqlalchemy",
+        ];
+        let is_own = |name: &str| self.items.iter().any(|(own, _)| own == name);
+        let imports = self.imports.iter().filter(|(own, import)| {
+            let first = import.module.first().map_or("", String::as_str);
+            import.level == 0 && KNOWN.contains(&first) && !is_own(own)
+        });
+        let names: BTreeMap<_, _> = imports
+            .map(|(own, import)| {
+                let path = import.module.iter().chain(&import.name).cloned();
+                (own.clone(), Expr::Name(path.collect()))
+            })
+            .collect();
+        for (_, item) in &mut self.items {
+            match item {
+                Item::Class(class) => {
+                    let all = class.attributes.iter_mut();
+                    let all = all.flat_map(|one| one.ty.iter_mut().chain(&mut one.value));
+                    all.chain(&mut class.bases)
+                        .for_each(|one| rename(one, &names));
+                }
+                Item::Value(value, _) => rename(value, &names),
+                Item::Function => {}
+            }
+        }
+    }
+}
+
 /// The parts of a literal: whether it is raw or has parts to fill in, and its own text.
 pub fn literal<'a>(file: File<'a>, node: Node<'_>) -> Option<(String, &'a str, usize)> {
     let all = children(node);
@@ -179,6 +256,15 @@ pub(super) fn expr(file: File<'_>, node: Node<'_>) -> Expr {
         "none" => Expr::None,
         "identifier" | "attribute" => path(node).map_or(Expr::Other, Expr::Name),
         "list" | "tuple" | "set" => Expr::List(all(node)),
+        "dictionary" => {
+            let all = children(node).into_iter();
+            let all = all.map(|one| {
+                let side = |name: &str| one.child_by_field_name(name);
+                let side = |name: &str| side(name).map_or(Expr::Other, |one| expr(file, one));
+                (side("key"), side("value"))
+            });
+            Expr::Map(all.collect())
+        }
         "lambda" => Expr::Lambda(file.text(node).to_owned()),
         "list_comprehension" => {
             let each = children(node).into_iter();
@@ -468,6 +554,17 @@ fn classes(file: File<'_>, node: Node<'_>, outer: Option<&str>, found: &mut Top)
     let bases = bases.map(children).unwrap_or_default().into_iter();
     let bases = bases.filter(|one| one.kind() != "keyword_argument");
     class.bases = bases.map(|one| expr(file, one)).collect();
+    // Names that the body of the class defines come before those of the file.
+    let nested = children(body).into_iter().filter_map(|one| {
+        let inner = one.child_by_field_name("definition").unwrap_or(one);
+        let name = inner.child_by_field_name("name")?;
+        (inner.kind() == "class_definition").then(|| file.text(name))
+    });
+    let path = |inner: &str| {
+        let outer = class.name.split('.').chain([inner]);
+        Expr::Name(outer.map(str::to_owned).collect())
+    };
+    let mut names: BTreeMap<_, _> = nested.map(|one| (one.to_owned(), path(one))).collect();
     for one in children(body) {
         match one.kind() {
             "class_definition" => classes(file, one, Some(&class.name), found),
@@ -481,7 +578,11 @@ fn classes(file: File<'_>, node: Node<'_>, outer: Option<&str>, found: &mut Top)
                 let inner = one.child_by_field_name("definition");
                 let name = inner.and_then(|inner| inner.child_by_field_name("name"));
                 match (inner, declared(file, one)) {
-                    (_, Some(attribute)) => class.attributes.push(attribute),
+                    // The code in a method does not see the names of the class.
+                    (_, Some(mut attribute)) => {
+                        attribute.ty.iter_mut().for_each(|ty| rename(ty, &names));
+                        class.attributes.push(attribute);
+                    }
                     (Some(inner), _) if inner.kind() == "class_definition" => {
                         classes(file, inner, Some(&class.name), found);
                     }
@@ -491,7 +592,20 @@ fn classes(file: File<'_>, node: Node<'_>, outer: Option<&str>, found: &mut Top)
                 }
             }
             "expression_statement" => match attribute(file, one) {
-                Some(attribute) => class.attributes.push(attribute),
+                Some(mut attribute) => {
+                    attribute.ty.iter_mut().for_each(|ty| rename(ty, &names));
+                    match &mut attribute.value {
+                        // It can be the second name of a member.
+                        None | Some(Expr::Name(_)) => {}
+                        Some(value) => {
+                            rename(value, &names);
+                            if matches!(value, Expr::Text(_) | Expr::List(_) | Expr::Of(..)) {
+                                names.insert(attribute.name.clone(), value.clone());
+                            }
+                        }
+                    }
+                    class.attributes.push(attribute);
+                }
                 None => {
                     let inner = children(one);
                     class.has_more |= inner

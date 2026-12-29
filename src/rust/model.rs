@@ -6,6 +6,7 @@ use std::sync::Arc;
 use syn::{Block, ItemEnum, ItemStruct, Meta, Signature, Type};
 
 use super::attributes::{embedded, found, identifier};
+use crate::compare::is_table;
 use crate::report::{Place, Unreadable};
 use crate::stored::Native;
 use crate::{Values, plain};
@@ -84,6 +85,8 @@ pub struct RustType {
     pub place: Place,
     pub(super) definition: Definition,
     pub(super) path: FilePath,
+    /// Fields can hold it, but no SQL type of its name belongs to it.
+    pub is_only_for_field: bool,
 }
 
 #[derive(Debug)]
@@ -178,6 +181,7 @@ impl RustType {
             path: Arc::clone(&place.path),
             place,
             definition,
+            is_only_for_field: false,
         }
     }
 
@@ -188,14 +192,18 @@ impl RustType {
     /// Whether an SQL type has this name. `Order$Status` in Java can be `status` or `order_status`.
     pub fn is_called(&self, sql: &str) -> bool {
         let last = self.name.rsplit('$').next().unwrap_or(&self.name);
-        [&self.name, last]
-            .iter()
-            .any(|name| plain(name) == plain(sql))
+        let mut names = [&self.name, last].into_iter();
+        !self.is_only_for_field && names.any(|name| plain(name) == plain(sql))
     }
 
     /// Whether nothing says how code writes this enum.
     pub const fn has_ways(&self) -> bool {
         matches!(self.definition, Definition::Ways(_))
+    }
+
+    /// The same, also if a method writes it.
+    pub const fn is_enum_of_code(&self) -> bool {
+        matches!(self.definition, Definition::Ways(_) | Definition::ByHand)
     }
 
     /// Whether code can make other values than those that are known.
@@ -274,7 +282,7 @@ impl RustType {
                 None => self.is_named_after(table),
             },
             Definition::Row { table: own, .. } => match own {
-                Some(name) => plain(name) == plain(table),
+                Some(name) => is_table(name, table),
                 None => self.is_named_after(table),
             },
             _ => false,

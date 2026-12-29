@@ -453,8 +453,10 @@ Both are read with `--java` and with `--kotlin`. The option only decides the nam
   the values, such as `new`, unless `values_callable` says so. The messages say `Status by name` or
   `Status by value`. If a type of your own or a `type_annotation_map` writes the enum, the linter takes the way that
   shares a value with the SQL.
-- **SQL in code:** also `text("...")`, `%s`, `%(id)s` and `:id`. For PostgreSQL, SQL with `?` is skipped, as only the
-  driver for SQLite takes that.
+- **Schemas:** with `{"schema": "auth"}` in `__table_args__`, or `schema="auth"`, a model of `auth.users` is not
+  compared with `public.users`.
+- **SQL in code:** also `text("...")`, `%s`, `%(id)s` and `:id`. SQL with the placeholders of
+  another database is skipped, such as `?` for PostgreSQL and `%s` for SQLite.
 - **Not read:** Alembic and Django migrations. Give the linter the output of `pg_dump --schema-only`. Also not read are
   the models of Django and SQLModel, the checks of Pydantic, and the length in `String(20)`.
 

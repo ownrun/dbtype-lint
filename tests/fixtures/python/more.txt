@@ -1,0 +1,11 @@
+match: helped and helped
+match: size and Size
+match: span and Span
+match: state and state
+match: app.orders.code and Order.code
+match: app.orders.nested and Order.Status by name
+match: app.orders.state and Order.state
+match: old.orders.size and OldOrder.size
+not checked: cannot read the rule of the Python type made
+not checked: cannot compare app.orders.auto: the type of its field is unclear
+not checked: cannot compare app.orders.other: the type of its field is unclear

@@ -11,6 +11,7 @@ use tree_sitter::Node;
 use crate::code::{File, Language, children, unescaped};
 use crate::java;
 use crate::python;
+use crate::queries::VERBS;
 use crate::report::Place;
 use crate::sql::place;
 
@@ -365,6 +366,10 @@ fn said_in_python(file: File<'_>, node: Node<'_>) -> Option<(String, Place, bool
     let mut start = file.place(node);
     start.column += quotes;
     let is_raw = prefix.contains('r');
+    // `"""\` hides the end of the first line. With it, the other lines are where they are in the file.
+    if !is_raw && inner.starts_with("\\\n") {
+        inner.remove(0);
+    }
     let is_exact = is_raw || !inner.contains('\\');
     let sql = match is_raw {
         true => inner,
@@ -411,11 +416,16 @@ fn tree_texts(file: File<'_>, node: Node<'_>, found: &mut Vec<Text>) {
             open.extend(children(node));
             continue;
         };
-        found.extend(joined(file, &all).map(|(sql, pieces)| Text {
-            sql,
-            pieces,
-            is_run: is_run(file, node),
-            is_part: is_part(node),
+        found.extend(joined(file, &all).map(|(sql, pieces)| {
+            let first = sql.split_whitespace().next().unwrap_or_default();
+            // Asked for each text, and slow in a file with thousands of constants.
+            let is_sql = VERBS.contains(&first.to_lowercase().as_str());
+            Text {
+                sql,
+                pieces,
+                is_run: is_sql && is_run(file, node),
+                is_part: is_part(node),
+            }
         }));
     }
 }

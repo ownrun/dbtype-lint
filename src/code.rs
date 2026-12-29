@@ -192,6 +192,15 @@ impl<'a> File<'a> {
     }
 }
 
+/// The text of a file. Old Python files can be in Latin-1.
+pub fn read(path: &Path) -> std::io::Result<String> {
+    let is_python = path.extension().is_some_and(|ending| ending == "py");
+    match String::from_utf8(std::fs::read(path)?) {
+        Err(err) if is_python => Ok(err.into_bytes().into_iter().map(char::from).collect()),
+        text => text.map_err(std::io::Error::other),
+    }
+}
+
 pub fn children(node: Node<'_>) -> Vec<Node<'_>> {
     node.named_children(&mut node.walk())
         .filter(|child| !child.kind().ends_with("comment"))

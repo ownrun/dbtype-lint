@@ -25,7 +25,7 @@ pub struct Python {
     /// The files by the last part of their path.
     ends: BTreeMap<String, Vec<usize>>,
     findings: Vec<Finding>,
-    /// `type_annotation_map` can give each type of a field another way into the database.
+    /// A `type_annotation_map` gives enums another way into the database.
     has_map: bool,
 }
 
@@ -38,13 +38,13 @@ impl Python {
         let root = tree.root_node();
         let mut found = Top::default();
         top(file, root, &mut found);
-        self.has_map |= text.contains("type_annotation_map");
+        found.name_libraries();
         // Only a broken class or assignment can hide something that matters here.
         let broken = crate::code::children(root).into_iter();
         let broken = broken.filter(|one| one.is_error());
         self.findings
             .extend(broken.map(|one| file.unread(one, Language::Python)));
-        let module = Module::new(path, found);
+        let module = Module::new(path, found, text.matches("type_annotation_map").count());
         let at = self.modules.len();
         if let Some(last) = module.last() {
             self.ends.entry(last.to_owned()).or_default().push(at);
@@ -53,7 +53,8 @@ impl Python {
     }
 
     /// The types of all files.
-    pub fn finish(self) -> (Vec<RustType>, Vec<Finding>) {
+    pub fn finish(mut self) -> (Vec<RustType>, Vec<Finding>) {
+        self.has_map = self.modules.iter().any(|module| self.maps_enums(module));
         let (mut found, mut rows, mut types) = (Vec::new(), Vec::new(), Types::default());
         for module in &self.modules {
             for (name, item) in &module.items {
@@ -80,34 +81,68 @@ impl Python {
                 }
             }
         }
-        // `Enum(Status)` says what the SQL type of that name has. If two columns do not agree, only one
-        // of them can have that type.
-        let of = |name: &str| {
-            let all = types
-                .all
-                .iter()
-                .filter(|one| plain(&one.name) == plain(name));
-            all.count()
-        };
-        let is_enum = |ty: &RustType| ty.has_ways() && of(&ty.name) == 1;
-        let is_told = found
-            .iter()
-            .filter(|ty| is_enum(ty))
-            .map(|ty| plain(&ty.name));
-        let is_told: BTreeSet<_> = is_told.collect();
-        let has_ways = found
-            .iter()
-            .filter(|ty| ty.has_ways())
-            .map(|ty| plain(&ty.name));
-        let has_ways: BTreeSet<_> = has_ways.collect();
-        found.retain(|ty| !(ty.has_ways() && is_told.contains(&plain(&ty.name))));
-        let mut told = types.all;
-        told.retain(|ty| {
-            let name = plain(&ty.name);
-            is_told.contains(&name) || !has_ways.contains(&name)
-        });
-        found.extend(told);
+        // `Enum(Status)` says which type is the SQL type of that name, so no other one is. If two
+        // columns do not agree, only one of them can have it.
+        let mut counts: BTreeMap<_, u32> = BTreeMap::new();
+        for ty in types.all.iter().filter(|ty| !ty.is_only_for_field) {
+            *counts.entry(plain(&ty.name)).or_default() += 1;
+        }
+        let mut unread = types.unread;
+        unread.retain(|ty| *counts.entry(plain(&ty.name)).or_default() == 0);
+        unread.dedup_by(|one, other| plain(&one.name) == plain(&other.name));
+        let is_told = |ty: &RustType| counts.get(&plain(&ty.name)).is_some_and(|count| *count < 2);
+        found.retain(|ty| !(ty.is_enum_of_code() && is_told(ty)));
+        for ty in found.iter_mut().filter(|ty| is_told(ty)) {
+            ty.is_only_for_field = true;
+        }
+        let rest: BTreeSet<_> = found.iter().map(|ty| plain(&ty.name)).collect();
+        for ty in types.all.iter_mut().filter(|ty| !is_told(ty)) {
+            ty.is_only_for_field |= rest.contains(&plain(&ty.name));
+        }
+        found.extend(types.all);
+        found.extend(unread);
         found.extend(rows);
         (found, self.findings)
+    }
+
+    /// Whether a `type_annotation_map` in this file says how enums are written.
+    fn maps_enums(&self, module: &Module) -> bool {
+        const NAME: &str = "type_annotation_map";
+        let of = |name: &str, value: &'_ Expr| -> Option<Expr> {
+            match value {
+                value if name == NAME => Some(value.clone()),
+                Expr::Call(call) => call.named(NAME).cloned(),
+                _ => None,
+            }
+        };
+        let mut maps = Vec::new();
+        for (name, item) in &module.items {
+            match item {
+                Item::Value(value, _) => maps.extend(of(name, value)),
+                Item::Class(class) => {
+                    let all = class.attributes.iter();
+                    maps.extend(all.filter_map(|one| of(&one.name, one.value.as_ref()?)));
+                }
+                Item::Function => {}
+            }
+        }
+        let is_enum = |key: &Expr| {
+            let said = self.said(module, key, 0);
+            let is_library =
+                |name: &[String]| name.last().is_some_and(|last| last.ends_with("Enum"));
+            match said.ty {
+                Expr::Of(..) => false,
+                Expr::Name(name) => {
+                    is_library(name) || self.enum_of(said.module, said.ty).is_some()
+                }
+                _ => true,
+            }
+        };
+        // If the text has more of them, code changes one.
+        maps.len() < module.maps
+            || maps.iter().any(|map| match map {
+                Expr::Map(all) => all.iter().any(|(key, _)| is_enum(key)),
+                _ => true,
+            })
     }
 }

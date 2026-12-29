@@ -51,6 +51,17 @@ fn a_known_column_is_left_alone() -> anyhow::Result<()> {
 }
 
 #[test]
+fn python_code_for_another_database_is_skipped() -> anyhow::Result<()> {
+    let arguments = "--database sqlite --sql lite.sql --python lite";
+    let arguments: Vec<_> = arguments.split(' ').collect();
+    let (text, _) = lint(Path::new(FIXTURES), &arguments)?;
+    assert!(found(&text).is_empty(), "{text}");
+    let expected = "SQL in the code: 1 checked, 2 skipped, 2 for another database";
+    assert!(text.contains(expected), "{text}");
+    Ok(())
+}
+
+#[test]
 fn sqlite_keeps_any_number_in_any_column() -> anyhow::Result<()> {
     let arguments = [
         "--database",

@@ -198,9 +198,13 @@ fn in_text(
     };
     let filled = filled(schema.database, &tokens);
     let is_part = text.is_part || filled.has_rest;
-    // The drivers of Python for PostgreSQL take `%s` or `$1`, and the one for SQLite takes `?`.
-    let is_sqlite = language == Language::Python && filled.has_questions;
-    let is_other = is_sqlite || is_for_another(schema.database, &start.path);
+    // Of the drivers of Python, only the one for SQLite takes `?`, and it takes neither `%s` nor `$1`.
+    let is_foreign = match schema.database {
+        Database::Sqlite => filled.has_dollars || filled.has_percents,
+        database => filled.has_dollars && database.is_mysql() || filled.has_questions,
+    };
+    let is_other =
+        language == Language::Python && is_foreign || is_for_another(schema.database, &start.path);
     let is_whole = !is_part && !is_other;
     let (mut is_read, mut is_ours) = (true, false);
     let mut found = Vec::new();

@@ -95,6 +95,14 @@ pub(super) fn read(
         let path = if is_crate { &source } else { path };
         all.extend(load(path, language.extensions(), skips)?);
     }
+    if language == Language::Python {
+        // Alembic has migrations in any folder. Their tables are those of their time.
+        let is_revision = |text: &str| {
+            let has = |start: &str| text.lines().any(|line| line.starts_with(start));
+            has("down_revision") && has("revision")
+        };
+        all.retain(|(_, text)| !is_revision(text));
+    }
     schema.dropped.retain_named(&all);
     if !schema.dropped.tables.is_empty() {
         let near = migrations.iter().map(|path| match path.parent() {

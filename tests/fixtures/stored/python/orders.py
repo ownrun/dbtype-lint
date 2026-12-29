@@ -47,4 +47,14 @@ def run(session, cursor, name):
     # Only the driver for SQLite takes `?`.
     cursor.execute("INSERT INTO crates (code) VALUES (?)", ("a",))
     cursor.execute("INSERT INTO crates (code) VALUES (%s)", ("a",))
+    # The driver fills these in.
+    cursor.execute("SELECT id FROM orders WHERE amount>%s AND amount<=%(most)s", (5,))
+    cursor.execute("SELECT id FROM orders WHERE status = '%(status)s'" % {"status": "new"})
+    # dbtype-lint: ignore unknown-column
+    cursor.execute("""\
+        SELECT id, gone FROM orders
+    """)
+    cursor.execute("""\
+        SELECT id, gone FROM orders -- dbtype-lint: ignore unknown-column
+    """)
     cursor.execute(f"SELECT id FROM {name} WHERE status = 'unclear'")

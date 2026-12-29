@@ -222,10 +222,11 @@ impl Crate {
         };
         let all: Vec<_> = self.types.iter().filter(|ty| ty.name == name).collect();
         let near: Vec<_> = all.iter().copied().filter(|ty| is_near(ty)).collect();
+        let is_exact = matches!(self.language, Language::Go | Language::Python);
         match (&all[..], &near[..]) {
             (_, [only]) => Some(*only),
             // A type of another package only counts if its folder has the name of the package.
-            ([only], _) if package.is_none() || self.language != Language::Go => Some(*only),
+            ([only], _) if package.is_none() || !is_exact => Some(*only),
             _ => None,
         }
     }

@@ -10,6 +10,7 @@ use crate::python::enums::{by_any, by_name, by_value, exact, is_literal};
 use crate::python::modules::{Found, Module, Owner};
 use crate::python::tree::{Call, Expr, Item};
 use crate::report::Place;
+use crate::rust::Definition::ByHand;
 use crate::rust::{Column, Holds, RustType};
 use crate::stored::{Basic, Native};
 use crate::values::amount::Amounts;
@@ -24,9 +25,21 @@ const LIST: &str = "this field holds a list";
 pub(super) struct Types {
     pub(super) all: Vec<RustType>,
     values: Vec<BTreeSet<Literal>>,
+    /// Those with a name in the database, but with values that nobody can read here.
+    pub(super) unread: Vec<RustType>,
 }
 
 impl Types {
+    /// `Enum("a", "b")` or a `Literal` in a field. No SQL type has its name.
+    fn declare_field(&mut self, field: &Field<'_>, all: &BTreeSet<Literal>) -> Holds {
+        let count = self.all.len();
+        let holds = self.declare(&field.label, &field.place, all);
+        self.all[count..]
+            .iter_mut()
+            .for_each(|ty| ty.is_only_for_field = true);
+        holds
+    }
+
     fn declare(&mut self, name: &str, place: &Place, all: &BTreeSet<Literal>) -> Holds {
         let Some(values) = values_of(all) else {
             return Holds::Unclear(UNKNOWN);
@@ -70,9 +83,9 @@ pub(super) struct Field<'a> {
 }
 
 /// What the type of a field says.
-struct Said<'a> {
-    module: &'a Module,
-    ty: &'a Expr,
+pub(super) struct Said<'a> {
+    pub(super) module: &'a Module,
+    pub(super) ty: &'a Expr,
     takes_null: Option<bool>,
     /// `mapped_column(...)` in `Annotated[str, mapped_column(...)]`.
     call: Option<&'a Call>,
@@ -114,6 +127,21 @@ impl Python {
         let mut explicit = None;
         let mut ty = None;
         if let Some(call) = field.call {
+            // No `CREATE TABLE` has a system column such as `xmin`.
+            if matches!(call.named("system"), Some(Expr::Flag(true))) {
+                return None;
+            }
+            let is_type = |one: &&Expr| {
+                const OTHER: &[&str] = &[
+                    "ForeignKey",
+                    "Identity",
+                    "Sequence",
+                    "Computed",
+                    "CheckConstraint",
+                    "FetchedValue",
+                ];
+                !matches!(one, Expr::Call(call) if OTHER.contains(&call.last()))
+            };
             let mut placed = call.placed().peekable();
             let first = placed
                 .peek()
@@ -127,30 +155,20 @@ impl Python {
                     Expr::Text(name) => explicit = Some(name.clone()),
                     _ => return None,
                 },
-                // `Column(NAME, String)`, with a name from another place.
-                (Some(Expr::Name(path)), None) => {
-                    let last = path.last()?;
-                    if last.chars().all(|c| !c.is_lowercase()) && !is_known(last) {
+                // `Column(NAME, String)`, with a name that nobody can read here.
+                (Some(first), None) => {
+                    let has_type = call.placed().skip(1).any(|one| is_type(&one));
+                    if self.is_name(field.module, &first, has_type) {
                         return None;
                     }
                 }
-                (Some(Expr::Other), None) => return None,
-                _ => {}
+                (None, None) => {}
             }
-            let is_type = |one: &&Expr| {
-                const OTHER: &[&str] = &[
-                    "ForeignKey",
-                    "Identity",
-                    "Sequence",
-                    "Computed",
-                    "CheckConstraint",
-                    "FetchedValue",
-                ];
-                !matches!(one, Expr::Call(call) if OTHER.contains(&call.last()))
-            };
             ty = call.named("type_").or_else(|| placed.find(is_type));
         }
-        let name = explicit.or_else(|| field.name.map(str::to_owned))?;
+        // Python gives `__token` another name.
+        let own = field.name.filter(|name| !name.starts_with("__"));
+        let name = explicit.or_else(|| own.map(str::to_owned))?;
         let outer = said.as_ref().and_then(|said| said.call);
         let (module, ty) = match (ty, &said, outer) {
             (Some(ty), ..) => (field.module, Some(ty)),
@@ -165,7 +183,7 @@ impl Python {
             (None, None) => (Holds::Unclear(UNKNOWN), None),
         };
         // `Column = partial(Column, nullable=False)` and functions of the project can say more.
-        let is_own = |call: &Call| self.find(field.module, &call.name, 0).is_some();
+        let is_own = |call: &Call| self.find(field.module, &call.name).is_some();
         let has_more = |call: &Call| call.has_more || is_own(call);
         let option = |name: &str| field.call.and_then(|call| call.named(name));
         let takes_null = match (option("nullable"), option("primary_key"), &said) {
@@ -190,8 +208,30 @@ impl Python {
         })
     }
 
+    /// Whether the first argument of `Column` is its name, and not its type.
+    fn is_name(&self, module: &Module, first: &Expr, has_type: bool) -> bool {
+        let path = match first {
+            Expr::Name(path) => path,
+            Expr::Call(call) => &call.name,
+            _ => return true,
+        };
+        let last = path.last().map_or("", String::as_str);
+        if path[0] == "sqlalchemy" && last.starts_with(char::is_uppercase) {
+            return false;
+        }
+        // `Names.ID` and `Names.ID.value`
+        let is_class = |path: &[String]| {
+            let found = self.find(module, path);
+            found.is_some_and(|found| matches!(found.item, Item::Class(_)))
+        };
+        let is_constant = !is_class(path) && (1..path.len()).any(|end| is_class(&path[..end]));
+        // `TEXT` and others are types, and `STATUS_COLUMN` is the name of a column.
+        let is_large = last.contains('_') && last.chars().all(|c| !c.is_lowercase());
+        has_type || is_constant || is_large
+    }
+
     /// Take `Optional` and `Annotated` off a type.
-    fn said<'a>(&'a self, module: &'a Module, ty: &'a Expr, depth: u8) -> Said<'a> {
+    pub(super) fn said<'a>(&'a self, module: &'a Module, ty: &'a Expr, depth: u8) -> Said<'a> {
         let only = |takes_null: Option<bool>| Said {
             module,
             ty,
@@ -219,7 +259,7 @@ impl Python {
                     ..inner(&all[0])
                 }
             }
-            Expr::Name(name) => match self.find(module, name, 0) {
+            Expr::Name(name) => match self.find(module, name) {
                 // The name of a list of values stays, for messages.
                 Some(Found {
                     module: other,
@@ -306,7 +346,7 @@ impl Python {
             Expr::Call(call) => (&call.name, Some(call)),
             _ => return (Holds::Unclear(UNKNOWN), None),
         };
-        if self.find(module, name, 0).is_some() {
+        if self.find(module, name).is_some() {
             // Such as `EnumText(Status)`. Most of them write the names or the values.
             let given = call.and_then(|call| self.enum_of(module, call.placed().next()?));
             let own = said.and_then(|said| self.enum_of(said.module, said.ty));
@@ -361,11 +401,11 @@ impl Python {
         self.literal(said, field, types)
     }
 
-    fn enum_of<'a>(&'a self, module: &'a Module, ty: &Expr) -> Option<Owner<'a>> {
+    pub(super) fn enum_of<'a>(&'a self, module: &'a Module, ty: &Expr) -> Option<Owner<'a>> {
         let Expr::Name(name) = ty else {
             return None;
         };
-        let found = self.find(module, name, 0)?;
+        let found = self.find(module, name)?;
         let Item::Class(class) = found.item else {
             return None;
         };
@@ -379,10 +419,10 @@ impl Python {
         match said.ty {
             Expr::Of(name, all) if is_literal(name) => {
                 let all = self.literals(said.module, all, 0)?;
-                Some(types.declare(&field.label, &field.place, &all))
+                Some(types.declare_field(field, &all))
             }
             Expr::Name(name) => {
-                let found = self.find(said.module, name, 0)?;
+                let found = self.find(said.module, name)?;
                 let Item::Value(Expr::Of(of, _), place) = found.item else {
                     return None;
                 };
@@ -412,7 +452,7 @@ impl Python {
             return (holds, None);
         }
         let name = match said.ty {
-            Expr::Name(name) if self.find(said.module, name, 0).is_none() => name.last(),
+            Expr::Name(name) if self.find(said.module, name).is_none() => name.last(),
             Expr::Of(name, _) => name.last(),
             _ => None,
         };
@@ -428,43 +468,69 @@ impl Python {
 
     /// `Enum(Status)`, or `Enum("new", "paid", name="order_status")`.
     fn listed(&self, field: &Field<'_>, module: &Module, call: &Call, types: &mut Types) -> Holds {
-        let own = call
-            .named("name")
-            .map(|name| self.follow(module, name, 0).1);
         // If not, the name is the one of a rule, and the database has no such type.
         let is_native = !matches!(call.named("native_enum"), Some(Expr::Flag(false)));
-        let own = match own {
-            Some(Expr::Text(name)) if is_native => Some(name.as_str()),
+        let own = call.named("name").filter(|_| is_native);
+        let own = match own.map(|name| self.follow(module, name, 0).1) {
+            Some(Expr::Text(name)) => Some(name.as_str()),
             _ => None,
         };
+        let unread = |name: &str| RustType::new(name.to_owned(), field.place.clone(), ByHand);
         let all: Vec<_> = call.placed().collect();
         if let [only] = all[..]
             && let (module, ty) = self.follow(module, only, 0)
             && let Some(owner) = self.enum_of(module, ty)
         {
             let class = owner.class;
+            let is_other = |own: &&str| plain(own) != plain(&class.name);
+            let own = own.filter(is_other).unwrap_or(&class.name);
             // SQLAlchemy stores the names, if nothing says something else.
             let way = match call.named("values_callable") {
                 None if !call.has_more => Some(false),
                 Some(Expr::Lambda(code)) => match takes_values(code) {
-                    None => return Holds::Unclear("the code changes the values of this enum"),
+                    None => {
+                        types.unread.extend(is_native.then(|| unread(own)));
+                        return Holds::Unclear("the code changes the values of this enum");
+                    }
                     way => way,
                 },
                 _ => None,
             };
-            let members = self.members(owner, self.kind(owner, 0));
-            let (name, all) = match (way, members) {
+            let kind = self.kind(owner, 0);
+            let (name, all) = match (way, self.members(owner, kind)) {
                 (Some(true), Some(members)) => (by_value(&class.name), members.values),
                 (Some(false), Some(members)) => (by_name(&class.name), Some(members.names)),
                 _ => (by_any(&class.name), None),
             };
-            if let Some(all) = all.filter(|_| is_native) {
-                let is_other = |own: &&str| plain(own) != plain(&class.name);
-                let own = own.filter(is_other).unwrap_or(&class.name);
-                types.declare(own, &class.place, &all);
+            match all {
+                _ if !is_native => {}
+                Some(all) => {
+                    types.declare(own, &class.place, &all);
+                }
+                // The last one is for both ways.
+                None => {
+                    let ty = self.enum_types(owner, kind).pop();
+                    types.unread.extend(ty.map(|mut ty| {
+                        own.clone_into(&mut ty.name);
+                        ty
+                    }));
+                }
             }
             return named(name, &class.place.path);
         }
+        let Some(all) = self.values(module, call) else {
+            types.unread.extend(own.map(unread));
+            return Holds::Unclear(UNKNOWN);
+        };
+        match own {
+            Some(own) => types.declare(own, &field.place, &all),
+            None => types.declare_field(field, &all),
+        }
+    }
+
+    /// The values that `Enum(...)` has itself.
+    fn values(&self, module: &Module, call: &Call) -> Option<BTreeSet<Literal>> {
+        let all: Vec<_> = call.placed().collect();
         // `Enum(*[one.value for one in Status])` and `Enum(*STATUSES)`
         let spread = call.spread.as_deref().filter(|_| all.is_empty());
         let spread = spread.map(|one| self.follow(module, one, 0));
@@ -477,26 +543,15 @@ impl Python {
                     true => all.values,
                     false => Some(all.names),
                 });
-                let own = own.unwrap_or(&field.label);
-                return all.map_or(Holds::Unclear(UNKNOWN), |all| {
-                    types.declare(own, &field.place, &all)
-                });
+                return all;
             }
-            _ if call.has_more && call.spread.is_some() => return Holds::Unclear(UNKNOWN),
+            _ if call.has_more && call.spread.is_some() => return None,
             _ => (module, all),
         };
         let texts = all.iter().map(|one| match self.follow(module, one, 0).1 {
             Expr::Text(text) => Some(Literal::Text(text.clone())),
             _ => None,
         });
-        match texts.collect::<Option<BTreeSet<_>>>() {
-            Some(all) => types.declare(own.unwrap_or(&field.label), &field.place, &all),
-            None => Holds::Unclear(UNKNOWN),
-        }
+        texts.collect()
     }
-}
-
-/// `TEXT` and others are types, and `STATUS_COLUMN` is the name of a column.
-fn is_known(name: &str) -> bool {
-    !name.contains('_')
 }

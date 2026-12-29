@@ -1,6 +1,6 @@
 //! Find what a name means in a file, through its imports.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
 
 use crate::python::Python;
@@ -14,6 +14,8 @@ pub(super) struct Module {
     pub(super) items: BTreeMap<String, Item>,
     imports: BTreeMap<String, Import>,
     stars: Vec<Import>,
+    /// How often the text has `type_annotation_map`.
+    pub(super) maps: usize,
 }
 
 /// Something in a file.
@@ -30,11 +32,11 @@ pub(super) struct Owner<'a> {
     pub(super) class: &'a Class,
 }
 
-/// Longer ways through imports are circles.
-const MOST: u8 = 9;
+/// Nobody writes longer ways through names and imports.
+const MOST: u8 = 30;
 
 impl Module {
-    pub(super) fn new(path: &Path, top: Top) -> Self {
+    pub(super) fn new(path: &Path, top: Top, maps: usize) -> Self {
         let parts = path.iter().map(Path::new);
         let parts = parts.filter(|part| {
             let mut inner = part.components();
@@ -55,6 +57,7 @@ impl Module {
             items: top.items.into_iter().collect(),
             imports: top.imports.into_iter().collect(),
             stars: top.stars,
+            maps,
         }
     }
 }
@@ -98,15 +101,25 @@ impl Python {
     }
 
     /// What the name means in this file. Nothing if it is not in these files.
-    pub(super) fn find<'a>(
+    pub(super) fn find<'a>(&'a self, module: &'a Module, name: &[String]) -> Option<Found<'a>> {
+        self.search(module, name, 0, &mut BTreeSet::new())
+    }
+
+    /// `seen` has the places that lead nowhere, as files can import each other.
+    fn search<'a>(
         &'a self,
         module: &'a Module,
         name: &[String],
         depth: u8,
+        seen: &mut BTreeSet<(*const Module, String)>,
     ) -> Option<Found<'a>> {
         let first = name.first().filter(|_| depth < MOST)?;
-        if let Some(item) = module.items.get(&name.join(".")) {
+        let whole = name.join(".");
+        if let Some(item) = module.items.get(&whole) {
             return Some(Found { module, item });
+        }
+        if !seen.insert((std::ptr::from_ref(module), whole)) {
+            return None;
         }
         if let Some(import) = module.imports.get(first) {
             let rest = name.get(1..)?;
@@ -115,12 +128,12 @@ impl Python {
             // `from app import models` can mean a file or something in `app/__init__.py`.
             return (0..all.len()).find_map(|at| {
                 let (more, name) = all.split_at(at);
-                self.find(self.files(module, import, more)?, name, depth + 1)
+                self.search(self.files(module, import, more)?, name, depth + 1, seen)
             });
         }
         let stars = module.stars.iter();
         let stars = stars.filter_map(|one| self.files(module, one, &[]));
-        let mut found = stars.filter_map(|one| self.find(one, name, depth + 1));
+        let mut found = stars.filter_map(|one| self.search(one, name, depth + 1, seen));
         found.next()
     }
 
@@ -133,7 +146,7 @@ impl Python {
             module: owner.module,
             item,
         });
-        own.or_else(|| self.find(owner.module, name, 0))
+        own.or_else(|| self.find(owner.module, name))
     }
 
     /// Follow names such as `StatusType = Status` to what they stand for.
@@ -145,7 +158,7 @@ impl Python {
     ) -> (&'a Module, &'a Expr) {
         if let Expr::Name(name) = expr
             && depth < MOST
-            && let Some(found) = self.find(module, name, 0)
+            && let Some(found) = self.find(module, name)
             && let Item::Value(value, _) = found.item
         {
             return self.follow(found.module, value, depth + 1);
@@ -170,5 +183,33 @@ impl Python {
                 _ => None,
             }
         })
+    }
+    /// The class and all its bases, in the order in which Python looks for a name in them.
+    pub(super) fn line<'a>(&'a self, owner: Owner<'a>) -> Vec<Owner<'a>> {
+        fn walk<'a>(
+            python: &'a Python,
+            owner: Owner<'a>,
+            above: &mut Vec<*const Class>,
+            found: &mut Vec<Owner<'a>>,
+        ) {
+            let own = std::ptr::from_ref(owner.class);
+            if above.contains(&own) || above.len() > 9 {
+                return;
+            }
+            found.push(owner);
+            above.push(own);
+            for base in python.bases(owner) {
+                walk(python, base, above, found);
+            }
+            above.pop();
+        }
+        let mut all = Vec::new();
+        walk(self, owner, &mut Vec::new(), &mut all);
+        // A base of two others comes after both.
+        let mut seen = BTreeSet::new();
+        let mut line: Vec<_> = all.into_iter().rev().collect();
+        line.retain(|one| seen.insert(std::ptr::from_ref(one.class)));
+        line.reverse();
+        line
     }
 }

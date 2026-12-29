@@ -73,10 +73,12 @@ impl Python {
             match name.last().map(String::as_str) {
                 Some("Enum" | "IntEnum") => kind.is_enum = true,
                 Some("StrEnum") => {
+                    // The one of the package `strenum` takes the names as they are.
+                    let is_lower = ["enum", "backports"].contains(&&*name[0]);
                     kind = Kind {
                         is_enum: true,
                         is_text: true,
-                        is_lower: true,
+                        is_lower,
                         ..kind
                     }
                 }
@@ -91,9 +93,17 @@ impl Python {
     pub(super) fn members(&self, owner: Owner<'_>, kind: Kind) -> Option<Members> {
         let (mut names, mut values) = (Vec::new(), Vec::new());
         for one in &owner.class.attributes {
-            let Some(value) = one.value.as_ref().filter(|_| !one.name.starts_with('_')) else {
+            // Python has other plans for `_ignore_` and `__order`. `_1m` is a member.
+            let is_other =
+                one.name.starts_with("__") || one.name.starts_with('_') && one.name.ends_with('_');
+            let Some(value) = one.value.as_ref().filter(|_| !is_other) else {
                 continue;
             };
+            // `DEFAULT = NEW`
+            let is_name = |name: &String| names.contains(&Literal::Text(name.clone()));
+            if matches!(value, Expr::Name(path) if path.len() == 1 && is_name(&path[0])) {
+                continue;
+            }
             let value = match self.follow(owner.module, value, 0).1 {
                 // A function is no member.
                 Expr::Lambda(_) => continue,

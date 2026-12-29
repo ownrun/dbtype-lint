@@ -52,6 +52,19 @@ fn columns_of_sqlalchemy_say_what_the_database_gets() -> anyhow::Result<()> {
     let lines: Vec<_> = text.lines().filter(is_line).collect();
     let expected = std::fs::read_to_string(format!("{folder}/app.txt"))?;
     assert_eq!(lines.join("\n") + "\n", expected, "{text}");
+    // What people write in other ways.
+    let output = Command::new(env!("CARGO_BIN_EXE_dbtype-lint"))
+        .current_dir(folder)
+        .args(["--sql", "more.sql", "--verbose", "--python", "more"])
+        .output()?;
+    let text = String::from_utf8(output.stdout)?;
+    let is_said = |line: &&str| {
+        let starts = ["match", "differ", "missing", "not checked"];
+        starts.iter().any(|start| line.starts_with(start))
+    };
+    let lines: Vec<_> = text.lines().filter(is_said).collect();
+    let expected = std::fs::read_to_string(format!("{folder}/more.txt"))?;
+    assert_eq!(lines.join("\n") + "\n", expected, "{text}");
     // The map of the base class makes SQLAlchemy store the values.
     let text = lint(&["mapped.py"])?;
     assert!(

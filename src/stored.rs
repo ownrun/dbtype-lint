@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use crate::Values;
 use crate::code::Language;
-use crate::compare::{label, plain};
+use crate::compare::{is_table, label, plain};
 use crate::report::{Finding, Kind, Place};
 use crate::rust::{Crate, Field, Held};
 use crate::sql::database::Database;
@@ -291,7 +291,7 @@ pub fn gone(schema: &Schema, source: &Crate) -> Vec<(String, Finding)> {
         let tables: Vec<_> = schema
             .tables
             .iter()
-            .filter(|(name, _)| plain(name) == plain(&table))
+            .filter(|(name, _)| is_table(&table, name))
             .collect();
         let [(name, has_all)] = tables[..] else {
             continue;

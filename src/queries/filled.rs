@@ -14,8 +14,12 @@ pub struct Filled {
     pub has_values: bool,
     /// Some places are still open.
     pub has_rest: bool,
-    /// PostgreSQL itself has `$1` for these, so a driver changes them.
+    /// `?`, where PostgreSQL itself has `$1`.
     pub has_questions: bool,
+    /// `$1`
+    pub has_dollars: bool,
+    /// `%s` or `%(name)s`
+    pub has_percents: bool,
 }
 
 fn is_space(one: &TokenWithSpan) -> bool {
@@ -58,11 +62,11 @@ fn mark(tokens: &[TokenWithSpan]) -> Option<usize> {
 fn has_mark(text: &str) -> bool {
     let is_name = |name: &str| {
         name.chars()
-            .all(|c| c.is_alphanumeric() || "_:?. ".contains(c))
+            .all(|c| c.is_alphanumeric() || "_:?. ![]".contains(c))
     };
     let mut braces = text.split('{').skip(1);
     braces.any(|rest| rest.split_once('}').is_some_and(|(name, _)| is_name(name)))
-        || ["%s", "%d", "%v", "%q"]
+        || ["%s", "%d", "%v", "%q", "%("]
             .iter()
             .any(|one| text.contains(one))
 }
@@ -136,34 +140,49 @@ fn is_operator(before: &[TokenWithSpan]) -> bool {
     })
 }
 
-/// `<>?` is one operator for the tokenizer of PostgreSQL.
-fn split(one: &TokenWithSpan) -> Option<[TokenWithSpan; 2]> {
+/// `<>?` and the start of `>%s` are one operator for the tokenizer of PostgreSQL.
+fn split(one: &TokenWithSpan, next: Option<&TokenWithSpan>) -> Option<[TokenWithSpan; 2]> {
     let Token::CustomBinaryOperator(text) = &one.token else {
         return None;
     };
-    let token = match text.strip_suffix('?')? {
+    let is_percent = next.is_some_and(|next| match &next.token {
+        Token::Word(word) => word.value == "s",
+        Token::LParen => true,
+        _ => false,
+    });
+    let (text, last) = match text.strip_suffix('%').filter(|_| is_percent) {
+        Some(text) => (text, Token::Mod),
+        None => (text.strip_suffix('?')?, Token::Question),
+    };
+    let token = match text {
         "=" => Token::Eq,
         "<>" | "!=" => Token::Neq,
         "<" => Token::Lt,
         ">" => Token::Gt,
         "<=" => Token::LtEq,
         ">=" => Token::GtEq,
+        _ if last == Token::Mod => Token::CustomBinaryOperator(text.to_owned()),
         _ => return None,
     };
     let sign = TokenWithSpan::new(token, one.span);
-    Some([sign, TokenWithSpan::new(Token::Question, one.span)])
+    Some([sign, TokenWithSpan::new(last, one.span)])
 }
 
 pub fn filled(database: Database, tokens: &[TokenWithSpan]) -> Filled {
     let tokens: Vec<_> = tokens
         .iter()
-        .flat_map(|one| split(one).map_or_else(|| vec![one.clone()], Vec::from))
+        .enumerate()
+        .flat_map(|(at, one)| {
+            split(one, tokens.get(at + 1)).map_or_else(|| vec![one.clone()], Vec::from)
+        })
         .collect();
     let mut found = Filled {
         tokens: Vec::new(),
         has_values: false,
         has_rest: false,
         has_questions: false,
+        has_dollars: false,
+        has_percents: false,
     };
     // Without spaces.
     let mut before: Vec<TokenWithSpan> = Vec::new();
@@ -177,6 +196,7 @@ pub fn filled(database: Database, tokens: &[TokenWithSpan]) -> Filled {
                 next = value(one.span);
                 found.has_questions = true;
             }
+            Token::Placeholder(name) if name.starts_with('$') => found.has_dollars = true,
             Token::SingleQuotedString(text) if has_mark(text) => {
                 next = value(one.span);
                 found.has_values = true;
@@ -199,6 +219,7 @@ pub fn filled(database: Database, tokens: &[TokenWithSpan]) -> Filled {
                         )
                     });
                     if needs_value(&before) && !goes_on {
+                        found.has_percents |= one.token == Token::Mod;
                         next = value(one.span.union(&tokens[at + count - 1].span));
                         length = count;
                         found.has_values = true;
