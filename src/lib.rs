@@ -329,6 +329,7 @@ fn read(
             .iter()
             .for_each(|(path, text)| schema.read(path, text));
     }
+    schema.is_followed = !migrations.is_empty();
     let mut followed = migrations::Migrations::new(database);
     for path in migrations {
         let mut found = load(path, &["sql"], |_| false)?;
@@ -665,6 +666,7 @@ impl Pairs {
                 let others = || source.fields(other, column);
                 name == column
                     && other != table
+                    && (!first.names_table || plain(other) == plain(table))
                     && others().iter().any(|other| other.place == first.place)
             })
         });

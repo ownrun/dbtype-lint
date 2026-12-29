@@ -31,6 +31,7 @@ struct Column {
     doubt: Option<Unreadable>,
     /// Nothing if a script changes it only in some cases.
     takes_null: Option<bool>,
+    is_filled: bool,
     /// A part of the primary key, which is never NULL.
     is_key: bool,
 }
@@ -175,6 +176,7 @@ pub struct Migrations {
     /// Tables that are gone after the migration, or that could not be read.
     ignored: BTreeSet<String>,
     left_out: Vec<(String, Place)>,
+    triggered: BTreeSet<String>,
 }
 
 /// Whether the file takes a migration back.
@@ -466,6 +468,7 @@ impl Migrations {
                 return;
             }
         };
+        self.triggered.extend(sql::triggered(&tokens));
         let tokens = if self.database.is_mysql() {
             self.without_procedures(path, tokens)
         } else {
@@ -574,6 +577,14 @@ impl Migrations {
                 Keyword::SET | Keyword::PREPARE | Keyword::SELECT | Keyword::WITH,
                 ..,
             ] if self.database.is_mysql() => self.read_prepared(path, tokens, &here),
+            // `SELECT add_time_columns('orders')`
+            [Keyword::SELECT | Keyword::CALL, ..] => bodies.for_each(|(body, ..)| {
+                let name = body.replace('"', "").to_lowercase();
+                let tables = self.tables.iter_mut();
+                tables
+                    .filter(|(own, _)| **own == name || last(own) == name)
+                    .for_each(|(_, table)| table.is_unsure = true);
+            }),
             [Keyword::DROP, Keyword::SCHEMA, ..] => self.drop_schemas(tokens),
             [Keyword::CREATE, ..]
                 if words.contains(&Keyword::FUNCTION) || words.contains(&Keyword::PROCEDURE) =>
@@ -1328,6 +1339,8 @@ impl Migrations {
             collation: database.collation(options(), self.table(table)?.collation.as_deref()),
             doubt: None,
             takes_null: Database::takes_null(&column.data_type, options()),
+            is_filled: database.fills(&column.data_type, options())
+                && default_of(path, options()).is_none(),
             is_key: options().any(|option| matches!(option, ColumnOption::PrimaryKey(_))),
         };
         self.table(table)?.columns.push(added);
@@ -1763,6 +1776,8 @@ impl Migrations {
                 } else {
                     takes_null
                 };
+                column.is_filled =
+                    database.fills(data_type, options.iter()) && column.default.is_none();
                 column.collation = database.collation(options.iter(), collation.as_deref());
                 column.doubt = None;
                 let own = Ident::new(column_rule(&lower(new)));
@@ -1788,7 +1803,8 @@ impl Migrations {
                     AlterColumnOperation::SetDataType { data_type, .. } => {
                         column.data_type = plain_type(data_type);
                     }
-                    _ => {}
+                    AlterColumnOperation::AddGenerated { .. } => column.is_filled = true,
+                    AlterColumnOperation::GenericOptions { .. } => {}
                 }
             }
             Op::RenameTable { table_name } => {
@@ -1924,6 +1940,7 @@ impl Migrations {
                 item.compare_with(column.collation);
                 item.doubt = column.doubt;
                 item.takes_null = column.takes_null;
+                item.is_filled = column.is_filled || column.is_key;
                 let key = format!("{name}.{}", column.name);
                 schema.items.insert(key, item);
             });
@@ -1933,6 +1950,7 @@ impl Migrations {
                 .for_each(|rule| schema.constrain(&rule.path, &name, &columns, &rule.rule));
         });
         schema.left_out.extend(self.left_out);
+        schema.triggered.extend(self.triggered);
     }
 }
 

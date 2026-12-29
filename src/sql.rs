@@ -1,7 +1,7 @@
 //! Read the rules of SQL types and columns.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
 use std::path::Path;
 use std::sync::Arc;
@@ -48,6 +48,8 @@ pub struct Item {
     pub doubt: Option<Unreadable>,
     /// Whether the column can be NULL, if that is known.
     pub takes_null: Option<bool>,
+    /// The database can give a new row a value, such as the next number.
+    pub is_filled: bool,
 }
 
 impl Item {
@@ -66,6 +68,7 @@ impl Item {
             default: None,
             doubt: None,
             takes_null: None,
+            is_filled: false,
         }
     }
 
@@ -109,6 +112,7 @@ impl Item {
             default: default.map(located),
             doubt: None,
             takes_null: None,
+            is_filled: false,
         }
     }
 }
@@ -132,6 +136,10 @@ pub struct Schema {
     pub tables: BTreeMap<String, bool>,
     /// The conditions of partial indexes and rules over several columns, with their tables.
     pub conditions: Vec<(String, Expr, Arc<Path>)>,
+    /// The tables come from migrations. Without them, they are what all migrations lead to.
+    pub is_followed: bool,
+    /// The last names of tables with a trigger, which can fill any column.
+    pub triggered: BTreeSet<String>,
     /// The columns that `ON DELETE SET NULL` empties.
     pub emptied: Vec<String>,
     /// Rules that no type can hold: over several columns, or about other kinds of values.
@@ -182,6 +190,26 @@ pub fn values_in(rule: &str) -> Vec<String> {
         .collect()
 }
 
+/// The last names of the tables in `CREATE TRIGGER ... ON orders`.
+pub fn triggered(tokens: &[TokenWithSpan]) -> Vec<String> {
+    let words = tokens.iter().filter_map(|token| match &token.token {
+        Token::Word(word) => Some(word.value.to_lowercase()),
+        Token::Period => Some(".".to_owned()),
+        _ => None,
+    });
+    let words: Vec<_> = words.collect();
+    let starts = (0..words.len()).filter(|at| words[*at] == "trigger");
+    let tables = starts.filter_map(|at| {
+        let mut rest = words[at..].iter().skip_while(|word| *word != "on").skip(1);
+        let mut last = rest.next()?;
+        while rest.next().is_some_and(|word| word == ".") {
+            last = rest.next()?;
+        }
+        Some(last.clone())
+    });
+    tables.collect()
+}
+
 pub fn place(path: &Arc<Path>, span: Span) -> Place {
     let (start, end) = (span.start, span.end);
     let width = if end.line == start.line {
@@ -207,6 +235,7 @@ impl Schema {
                 return self.refuse(file.place(Span::new(at, at)), "this SQL file", &why);
             }
         };
+        self.triggered.extend(triggered(&tokens));
         tokens
             .split(|token| token.token == Token::SemiColon)
             .for_each(|statement| self.read_statement(&file, statement));
@@ -347,6 +376,7 @@ impl Schema {
                             .collation(options.clone(), collation.as_deref()),
                     );
                     item.takes_null = Database::takes_null(&column.data_type, options.clone());
+                    item.is_filled = self.database.fills(&column.data_type, options.clone());
                     item.is_reference = options
                         .clone()
                         .any(|option| matches!(option, ColumnOption::ForeignKey(_)));
@@ -449,7 +479,13 @@ impl Schema {
         let takes_null = match change {
             AlterColumnOperation::SetNotNull => false,
             AlterColumnOperation::DropNotNull => true,
-            _ => return,
+            // Such as `SET DEFAULT nextval('orders_id_seq')` in a dump.
+            _ => {
+                if let Some(item) = self.items.get_mut(&column_key(table, column)) {
+                    item.is_filled = true;
+                }
+                return;
+            }
         };
         if let Some(item) = self.items.get_mut(&column_key(table, column)) {
             item.takes_null = Some(takes_null);
@@ -480,6 +516,7 @@ impl Schema {
                 };
                 if let Some(item) = self.items.get_mut(&column_key(table, column)) {
                     item.takes_null = Some(false);
+                    item.is_filled = true;
                 }
             }),
             TableConstraint::Check(check) if check.enforced != Some(false) => {
@@ -530,6 +567,12 @@ impl Schema {
                 NOT_CURRENT,
             );
         }
+    }
+
+    /// Whether the type of a column has a default of its own.
+    pub fn has_default(&self, item: &Item) -> bool {
+        let base = self.base(item).and_then(|name| self.items.get(name));
+        base.is_some_and(|base| base.default.is_some())
     }
 
     /// A domain can refuse NULL for all its columns, and the linter does not read that.

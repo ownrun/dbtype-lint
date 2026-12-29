@@ -31,6 +31,10 @@ pub enum Value {
     Joined(Vec<Value>),
     /// `Pattern.compile("a+")` or `Regex("a+")`
     Pattern(Box<Value>),
+    /// `@Column(name = "a")` in another annotation. Kotlin has no `@` there.
+    Annotation(Annotation),
+    /// `{ a, b }`, and `[a, b]` in Kotlin.
+    List(Vec<Value>),
     Other,
 }
 
@@ -38,7 +42,7 @@ pub enum Value {
 type Arguments = Vec<(String, Value)>;
 
 #[derive(Debug, Clone)]
-struct Annotation {
+pub struct Annotation {
     name: String,
     arguments: Arguments,
     /// In a constructor of Kotlin, `@Size` is for the parameter, and only `@field:Size` for the field.
@@ -104,6 +108,7 @@ struct Class {
     base: Arguments,
     /// JPA reads the methods if they have the annotations.
     has_getters: bool,
+    getters: Vec<Member>,
     extends: Option<Ty>,
     /// The file and the place in it, if the class has one value and code that can check it.
     checks: Option<(Arc<Path>, String, usize)>,
@@ -261,12 +266,10 @@ impl Java {
                     }
                 }
                 "method_declaration" => {
-                    let columns = ["Id", "Column", "Enumerated", "Basic", "Convert", "Access"];
-                    let is_column = annotations(file, node, true)
-                        .iter()
-                        .any(|one| columns.contains(&one.name.as_str()));
                     if let Some(class) = class.as_deref_mut() {
-                        class.has_getters |= is_column;
+                        let annotations = annotations(file, node, true);
+                        class.has_getters |= annotations.iter().any(Annotation::is_column);
+                        class.getters.extend(getter(file, node, annotations));
                     }
                 }
                 "ERROR" => {
@@ -320,6 +323,7 @@ impl Java {
             parameters: Vec::new(),
             base: base.unwrap_or_default(),
             has_getters: false,
+            getters: Vec::new(),
             extends: extended(file, node, &parts),
             checks: None,
         };
@@ -363,6 +367,12 @@ impl Java {
                 }
                 _ => {}
             }
+        }
+        // With annotations on both, `@Access` decides.
+        let mut fields = class.members.iter().flat_map(|one| &one.annotations);
+        if class.has_getters && !fields.any(Annotation::is_column) {
+            class.members = std::mem::take(&mut class.getters);
+            class.has_getters = false;
         }
         let bodies = parts.iter().filter(|part| part.kind() == "class_body");
         let has_code =
@@ -427,16 +437,20 @@ impl Java {
             };
             let mut columns = Vec::new();
             for member in &class.members {
-                let column = match class.shape {
-                    Shape::Table => self.exposed(class, member),
-                    _ => self.column(class, member, &mut found),
-                };
-                columns.extend(column);
+                match class.shape {
+                    Shape::Table => columns.extend(self.exposed(class, member)),
+                    _ => self.columns(
+                        class,
+                        member,
+                        &Names::new(),
+                        &mut (&mut columns, &mut found),
+                    ),
+                }
             }
-            for (base, member) in self.inherited(class) {
+            for (base, member, names) in self.inherited(class) {
                 let table = table.as_ref().unwrap_or(&class.name).clone();
                 if inherited.insert((table, &base.name, &member.name)) {
-                    columns.extend(self.column(base, member, &mut found));
+                    self.columns(base, member, &names, &mut (&mut columns, &mut found));
                 }
             }
             let definition = Definition::Row { table, columns };
@@ -468,29 +482,105 @@ impl Java {
         Some(body.steps(name.parent()?))
     }
 
-    /// The fields that an entity gets from its base classes, with the class of each.
-    fn inherited<'a>(&'a self, class: &'a Class) -> Vec<(&'a Class, &'a Member)> {
-        let has = |class: &Class, wanted: &[&str]| {
-            let mut all = class.annotations.iter();
-            all.any(|one| wanted.contains(&one.name.as_str()))
+    /// The names in `@AttributeOverride(name = "city", column = @Column(name = "home_city"))`.
+    /// Nothing if one of them cannot be read.
+    fn overrides(&self, all: &[Annotation], class: &Class) -> Option<Names> {
+        let lists = all.iter().filter(|one| one.name == "AttributeOverrides");
+        let lists = lists.flat_map(|one| one.arguments.iter().map(|(_, value)| value));
+        let inner = lists.flat_map(|value| match value {
+            Value::List(all) => &all[..],
+            one => std::slice::from_ref(one),
+        });
+        let inner = inner.map(|value| match value {
+            Value::Annotation(one) => Some(one),
+            _ => None,
+        });
+        let own = all.iter().filter(|one| one.name == "AttributeOverride");
+        let all = own.map(Some).chain(inner);
+        let names = all.map(|one| {
+            let one = one?;
+            let field = self.text(one.argument(&["name"])?, class, 0)?;
+            let Value::Annotation(column) = one.argument(&["column"])? else {
+                return None;
+            };
+            let name = column.argument(&["name"]);
+            let name = name.map(|name| self.text(name, class, 0).ok_or(()));
+            Some((field, name.transpose().ok()?))
+        });
+        let names = names.collect::<Option<Vec<_>>>()?.into_iter();
+        Some(
+            names
+                .filter_map(|(field, name)| Some((field, name?)))
+                .collect(),
+        )
+    }
+
+    /// The columns of a field: one, or those of the class that it embeds.
+    fn columns(
+        &self,
+        class: &Class,
+        member: &Member,
+        names: &Names,
+        all: &mut (&mut Vec<Column>, &mut Vec<RustType>),
+    ) {
+        let is_embeddable = |one: &&Class| one.has(&["Embeddable"]) && !one.has_getters;
+        let inner = member.ty.as_ref().filter(|ty| !ty.is_array);
+        let inner = inner.and_then(|ty| self.find(&ty.name, class));
+        let Some(inner) = inner.filter(is_embeddable) else {
+            let Some(mut column) = self.column(class, member, all.1) else {
+                return;
+            };
+            if let Some(name) = names.get(&member.name) {
+                column.name.clone_from(name);
+                column.is_explicit = true;
+                column.native.is_column = true;
+            }
+            // All columns of an embedded class that is not there are NULL.
+            if class.has(&["Embeddable"]) {
+                column.native.takes_null = None;
+            }
+            return all.0.push(column);
         };
-        // `@AttributeOverride` gives them other names.
-        let overrides = ["AttributeOverride", "AttributeOverrides"];
+        let Some(mut own) = self.overrides(&member.annotations, class) else {
+            return;
+        };
+        let start = format!("{}.", member.name);
+        let outer = names.iter().filter_map(|(field, name)| {
+            let field = field.strip_prefix(&start)?;
+            Some((field.to_owned(), name.clone()))
+        });
+        own.extend(outer);
+        let inner_most = inner.members.iter();
+        // A class cannot embed itself.
+        inner_most
+            .filter(|one| one.ty.as_ref().is_none_or(|ty| ty.last() != class.name))
+            .for_each(|one| self.columns(inner, one, &own, all));
+    }
+
+    /// The fields that an entity gets from its base classes, with the class of each and the names
+    /// that the classes below give them.
+    fn inherited<'a>(&'a self, class: &'a Class) -> Vec<(&'a Class, &'a Member, Names)> {
+        let mut renamed = Names::new();
         let mut names: BTreeSet<_> = class.members.iter().map(|one| &one.name).collect();
         let mut found = Vec::new();
         let mut own = class;
-        let is_entity = class.shape == Shape::Class && has(class, &["Entity"]);
+        let is_entity = class.shape == Shape::Class && class.has(&["Entity"]);
         for _ in 0..9 {
             let base = own.extends.as_ref().filter(|_| is_entity);
             let base = base.and_then(|base| self.find(&base.name, own));
             // The fields of another entity can be in its own table.
-            let Some(base) = base.filter(|one| !has(one, &["Entity"]) && !has(own, &overrides))
-            else {
+            let Some(base) = base.filter(|one| !one.has(&["Entity"])) else {
                 break;
             };
-            if has(base, &["MappedSuperclass"]) && !base.has_getters {
+            let Some(new) = self.overrides(&own.annotations, own) else {
+                break;
+            };
+            for (field, name) in new {
+                renamed.entry(field).or_insert(name);
+            }
+            if base.has(&["MappedSuperclass"]) && !base.has_getters {
                 let new = base.members.iter().filter(|one| names.insert(&one.name));
-                found.extend(new.map(|one| (base, one)));
+                found.extend(new.map(|one| (base, one, renamed.clone())));
             }
             own = base;
         }
@@ -569,7 +659,7 @@ impl Java {
                 // Two classes of one name have to agree.
                 found.first().filter(|_| found.len() == 1).cloned()
             }
-            Value::Name(_) | Value::Flag(_) | Value::Pattern(_) | Value::Other => None,
+            _ => None,
         }
     }
 
@@ -688,10 +778,7 @@ impl Java {
             Some(value) => Some(self.text(value, class, 0)?).filter(|name| !name.is_empty()),
             None => None,
         };
-        let is_entity = class
-            .annotations
-            .iter()
-            .any(|one| ["Entity", "MappedSuperclass"].contains(&one.name.as_str()));
+        let is_entity = class.has(&["Entity", "MappedSuperclass", "Embeddable"]);
         let mut ty = member.ty.as_ref();
         if let Some(inner) = ty.filter(|ty| ty.last() == "Optional") {
             ty = inner.arguments.first();
@@ -995,7 +1082,15 @@ fn by_number(class: &Class) -> String {
     format!("{} by number", class.name)
 }
 
+/// The columns that other classes give to fields.
+type Names = BTreeMap<String, String>;
+
 impl Class {
+    fn has(&self, wanted: &[&str]) -> bool {
+        let mut all = self.annotations.iter();
+        all.any(|one| wanted.contains(&one.name.as_str()))
+    }
+
     /// The annotation that makes it a table.
     fn table(&self) -> Option<&Annotation> {
         let names = ["Table", "TableName", "MappedEntity", "Entity"];
@@ -1005,6 +1100,12 @@ impl Class {
 }
 
 impl Annotation {
+    /// JPA reads the fields or the methods, whichever have these.
+    fn is_column(&self) -> bool {
+        let names = ["Id", "Column", "Enumerated", "Basic", "Convert", "Access"];
+        names.contains(&self.name.as_str())
+    }
+
     fn argument(&self, names: &[&str]) -> Option<&Value> {
         let is_it =
             |name: &str| names.contains(&name) || name.is_empty() && names.contains(&"value");
@@ -1133,8 +1234,24 @@ pub fn value_of(file: File<'_>, node: Node<'_>) -> Value {
                 Value::Literal(Literal::Text(text.to_owned()))
             });
     }
-    if ["method_invocation", "call_expression"].contains(&node.kind()) {
-        return pattern_of(file, node).unwrap_or(Value::Other);
+    match node.kind() {
+        "annotation" => {
+            return annotation(file, node, true).map_or(Value::Other, Value::Annotation);
+        }
+        "element_value_array_initializer" | "collection_literal" => {
+            let all = children(node).into_iter();
+            return Value::List(all.map(|one| value_of(file, one)).collect());
+        }
+        "method_invocation" | "call_expression" => {
+            let column = || {
+                annotation(file, node, true)
+                    .filter(|one| ["Column", "AttributeOverride"].contains(&one.name.as_str()))
+            };
+            return pattern_of(file, node)
+                .or_else(|| column().map(Value::Annotation))
+                .unwrap_or(Value::Other);
+        }
+        _ => {}
     }
     if node.kind() == "string_literal" {
         let is_plain = !text.starts_with("\"\"\"") && !has_variable(file, node);
@@ -1233,32 +1350,62 @@ fn annotations(file: File<'_>, node: Node<'_>, is_for_field: bool) -> Vec<Annota
     let all = all
         .flat_map(children)
         .filter(|part| part.kind().contains("annotation"));
-    let read = |node: Node<'_>| {
-        let mut parts = children(node);
-        let site = parts
-            .first()
-            .filter(|part| part.kind() == "use_site_target");
-        let site = site.map(|part| file.text(*part).to_owned());
-        parts.retain(|part| part.kind() != "use_site_target");
-        // Kotlin has the name and the arguments one level deeper.
-        if let [only] = parts[..]
-            && only.kind() == "constructor_invocation"
-        {
-            parts = children(only);
-        }
-        let name = file.text(*parts.first()?).rsplit('.').next()?.to_owned();
-        Some(Annotation {
-            name,
-            arguments: parts
-                .get(1)
-                .map(|list| arguments(file, *list))
-                .unwrap_or_default(),
-            is_for_field: site.map_or(is_for_field, |site| {
-                ["field", "get", "property"].contains(&site.trim_end_matches(':'))
-            }),
-        })
+    all.filter_map(|one| annotation(file, one, is_for_field))
+        .collect()
+}
+
+/// `@Size(max = 20)`, or `Size(max = 20)` in another annotation of Kotlin.
+fn annotation(file: File<'_>, node: Node<'_>, is_for_field: bool) -> Option<Annotation> {
+    let mut parts = children(node);
+    let site = parts
+        .first()
+        .filter(|part| part.kind() == "use_site_target");
+    let site = site.map(|part| file.text(*part).to_owned());
+    parts.retain(|part| part.kind() != "use_site_target");
+    // Kotlin has the name and the arguments one level deeper.
+    if let [only] = parts[..]
+        && only.kind() == "constructor_invocation"
+    {
+        parts = children(only);
+    }
+    let name = file.text(*parts.first()?).rsplit('.').next()?.to_owned();
+    Some(Annotation {
+        name,
+        arguments: parts
+            .get(1)
+            .map(|list| arguments(file, *list))
+            .unwrap_or_default(),
+        is_for_field: site.map_or(is_for_field, |site| {
+            ["field", "get", "property"].contains(&site.trim_end_matches(':'))
+        }),
+    })
+}
+
+/// `public String getName()`
+fn getter(file: File<'_>, node: Node<'_>, annotations: Vec<Annotation>) -> Option<Member> {
+    let name = node.child_by_field_name("name")?;
+    let ty = file.text(node.child_by_field_name("type")?);
+    let own = file.text(name);
+    let own = own.strip_prefix("get").or_else(|| own.strip_prefix("is"))?;
+    let has_inputs = !children(node.child_by_field_name("parameters")?).is_empty();
+    let is_static = modifiers(file, node).iter().any(|word| word == "static");
+    let mut chars = own.chars();
+    let first = chars.next().filter(|c| c.is_uppercase())?;
+    if has_inputs || is_static || ty == "void" {
+        return None;
+    }
+    // Java leaves `getURL` as `URL`.
+    let own = match chars.clone().next().is_some_and(char::is_uppercase) {
+        true => own.to_owned(),
+        false => first.to_lowercase().chain(chars).collect(),
     };
-    all.filter_map(read).collect()
+    Some(Member {
+        name: own,
+        place: file.place(name),
+        ty: ty_of(ty),
+        annotations,
+        call: None,
+    })
 }
 
 /// A parameter of a constructor in Kotlin. With `val` or `var` it is a field too.

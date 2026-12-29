@@ -90,6 +90,24 @@ differ: public.people.age and Person.age accept different values
   = numbers: SQL allows 0 to 150, Java allows 0 to 120
   = example: only SQL accepts 121
 
+differ: public.user_accounts.role_name and UserAccount$Role by name accept different values
+  --> schema.sql:18:5
+   |
+18 |     role_name text NOT NULL CHECK (role_name IN ('admin', 'member')),
+   |     ^^^^^^^^^ the SQL column
+  --> java/shop/UserAccount.java:17:10
+   |
+17 |     enum Role { wrong }
+   |          ^^^^ the Java type
+  --> java/shop/UserAccount.java:13:10
+   |
+13 |     Role getRoleName() {
+   |          ^^^^^^^^^^^ UserAccount.roleName holds UserAccount$Role by name
+  = value: only SQL has `admin`, `member`
+  = value: only Java has `wrong`
+  = example: only SQL accepts "admin"
+  = example: only Java accepts "wrong"
+
 missing: the SQL type public.paint has no Java type
   --> schema.sql:35:13
    |
@@ -153,12 +171,6 @@ unnamed: public.user_accounts.plan needs a type of its own
    |
 19 |     plan text NOT NULL CHECK ("user_accounts"."plan" IN ('free', 'pro')),
    |     ^^^^ this column has a rule of its own
-
-unnamed: public.user_accounts.role_name needs a type of its own
-  --> schema.sql:18:5
-   |
-18 |     role_name text NOT NULL CHECK (role_name IN ('admin', 'member')),
-   |     ^^^^^^^^^ this column has a rule of its own
 
 unnamed: public.user_accounts.state needs a type of its own
   --> schema.sql:20:5
@@ -242,4 +254,4 @@ not checked: cannot compare public.people.zip: cannot read the rule of Slug
    |                    ^^^ Person.zip holds Slug
   = both accept the same ASCII texts
 
-2 match, 0 partly, 6 differ, 1 missing, 13 unnamed, 5 not checked, 0 left out
+2 match, 0 partly, 7 differ, 1 missing, 12 unnamed, 5 not checked, 0 left out

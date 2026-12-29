@@ -1,5 +1,8 @@
 differ: boxes.amount holds numbers that do not fit into Base.amount
 differ: boxes.half can be NULL, and Box.half cannot
+differ: homes.home_size holds numbers that do not fit into Place.size
+differ: homes.room_count can be NULL, and Home.rooms cannot
+differ: homes.work_size holds numbers that do not fit into Place.size
 differ: orders.amount holds numbers that do not fit into Order.amount
 differ: orders.shipped_at can be NULL, and Order.shippedAt cannot
 differ: parcels.weight holds numbers that do not fit into Parcels.weight

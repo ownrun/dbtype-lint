@@ -94,7 +94,7 @@ Fleet is only sent and never stored, and Formbricks lets nobody choose `members`
 | [formbricks](https://github.com/formbricks/formbricks), surveys | TypeScript | PostgreSQL | 60 | 1 | 1 values |
 | [cal.com](https://github.com/calcom/cal.com), scheduling | TypeScript | PostgreSQL | 47 | 0 |  |
 | [documenso](https://github.com/documenso/documenso), signing of documents | TypeScript | PostgreSQL | 31 | 0 |  |
-| [alf.io](https://github.com/alfio-event/alf.io), ticket sales | Java | PostgreSQL | 7 | 3 | 3 values |
+| [alf.io](https://github.com/alfio-event/alf.io), ticket sales | Java | PostgreSQL | 7 | 4 | 3 values, 1 query that always fails |
 | [hoppscotch](https://github.com/hoppscotch/hoppscotch), an API client | TypeScript | PostgreSQL | 7 | 0 |  |
 | [fleet](https://github.com/fleetdm/fleet), device management | Go | MySQL | 5 | 37 | 35 NULL, 2 values |
 | [ente](https://github.com/ente-io/ente), photos with encryption | Go | PostgreSQL | 5 | 8 | 3 values, 5 value in SQL |
