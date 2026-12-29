@@ -276,15 +276,6 @@ impl Crate {
         }
     }
 
-    /// Whether code of the project gives the database the values of this type.
-    pub(super) fn is_written_by_hand(&self, ty: &RustType) -> bool {
-        // The trait can have another name here, as in `use rusqlite::ToSql as WriteSql`.
-        let methods = ["::to_sql", "::encode", "::encode_by_ref"];
-        let is_writer = |name: &str| methods.iter().any(|method| name.ends_with(method));
-        let mut names = self.functions.keys();
-        names.any(|(own, name)| *own == ty.name && is_writer(name))
-    }
-
     /// An enum can write its texts by hand, and not those that its attributes name.
     fn stored<'a>(&'a self, ty: &'a RustType) -> Held<'a> {
         let writes = |name: &str| {

@@ -8,5 +8,6 @@ CREATE TABLE teas (
     size text NOT NULL CHECK (size IN ('small', 'large')),
     login text NOT NULL CHECK (login IN ('o_auth', 'password')),
     role text NOT NULL CHECK (role IN ('Admin', 'User')),
-    taste text NOT NULL CHECK (taste IN ('sweet', 'bitter'))
+    taste text NOT NULL CHECK (taste IN ('sweet', 'bitter')),
+    origin text NOT NULL CHECK (origin IN ('china', 'india'))
 );

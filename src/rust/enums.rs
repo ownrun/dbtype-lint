@@ -240,15 +240,14 @@ fn used_variants(item: &ItemEnum) -> impl Iterator<Item = &syn::Variant> {
     variants.filter(|variant| !is_test(&variant.attrs))
 }
 
-/// The texts of an enum. `sqlx`, Diesel and SeaORM write to the database, so they decide. Without
-/// them, `as_str`, `strum` and `serde` must agree, and `serde` alone only shows what JSON gets. `Display`
+/// The texts of an enum. `sqlx` and Diesel write to the database, so they decide, and SeaORM if
+/// neither they nor `as_str` say something else. Without them, `as_str`, `strum` and `serde` must agree, and `serde` alone only shows what JSON gets. `Display`
 /// can be for people, so it only counts next to a `serde` that agrees.
 pub(super) fn enum_rule(
     path: &FilePath,
     item: &ItemEnum,
     texts: Option<&BTreeMap<String, String>>,
     display: Option<&BTreeMap<String, String>>,
-    is_by_hand: bool,
 ) -> Result<Rule, Unreadable> {
     let refuse = |(span, what): (Span, String)| Unreadable {
         what,
@@ -262,8 +261,6 @@ pub(super) fn enum_rule(
         NAMINGS
             .iter()
             .filter(|naming| naming.derive.is_some() == is_database && naming.is_used(item))
-            // The own code can be for another database than SeaORM.
-            .filter(|naming| !(is_by_hand && naming.library == "sea_orm"))
             .filter_map(|naming| match naming.words(item) {
                 // It stores numbers, or a name is not clear. Then the others count.
                 Err(_) if naming.library == "sea_orm" => None,
@@ -280,6 +277,13 @@ pub(super) fn enum_rule(
         Ok((name, words.collect::<Result<Vec<_>, _>>()?))
     };
     let mut sources = named(true)?;
+    // The code can also write to another database, without SeaORM. So what it says itself counts.
+    let own = texts.and_then(|texts| written("as_str", texts).ok());
+    let is_alone = sources.len() == 1;
+    sources.retain(|(library, words)| {
+        let is_other = own.as_ref().is_some_and(|(_, own)| own != words);
+        *library != "sea_orm" || (is_alone && !is_other)
+    });
     if sources.is_empty() {
         sources.extend(texts.map(|texts| written("as_str", texts)).transpose()?);
         sources.extend(named(false)?);

@@ -1,5 +1,3 @@
-use rusqlite::ToSql as WriteSql;
-
 #[derive(DeriveEntityModel)]
 #[sea_orm(table_name = "teas")]
 pub struct Model {
@@ -13,6 +11,7 @@ pub struct Model {
     pub login: Login,
     pub role: Role,
     pub taste: Taste,
+    pub origin: Origin,
 }
 
 /// The names of `strum` are for people.
@@ -79,7 +78,7 @@ pub enum Role {
     user,
 }
 
-/// The code writes it to another database by hand.
+/// The code writes `as_str` to another database.
 #[derive(EnumIter, DeriveActiveEnum)]
 #[sea_orm(rs_type = "String", db_type = "Text", rename_all = "UPPERCASE")]
 pub enum Taste {
@@ -96,8 +95,11 @@ impl Taste {
     }
 }
 
-impl WriteSql for Taste {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        Ok(self.as_str().into())
-    }
+/// The same with `sqlx`.
+#[derive(EnumIter, DeriveActiveEnum, sqlx::Type)]
+#[sqlx(rename_all = "lowercase")]
+#[sea_orm(rs_type = "String", db_type = "Text", rename_all = "UPPERCASE")]
+pub enum Origin {
+    China,
+    India,
 }

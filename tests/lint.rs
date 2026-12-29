@@ -637,6 +637,7 @@ fn enums_of_sea_orm_have_the_texts_that_it_stores() -> anyhow::Result<()> {
     let expected = [
         "match: teas.kind and Kind",
         "match: teas.login and Login",
+        "match: teas.origin and Origin",
         "match: teas.shade and Shade",
         "match: teas.sort and Sort",
         "match: teas.taste and Taste",

@@ -80,9 +80,8 @@ impl Crate {
                         .and_then(texts_of_variants)
                 };
                 let (as_str, display) = (texts("as_str"), texts("Display::fmt"));
-                let is_by_hand = self.is_written_by_hand(ty);
                 let (as_str, display) = (as_str.as_ref(), display.as_ref());
-                let rule = enum_rule(&ty.path, item, as_str, display, is_by_hand)?;
+                let rule = enum_rule(&ty.path, item, as_str, display)?;
                 return Ok(Reading::exact(Values::Text(rule)));
             }
         };

@@ -415,9 +415,9 @@ Test files, `vendor`, `node_modules` and `target` are skipped.
 - **SQL:** `CREATE DOMAIN`, also on top of other domains, `CREATE TYPE ... AS ENUM`, `varchar(n)`,
   whole numbers, `bytea` and the columns of tables. Rules can use lengths, limits, lists of values, the
   first byte, `btrim`, `lower`, `LIKE`, patterns, `AND` and `OR`.
-- **Rust enums:** the texts come from `sqlx`, SeaORM or
-  [diesel-derive-enum](https://docs.rs/diesel-derive-enum), also inside of `cfg_attr`. Without them,
-  `as_str`, `strum` and `serde` have to agree. `serde` alone is `not checked`, because it shows what
+- **Rust enums:** the texts come from `sqlx` or
+  [diesel-derive-enum](https://docs.rs/diesel-derive-enum), also inside of `cfg_attr`, or from SeaORM if
+  `as_str` says nothing else. Without them, `as_str`, `strum` and `serde` have to agree. `serde` alone is `not checked`, because it shows what
   JSON gets and not what the database gets, unless `Display` writes the same texts. An enum with
   `#[repr(i16)]` and a number for each variant is read as numbers, if its `TryFrom` accepts the same
   ones.
