@@ -7,7 +7,7 @@ use clap::Parser;
 use dbtype_lint::check;
 use dbtype_lint::code::Language;
 use dbtype_lint::queries::ignore::RULES;
-use dbtype_lint::report::{Kind, Printer};
+use dbtype_lint::report::{Kind, Printer, github_errors};
 use dbtype_lint::sql::database::Database;
 
 /// Check that SQL types and columns accept the same values as their Rust types.
@@ -68,6 +68,10 @@ struct Arguments {
     #[arg(long)]
     maybe: bool,
 
+    /// Also print the findings in the way that makes GitHub show them at their lines. The action does it.
+    #[arg(long)]
+    github: bool,
+
     /// Also print the pairs that match.
     #[arg(long)]
     verbose: bool,
@@ -120,6 +124,12 @@ fn main() -> anyhow::Result<ExitCode> {
             one.rule == Some(rule) && path.as_ref().is_none_or(is_there)
         })
     });
+    if arguments.github {
+        let findings = report.findings.iter();
+        let certain: Vec<_> = findings.filter(|one| one.kind != Kind::Maybe).collect();
+        let errors = github_errors(&certain);
+        errors.iter().for_each(|error| println!("{error}"));
+    }
     let printer = Printer::new(report.sources, std::io::stdout().is_terminal());
     if arguments.verbose {
         report
