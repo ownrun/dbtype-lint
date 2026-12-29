@@ -11,3 +11,4 @@ CREATE TABLE lines (
     CONSTRAINT lines_note UNIQUE (note)
 );
 CREATE UNIQUE INDEX lines_price ON lines (price);
+CREATE TABLE old_words (id bigint PRIMARY KEY, by text);

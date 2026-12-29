@@ -69,6 +69,13 @@ impl Database {
             .parse_statement()
     }
 
+    /// Whether the parser knows every word up to the end.
+    pub fn reads_all(self, tokens: &[TokenWithSpan]) -> bool {
+        let mut parser =
+            Parser::new(self.dialect()).with_tokens_with_locations(self.readable(tokens));
+        parser.parse_statement().is_ok() && parser.peek_token().token == Token::EOF
+    }
+
     /// The statement in words that the parser knows.
     fn readable(self, tokens: &[TokenWithSpan]) -> Vec<TokenWithSpan> {
         let tokens: Vec<_> = tokens

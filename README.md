@@ -215,6 +215,8 @@ These checks need no rule and no type with a name. They are about fields that ma
 | `this SQL writes NULL to orders.code, which refuses it` | the column is `NOT NULL` |
 | `this SQL writes orders.id, which only the database can fill` | the column is `GENERATED ALWAYS` |
 | `this SQL compares orders.note with NULL, which is never true` | `WHERE note = NULL` in place of `IS NULL` |
+| ``this SQL names `users.name`, but reads nothing called users`` | `SELECT id FROM orders WHERE users.name = $1` |
+| ``no database can read this SQL: `ON` comes right after `JOIN` `` | `FROM orders o JOIN ON users u` |
 
 - **NULL** is only checked where reading it fails or breaks the type: structs with `FromRow`, `Queryable`
   or `DeriveEntityModel`, Go fields with a `db` tag, TypeScript types, and
@@ -228,11 +230,14 @@ These checks need no rule and no type with a name. They are about fields that ma
   tests, and code in a folder of migrations.
 - **SQL that always fails:** a query that names a column its table does not have, an `INSERT` without a
   column that needs a value or with the wrong number of values, `ON CONFLICT` without its unique index, a
-  table that a migration dropped, and a value that its column refuses.
+  table that a migration dropped, a value that its column refuses, a column of a table that the query does
+  not read, and two words that can never follow each other.
   The linter is silent if a trigger can fill the column, if the code creates or changes the table itself, or
   if the query has several unknown names, as it is then for another database. It is also silent about
   `ON CONFLICT` if a block such as `DO $$ ... $$` changes a key of the table, and about a
-  dropped table if the SQL files next to the migrations make it for a second database.
+  dropped table if the SQL files next to the migrations make it for a second database. A table that the
+  query does not read is only reported if the code clearly runs the text as it is, for example in
+  `db.Query("...")` or `@SqlQuery("...")`, since other texts can be parts of a larger query.
 - **SQLite** keeps any value in any column, so sizes and kinds are not checked there.
 
 ## The order of a change
