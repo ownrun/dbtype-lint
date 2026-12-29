@@ -5,5 +5,7 @@ CREATE TABLE teas (
     sort text NOT NULL CHECK (sort IN ('leaf', 'bag')),
     level integer NOT NULL CHECK (level IN (1, 2)),
     -- The rule and the code are not the same here.
-    size text NOT NULL CHECK (size IN ('small', 'large'))
+    size text NOT NULL CHECK (size IN ('small', 'large')),
+    login text NOT NULL CHECK (login IN ('o_auth', 'password')),
+    role text NOT NULL CHECK (role IN ('Admin', 'User'))
 );

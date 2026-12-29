@@ -592,7 +592,14 @@ fn titles(arguments: &[&str]) -> anyhow::Result<Vec<String>> {
         .arg("--verbose")
         .output()?;
     let text = String::from_utf8(output.stdout)?;
-    let kinds = ["match: ", "differ: ", "not checked: ", "left out: "];
+    let kinds = [
+        "match: ",
+        "differ: ",
+        "not checked: ",
+        "left out: ",
+        "unnamed: ",
+        "outdated: ",
+    ];
     let is_title = |line: &&str| kinds.iter().any(|kind| line.starts_with(kind));
     let lines = text.lines().filter(is_title);
     Ok(lines.map(str::to_owned).collect())
@@ -600,7 +607,8 @@ fn titles(arguments: &[&str]) -> anyhow::Result<Vec<String>> {
 
 #[test]
 fn a_file_is_only_undone_if_it_is_one_of_a_pair() -> anyhow::Result<()> {
-    // `V3__scale_down.sql` is a normal migration, and `2_size_down.sql` is not.
+    // `V3__scale_down.sql` is a normal migration. `2_size_down.sql` would come before `2_size_up.sql`,
+    // and drop a column that is not there yet.
     let found = titles(&["--migrations", "undo/steps", "--rust", "undo/src"])?;
     let expected = ["differ: users.size holds numbers that do not fit into User.size"];
     assert_eq!(found, expected);
@@ -611,10 +619,12 @@ fn a_file_is_only_undone_if_it_is_one_of_a_pair() -> anyhow::Result<()> {
 fn enums_of_sea_orm_have_the_texts_that_it_stores() -> anyhow::Result<()> {
     let expected = [
         "match: teas.kind and Kind",
+        "match: teas.login and Login",
         "match: teas.shade and Shade",
         "match: teas.sort and Sort",
         "differ: teas.size and Size accept different values",
-        "not checked: cannot compare teas.level: cannot read the rule of Level",
+        "not checked: cannot compare teas.level: SQL holds a number, Rust holds a text",
+        "not checked: cannot compare teas.role: cannot read the rule of Role",
     ];
     assert_eq!(
         titles(&["--sql", "orm/types.sql", "--rust", "orm"])?,
@@ -624,20 +634,16 @@ fn enums_of_sea_orm_have_the_texts_that_it_stores() -> anyhow::Result<()> {
 }
 
 #[test]
-fn a_later_type_in_a_dump_counts() -> anyhow::Result<()> {
-    // `total` gets its type in another file, so nothing is sure.
+fn the_first_type_of_a_column_says_nothing_if_a_later_one_is_different() -> anyhow::Result<()> {
     let expected = [
+        "match: mood and Mood",
         "match: public.users.status and Status",
         "differ: public.users.same holds numbers that do not fit into User.same",
-        "differ: public.users.size holds numbers that do not fit into User.size",
     ];
     let code = ["--rust", "retyped/src"];
     let found = titles(&[&["--sql", "retyped/sql"], &code[..]].concat())?;
     assert_eq!(found, expected);
-    let expected = [
-        "differ: users.id holds numbers that do not fit into User.id",
-        "differ: users.size holds numbers that do not fit into User.size",
-    ];
+    let expected = ["differ: users.id holds numbers that do not fit into User.id"];
     let mysql = ["--database", "mysql", "--sql", "retyped/mysql.sql"];
     assert_eq!(titles(&[&mysql[..], &code[..]].concat())?, expected);
     Ok(())

@@ -2,10 +2,18 @@
 pub struct User {
     pub id: i32,
     pub size: i32,
-    pub age: i32,
     pub total: i32,
     pub same: i32,
+    pub small: i32,
+    pub mood: Mood,
     pub status: Status,
+}
+
+#[derive(sqlx::Type)]
+#[sqlx(type_name = "mood", rename_all = "lowercase")]
+pub enum Mood {
+    New,
+    Old,
 }
 
 #[derive(sqlx::Type)]
@@ -13,4 +21,10 @@ pub struct User {
 pub enum Status {
     New,
     Old,
+}
+
+#[derive(sqlx::FromRow)]
+pub struct Note {
+    pub id: i32,
+    pub size: i32,
 }

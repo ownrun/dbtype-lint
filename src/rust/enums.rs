@@ -148,7 +148,7 @@ const NAMINGS: &[Naming] = &[
         library: "sea_orm",
         style: &[("sea_orm", "rename_all")],
         own: &[("sea_orm", "string_value")],
-        // One of the options has to be there.
+        // Without a name, it stores a number.
         default_style: "",
         derive: Some("DeriveActiveEnum"),
     },
@@ -210,21 +210,14 @@ impl Naming {
             let what = "sqlx stores an enum with repr as a number".to_owned();
             return Err((item.ident.span(), what));
         }
-        let is_sea_orm = self.library == "sea_orm";
-        if is_sea_orm
-            && text(&item.attrs, &[("sea_orm", "rs_type")])?.is_some_and(|ty| ty != "String")
-        {
-            let what = "SeaORM stores this enum as a number".to_owned();
-            return Err((item.ident.span(), what));
-        }
         let style = text(&item.attrs, self.style)?;
         let style = style.as_deref().unwrap_or(self.default_style);
         let words = used_variants(item).map(|variant| {
             let own = text(&variant.attrs, self.own)?;
             // In SeaORM, `rename = "UPPERCASE"` is the style of one variant.
-            let restyled = match is_sea_orm {
-                true => text(&variant.attrs, &[("sea_orm", "rename")])?,
-                false => None,
+            let restyled = match self.library {
+                "sea_orm" => text(&variant.attrs, &[("sea_orm", "rename")])?,
+                _ => None,
             };
             let style = restyled.as_deref().unwrap_or(style);
             own.or_else(|| styled(&variant.ident.to_string(), style))
@@ -242,8 +235,8 @@ fn used_variants(item: &ItemEnum) -> impl Iterator<Item = &syn::Variant> {
     variants.filter(|variant| !is_test(&variant.attrs))
 }
 
-/// The texts of an enum. `sqlx`, Diesel and SeaORM write to the database, so they decide. Without them,
-/// `as_str`, `strum` and `serde` must agree, and `serde` alone only shows what JSON gets. `Display`
+/// The texts of an enum. `sqlx`, Diesel and SeaORM write to the database, so they decide. Without
+/// them, `as_str`, `strum` and `serde` must agree, and `serde` alone only shows what JSON gets. `Display`
 /// can be for people, so it only counts next to a `serde` that agrees.
 pub(super) fn enum_rule(
     path: &FilePath,
@@ -263,7 +256,11 @@ pub(super) fn enum_rule(
         NAMINGS
             .iter()
             .filter(|naming| naming.derive.is_some() == is_database && naming.is_used(item))
-            .map(|naming| Ok((naming.library, naming.words(item).map_err(refuse)?)))
+            .filter_map(|naming| match naming.words(item) {
+                // It stores numbers, or a name is not clear. Then the others count.
+                Err(_) if naming.library == "sea_orm" => None,
+                words => Some(words.map(|words| (naming.library, words)).map_err(refuse)),
+            })
             .collect::<Result<Vec<_>, Unreadable>>()
     };
     let written = |name: &'static str, texts: &BTreeMap<String, String>| {
@@ -328,7 +325,7 @@ fn styled(name: &str, style: &str) -> Option<String> {
         "lowercase" => Some(name.to_lowercase()),
         "UPPERCASE" => Some(name.to_uppercase()),
         "verbatim" | "verbatimcase" => Some(name.to_owned()),
-        "PascalCase" if is_clear => Some(name.to_owned()),
+        "PascalCase" if is_clear && capitals.first() == Some(&true) => Some(name.to_owned()),
         "camelCase" if is_clear => Some(
             name.chars()
                 .take(1)

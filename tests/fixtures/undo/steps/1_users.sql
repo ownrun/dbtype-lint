@@ -1,1 +1,1 @@
-CREATE TABLE users (id bigint PRIMARY KEY, size integer NOT NULL, age integer NOT NULL);
+CREATE TABLE users (id bigint PRIMARY KEY, age integer NOT NULL);

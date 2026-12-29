@@ -8,6 +8,8 @@ pub struct Model {
     pub sort: Sort,
     pub level: Level,
     pub size: Size,
+    pub login: Login,
+    pub role: Role,
 }
 
 /// The names of `strum` are for people.
@@ -17,7 +19,7 @@ pub struct Model {
 pub enum Kind {
     #[sea_orm(string_value = "B")]
     Black,
-    #[sea_orm(string_value = "G")]
+    #[sea_orm(string_value = "G", rename = "UPPERCASE")]
     Green,
 }
 
@@ -53,4 +55,23 @@ pub enum Level {
 pub enum Size {
     Small,
     Large,
+}
+
+/// Two capitals in a row are not clear, so the texts of `strum` count.
+#[derive(EnumIter, DeriveActiveEnum, strum::Display)]
+#[strum(serialize_all = "snake_case")]
+#[sea_orm(rs_type = "String", db_type = "Text", rename_all = "snake_case")]
+pub enum Login {
+    #[strum(serialize = "o_auth")]
+    OAuth,
+    Password,
+}
+
+/// SeaORM stores `Admin`.
+#[derive(EnumIter, DeriveActiveEnum)]
+#[sea_orm(rs_type = "String", db_type = "Text", rename_all = "PascalCase")]
+#[allow(non_camel_case_types)]
+pub enum Role {
+    admin,
+    user,
 }

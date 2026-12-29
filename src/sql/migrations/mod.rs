@@ -20,7 +20,6 @@ use sqlparser::ast::{AlterIndexOperation, Expr, Ident, ObjectName, Statement, Ta
 use sqlparser::keywords::Keyword;
 use sqlparser::tokenizer::{Span, Token, TokenWithSpan};
 
-use crate::load::Loaded;
 use crate::report::Place;
 use crate::sql::database::{Database, keyword};
 use crate::sql::dropped::Dropped;
@@ -42,20 +41,13 @@ pub struct Migrations {
     dropped: Dropped,
 }
 
-/// The files without those that take a migration back.
-pub fn without_down(files: Vec<Loaded>) -> Vec<Loaded> {
-    let all: BTreeSet<_> = files.iter().map(|(path, _)| Arc::clone(path)).collect();
-    let is_down = |path: &Path| {
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        // `V2__scale_down.sql` can be a normal migration.
-        let pair = name.strip_suffix("_down.sql");
-        let pair = pair.map(|name| path.with_file_name(format!("{name}_up.sql")));
-        name == "down.sql"
-            || name.ends_with(".down.sql")
-            || pair.is_some_and(|pair| all.contains(&*pair))
-    };
-    let files = files.into_iter();
-    files.filter(|(path, _)| !is_down(path)).collect()
+/// Whether the file takes a migration back. `has` tells whether there is a file with that name.
+pub fn is_down(path: &Path, has: impl Fn(&Path) -> bool) -> bool {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    // `V2__scale_down.sql` can be a normal migration.
+    let up = name.strip_suffix("_down.sql");
+    let up = up.map(|name| path.with_file_name(format!("{name}_up.sql")));
+    name == "down.sql" || name.ends_with(".down.sql") || up.is_some_and(|up| has(&up))
 }
 
 /// Sorts `V2__b.sql` before `V10__a.sql`. Prisma and Diesel sort their folders as texts, and Diesel

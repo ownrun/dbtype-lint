@@ -41,6 +41,13 @@ pub(super) fn files(
     Ok(nested.concat())
 }
 
+/// The files without those that take a migration back.
+fn without_down(mut files: Vec<Loaded>) -> Vec<Loaded> {
+    let all: BTreeSet<_> = files.iter().map(|(path, _)| Arc::clone(path)).collect();
+    files.retain(|(path, _)| !migrations::is_down(path, |other| all.contains(other)));
+    files
+}
+
 type Skips = fn(&Path) -> bool;
 
 type Load<'a> = dyn FnMut(&Path, &[&str], Skips) -> anyhow::Result<Vec<Loaded>> + 'a;
@@ -62,10 +69,11 @@ pub(super) fn read(
             .iter()
             .for_each(|(path, text)| schema.read(path, text));
     }
+    schema.doubt_retyped();
     schema.is_followed = !migrations.is_empty();
     let mut followed = migrations::Migrations::new(database);
     for path in migrations {
-        let mut found = migrations::without_down(load(path, &["sql"], |_| false)?);
+        let mut found = without_down(load(path, &["sql"], |_| false)?);
         found.sort_by_cached_key(|(path, _)| migrations::order(path));
         found
             .iter()
@@ -114,7 +122,7 @@ pub(super) fn read(
                     let mut own = own.iter().filter(|own| !own.as_os_str().is_empty());
                     own.any(|own| plain(path).starts_with(own))
                 };
-                let others = migrations::without_down(others.concat()).into_iter();
+                let others = without_down(others.concat()).into_iter();
                 let others = others.filter(|(path, _)| !is_own(path)).collect();
                 schema.dropped.forget_made(&others);
             }

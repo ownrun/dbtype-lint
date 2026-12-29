@@ -1,5 +1,11 @@
-CREATE TABLE `users` (`id` bigint NOT NULL, `size` int NOT NULL, `age` bigint NOT NULL);
+CREATE TABLE `users` (
+    `id` bigint NOT NULL,
+    `size` bigint NOT NULL,
+    `total` bigint NOT NULL,
+    `small` int NOT NULL DEFAULT 40000
+);
 ALTER TABLE `users` ADD PRIMARY KEY (`id`);
 ALTER TABLE `users` MODIFY `id` bigint NOT NULL AUTO_INCREMENT;
-ALTER TABLE `users` MODIFY `size` bigint NOT NULL;
-ALTER TABLE `users` CHANGE `age` `age` int NOT NULL;
+ALTER TABLE `users` MODIFY `size` int NOT NULL;
+ALTER TABLE `users` CHANGE `total` `old_total` int NOT NULL;
+ALTER TABLE `users` MODIFY `small` smallint NOT NULL DEFAULT 1;
