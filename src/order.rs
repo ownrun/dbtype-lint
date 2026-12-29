@@ -27,17 +27,16 @@ pub struct Version {
 /// What a database with this schema refuses from this code, by the column and the part of the code.
 fn refused(schema: &Schema, version: &Version, lines: &[KnownLine]) -> BTreeMap<String, String> {
     let source = &version.source;
-    // Nobody can tell what these columns refuse.
+    // Nobody can tell which values these columns refuse. All else does not depend on the type.
     let is_unsure = |name: &str| {
         let own = version.schema.items.get(name);
         own.is_some_and(|item| item.doubt.is_some())
     };
     let mut found = BTreeMap::new();
     for (name, item) in &schema.items {
-        if item.doubt.is_some() || is_unsure(name) {
-            continue;
-        }
-        for ty in held(schema, source, lines, (name, item)) {
+        let mut types = held(schema, source, lines, (name, item));
+        types.retain(|_| !is_unsure(name));
+        for ty in types {
             // Only what is certain.
             let Ok(values) = schema.values(item) else {
                 continue;
@@ -74,10 +73,9 @@ fn refused(schema: &Schema, version: &Version, lines: &[KnownLine]) -> BTreeMap<
         true,
         &mut Vec::new(),
     );
-    // A column that is not there is missing with any type.
     let written = written
         .into_iter()
-        .filter(|(name, finding)| finding.rule == Some("unknown-column") || !is_unsure(name));
+        .filter(|(name, finding)| finding.rule != Some("impossible-value") || !is_unsure(name));
     found.extend(written.map(|(_, finding)| {
         let place = finding.places.first().map(|(place, _)| place);
         let place = place.map(|place| format!(" ({}:{})", place.path.display(), place.line));

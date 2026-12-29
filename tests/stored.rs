@@ -159,22 +159,69 @@ fn a_later_type_in_a_dump_needs_no_order() -> anyhow::Result<()> {
     let has_order = text.contains("order:") || text.contains("no safe order");
     assert!(is_done && !has_order, "{text}");
 
-    // A new name is a reason for an order, whatever the type is.
-    let insert = |column: &str| {
-        let insert = format!("INSERT INTO orders (id, {column}) VALUES (1, 'New')");
-        format!("const INSERT: &str = \"{insert}\";")
+    // These are reasons for an order, whatever the type is: a new name, another unique key, a
+    // column that needs a value, and NULL.
+    let insert = |sql: &str| format!("const INSERT: &str = \"INSERT INTO orders {sql}\";");
+    let row = |ty: &str| {
+        format!("#[derive(sqlx::FromRow)] pub struct Order {{ pub a: {ty}, pub b: i64 }}")
     };
-    std::fs::write(folder.join("db.sql"), table)?;
-    std::fs::write(folder.join("code.rs"), insert("status"))?;
-    git(
-        &folder,
-        &["commit", "--quiet", "--all", "--message", "insert"],
-    )?;
-    let renamed = format!("{table}\n{later}").replace("status", "state");
-    std::fs::write(folder.join("db.sql"), renamed)?;
-    std::fs::write(folder.join("code.rs"), insert("state"))?;
-    let (text, _) = run()?;
-    assert!(text.contains("no safe order"), "{text}");
+    let key = |name: &str| {
+        insert(&format!(
+            "({name}) VALUES (1) ON CONFLICT ({name}) DO NOTHING"
+        ))
+    };
+    let cases = [
+        (
+            "id int, a int",
+            insert("(id, a) VALUES (1, 1)"),
+            "id int, b int",
+            insert("(id, b) VALUES (1, 1)"),
+            "b",
+        ),
+        (
+            "a int UNIQUE, b int",
+            key("a"),
+            "a int, b int UNIQUE",
+            key("b"),
+            "b",
+        ),
+        (
+            "a int NOT NULL, b int",
+            insert("(a) VALUES (1)"),
+            "a int, b int NOT NULL",
+            insert("(b) VALUES (1)"),
+            "a",
+        ),
+        (
+            "a int NOT NULL, b bigint",
+            row("i32"),
+            "a int, b bigint",
+            row("Option<i64>"),
+            "a",
+        ),
+    ];
+    for (old, old_code, new, new_code, retyped) in cases {
+        std::fs::write(
+            folder.join("db.sql"),
+            format!("CREATE TABLE orders ({old});"),
+        )?;
+        std::fs::write(folder.join("code.rs"), old_code)?;
+        git(
+            &folder,
+            &["commit", "--quiet", "--all", "--message", "next"],
+        )?;
+        let later = format!("ALTER TABLE orders ALTER COLUMN {retyped} TYPE bigint;");
+        std::fs::write(
+            folder.join("db.sql"),
+            format!("CREATE TABLE orders ({new});\n{later}"),
+        )?;
+        std::fs::write(folder.join("code.rs"), new_code)?;
+        let (text, _) = run()?;
+        assert!(
+            text.contains("run the migration before the new code"),
+            "{new}: {text}"
+        );
+    }
     Ok(())
 }
 
