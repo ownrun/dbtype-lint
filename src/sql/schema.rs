@@ -1,0 +1,401 @@
+//! Read the statements that make types and tables, as they are now.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::sync::Arc;
+
+use sqlparser::ast::{
+    AlterColumnOperation, AlterTableOperation, CheckConstraint, ColumnOption, Expr, Ident,
+    ReferentialAction, Spanned as _, Statement, TableConstraint, UserDefinedTypeRepresentation,
+};
+use sqlparser::keywords::Keyword;
+use sqlparser::tokenizer::{Span, Token, TokenWithSpan};
+
+use crate::report::{Finding, Kind, Place};
+use crate::sql::database::{Database, is_computed, table_collation};
+use crate::sql::dropped::Dropped;
+use crate::sql::item::located;
+use crate::sql::unique::Uniques;
+use crate::sql::{File, Item, MODIFIERS, key, triggered, values_in};
+
+#[derive(Debug, Default)]
+pub struct Schema {
+    pub database: Database,
+    pub items: BTreeMap<String, Item>,
+    /// The tables, and whether all their columns are known.
+    pub tables: BTreeMap<String, bool>,
+    /// The conditions of partial indexes and rules over several columns, with their tables.
+    pub conditions: Vec<(String, Expr, Arc<Path>)>,
+    /// The tables come from migrations. Without them, they are what all migrations lead to.
+    pub is_followed: bool,
+    /// The last names of tables with a trigger, which can fill any column.
+    pub triggered: BTreeSet<String>,
+    pub uniques: Uniques,
+    pub dropped: Dropped,
+    /// The columns that `ON DELETE SET NULL` empties.
+    pub emptied: Vec<String>,
+    /// Rules that no type can hold: over several columns, or about other kinds of values.
+    pub left_out: Vec<(String, Place)>,
+    pub findings: Vec<Finding>,
+}
+
+impl Schema {
+    /// Add the types and tables of one file. Other statements have no rules for values.
+    pub fn read(&mut self, path: &Arc<Path>, text: &str) {
+        let file = File { path };
+        let tokens = match self.database.tokens(text) {
+            Ok(tokens) => tokens,
+            Err((at, why)) => {
+                return self.refuse(file.place(Span::new(at, at)), "this SQL file", &why);
+            }
+        };
+        self.triggered.extend(triggered(&tokens));
+        tokens
+            .split(|token| token.token == Token::SemiColon)
+            .for_each(|statement| {
+                self.uniques.read(self.database, statement);
+                self.read_statement(&file, statement);
+            });
+    }
+
+    fn refuse(&mut self, place: Place, what: &str, why: &str) {
+        self.findings.push(Finding {
+            kind: Kind::NotChecked,
+            rule: None,
+            title: format!("cannot read {what}"),
+            places: vec![(place, why.to_owned())],
+            notes: Vec::new(),
+        });
+    }
+
+    fn read_statement(&mut self, file: &File<'_>, tokens: &[TokenWithSpan]) {
+        let words: Vec<_> = tokens
+            .iter()
+            .filter_map(|token| match &token.token {
+                Token::Word(word) => Some((word.keyword, token.span)),
+                _ => None,
+            })
+            .filter(|(word, _)| !MODIFIERS.contains(word))
+            .take(2)
+            .collect();
+        let [(verb, start), (object, _)] = words[..] else {
+            return;
+        };
+        let is_type_or_table = matches!(object, Keyword::TABLE | Keyword::DOMAIN | Keyword::TYPE);
+        if verb == Keyword::DROP && is_type_or_table {
+            return self.drop_item(file, start, tokens);
+        }
+        let is_relevant = match (verb, object) {
+            (Keyword::CREATE, Keyword::TABLE | Keyword::DOMAIN | Keyword::TYPE) => true,
+            // Owners, defaults and storage settings say nothing about values.
+            (Keyword::ALTER, Keyword::TABLE | Keyword::DOMAIN | Keyword::TYPE) => {
+                let next = |at: usize| {
+                    let mut rest = tokens[at + 1..].iter();
+                    rest.find(|token| !matches!(token.token, Token::Whitespace(_)))
+                };
+                // `pg_dump` writes `ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY`.
+                let is_identity = |at: usize| {
+                    next(at).is_some_and(|token| {
+                        token.token.to_string().eq_ignore_ascii_case("generated")
+                    })
+                };
+                tokens
+                    .iter()
+                    .enumerate()
+                    .any(|(at, token)| match &token.token {
+                        Token::Word(word) => {
+                            !is_identity(at)
+                                && matches!(
+                                    word.keyword,
+                                    Keyword::ADD | Keyword::DROP | Keyword::RENAME | Keyword::TYPE
+                                )
+                                && token.span != start
+                                && word.keyword != object
+                        }
+                        _ => false,
+                    })
+            }
+            _ => false,
+        };
+        if !is_relevant {
+            return self.read_other(tokens, file.path);
+        }
+        match self.database.parse(tokens) {
+            Ok(Statement::CreateDomain(domain)) => {
+                let checks = domain.constraints.iter().filter_map(|constraint| {
+                    let TableConstraint::Check(check) = constraint else {
+                        return None;
+                    };
+                    Some(((*check.expr).clone(), Arc::clone(file.path)))
+                });
+                let default = domain.default.clone();
+                let item = Item::new(
+                    self.database,
+                    file.place(domain.name.span()),
+                    None,
+                    &domain.data_type,
+                    checks.collect(),
+                    default.map(|value| (value, Arc::clone(file.path))),
+                );
+                self.items.insert(key(&domain.name), item);
+            }
+            Ok(Statement::CreateType {
+                name,
+                representation,
+            }) => {
+                if let Some(UserDefinedTypeRepresentation::Enum { labels }) = representation {
+                    let words = labels.into_iter().map(|label| label.value);
+                    let item = Item::listed(file.place(name.span()), words);
+                    self.items.insert(key(&name), item);
+                }
+            }
+            Ok(Statement::CreateTable(table)) => {
+                let name = key(&table.name);
+                if table.query.is_some() {
+                    let what = format!("{name}: columns that a query makes");
+                    self.left_out.push((what, file.place(table.name.span())));
+                }
+                let has_all = table.query.is_none()
+                    && table.like.is_none()
+                    && table.inherits.is_none()
+                    && table.partition_of.is_none();
+                self.tables.insert(name.clone(), has_all);
+                let collation = table_collation(&table.table_options.to_string());
+                let is_about = |check: &CheckConstraint, column: &Ident| {
+                    let mut words = values_in(&check.expr.to_string()).into_iter();
+                    words.any(|word| word.eq_ignore_ascii_case(&column.value))
+                };
+                table.columns.iter().for_each(|column| {
+                    let options = column.options.iter().map(|option| &option.option);
+                    let own = |expr: &Expr| (expr.clone(), Arc::clone(file.path));
+                    let checks = options.clone().filter_map(|option| match option {
+                        ColumnOption::Check(check)
+                            if check.enforced != Some(false) && is_about(check, &column.name) =>
+                        {
+                            Some(own(&check.expr))
+                        }
+                        _ => None,
+                    });
+                    let default = options.clone().find_map(|option| match option {
+                        ColumnOption::Default(value) => Some(own(value)),
+                        _ => None,
+                    });
+                    let column_name = column.name.value.to_lowercase();
+                    let mut item = Item::new(
+                        self.database,
+                        file.place(column.name.span),
+                        Some(&column_name),
+                        &column.data_type,
+                        checks.collect(),
+                        default,
+                    );
+                    item.compare_with(
+                        self.database
+                            .collation(options.clone(), collation.as_deref()),
+                    );
+                    item.takes_null = Database::takes_null(&column.data_type, options.clone());
+                    item.is_filled = self.database.fills(&column.data_type, options.clone());
+                    item.is_computed = is_computed(options.clone());
+                    item.is_reference = options
+                        .clone()
+                        .any(|option| matches!(option, ColumnOption::ForeignKey(_)));
+                    self.items.insert(column_key(&name, &column.name), item);
+                });
+                let keys = table.columns.iter().flat_map(|column| {
+                    let options = column.options.iter();
+                    options.filter_map(move |option| match &option.option {
+                        ColumnOption::ForeignKey(key) => Some((column, key)),
+                        _ => None,
+                    })
+                });
+                keys.filter(|(_, key)| key.on_delete == Some(ReferentialAction::SetNull))
+                    .for_each(|(column, _)| self.emptied.push(column_key(&name, &column.name)));
+                let columns: Vec<_> = table.columns.iter().map(|c| c.name.clone()).collect();
+                // A rule after one column can be about another.
+                let others = table.columns.iter().flat_map(|column| {
+                    column
+                        .options
+                        .iter()
+                        .filter_map(|option| match &option.option {
+                            ColumnOption::Check(check) if !is_about(check, &column.name) => {
+                                Some(TableConstraint::Check(check.clone()))
+                            }
+                            _ => None,
+                        })
+                });
+                let rules = table.constraints.iter().cloned().chain(others);
+                rules.for_each(|rule| self.constrain(file.path, &name, &columns, &rule));
+            }
+            Ok(Statement::AlterTable(alter)) => {
+                let name = key(&alter.name);
+                let prefix = format!("{name}.");
+                let columns: Vec<_> = self
+                    .items
+                    .keys()
+                    .filter_map(|item| item.strip_prefix(&prefix))
+                    .map(Ident::new)
+                    .collect();
+                alter
+                    .operations
+                    .iter()
+                    .for_each(|operation| match operation {
+                        AlterTableOperation::AddConstraint { constraint, .. } => {
+                            self.constrain(file.path, &name, &columns, constraint);
+                        }
+                        AlterTableOperation::AlterColumn { column_name, op } => {
+                            self.alter_null(&name, column_name, op);
+                        }
+                        AlterTableOperation::AddColumn { .. }
+                        | AlterTableOperation::DropColumn { .. }
+                        | AlterTableOperation::RenameColumn { .. }
+                        | AlterTableOperation::ModifyColumn { .. }
+                        | AlterTableOperation::ChangeColumn { .. }
+                        | AlterTableOperation::DropConstraint { .. } => {
+                            self.tables.insert(name.clone(), false);
+                            self.refuse(file.place(start), "a change of a table", NOT_CURRENT);
+                        }
+                        _ => {}
+                    });
+            }
+            Ok(_) => self.refuse(file.place(start), "a change of a type", NOT_CURRENT),
+            Err(err) => self.refuse(file.place(start), "this statement", &err.to_string()),
+        }
+    }
+
+    /// `ALTER TABLE users ALTER COLUMN name SET NOT NULL`, and the condition of an index.
+    fn read_other(&mut self, tokens: &[TokenWithSpan], path: &Arc<Path>) {
+        let words = tokens.iter().filter_map(|token| match &token.token {
+            Token::Word(word) => Some(word.keyword),
+            _ => None,
+        });
+        let words: Vec<_> = words.take(3).collect();
+        let is_known = matches!(
+            words[..],
+            [Keyword::ALTER, Keyword::TABLE, ..]
+                | [Keyword::CREATE, Keyword::INDEX, ..]
+                | [Keyword::CREATE, Keyword::UNIQUE, Keyword::INDEX]
+        );
+        if !is_known {
+            return;
+        }
+        let alter = match self.database.parse(tokens) {
+            Ok(Statement::AlterTable(alter)) => alter,
+            Ok(Statement::CreateIndex(index)) => {
+                let table = key(&index.table_name);
+                let condition = index.predicate.map(|expr| (table, expr, Arc::clone(path)));
+                return self.conditions.extend(condition);
+            }
+            _ => return,
+        };
+        for operation in &alter.operations {
+            if let AlterTableOperation::AlterColumn { column_name, op } = operation {
+                self.alter_null(&key(&alter.name), column_name, op);
+            }
+        }
+    }
+
+    fn alter_null(&mut self, table: &str, column: &Ident, change: &AlterColumnOperation) {
+        let takes_null = match change {
+            AlterColumnOperation::SetNotNull => false,
+            AlterColumnOperation::DropNotNull => true,
+            // Such as `SET DEFAULT nextval('orders_id_seq')` in a dump.
+            _ => {
+                if let Some(item) = self.items.get_mut(&column_key(table, column)) {
+                    item.is_filled = true;
+                }
+                return;
+            }
+        };
+        if let Some(item) = self.items.get_mut(&column_key(table, column)) {
+            item.takes_null = Some(takes_null);
+        }
+    }
+
+    /// Give the rule of a table to its column, if it is about only one.
+    pub fn constrain(
+        &mut self,
+        path: &Arc<Path>,
+        table: &str,
+        columns: &[Ident],
+        constraint: &TableConstraint,
+    ) {
+        let file = &File { path };
+        match constraint {
+            TableConstraint::ForeignKey(key) => key.columns.iter().for_each(|column| {
+                if key.on_delete == Some(ReferentialAction::SetNull) {
+                    self.emptied.push(column_key(table, column));
+                }
+                if let Some(item) = self.items.get_mut(&column_key(table, column)) {
+                    item.is_reference = true;
+                }
+            }),
+            TableConstraint::PrimaryKey(key) => key.columns.iter().for_each(|column| {
+                let Expr::Identifier(column) = &column.column.expr else {
+                    return;
+                };
+                if let Some(item) = self.items.get_mut(&column_key(table, column)) {
+                    item.takes_null = Some(false);
+                    item.is_filled = true;
+                }
+            }),
+            TableConstraint::Check(check) if check.enforced != Some(false) => {
+                let text = check.expr.to_string();
+                let words = values_in(&text);
+                let is_used = |column: &&Ident| {
+                    let mut words = words.iter();
+                    words.any(|word| word.eq_ignore_ascii_case(&column.value))
+                };
+                let used: Vec<_> = columns.iter().filter(is_used).collect();
+                if let [column] = used[..] {
+                    if let Some(item) = self.items.get_mut(&column_key(table, column)) {
+                        item.checks.push(checked(file, check));
+                    }
+                } else if used
+                    .iter()
+                    .any(|column| self.items.contains_key(&column_key(table, column)))
+                {
+                    let names: Vec<_> = used.iter().map(|column| column.value.as_str()).collect();
+                    let what = format!("{table}: a rule over {}", names.join(", "));
+                    self.left_out.push((what, checked(file, check).1));
+                    let own = (table.to_owned(), (*check.expr).clone(), Arc::clone(path));
+                    self.conditions.push(own);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `DROP` of something that was read before.
+    fn drop_item(&mut self, file: &File<'_>, start: Span, tokens: &[TokenWithSpan]) {
+        // A comment above it can name another table.
+        let words = tokens.iter().map(|token| match &token.token {
+            Token::Whitespace(_) => " ".to_owned(),
+            token => token.to_string(),
+        });
+        let text = words.collect::<String>();
+        let text = text.replace(['"', '`'], "").to_lowercase();
+        let is_named = |name: &str| text.split([' ', ',', '\n', '\t']).any(|word| word == name);
+        let is_dropped = |(name, item): (&String, &Item)| {
+            let table = name.rsplit_once('.').map_or("", |(table, _)| table);
+            is_named(if item.is_type { name } else { table })
+        };
+        if self.items.iter().any(is_dropped) {
+            self.refuse(
+                file.place(start),
+                "a change of a type or table",
+                NOT_CURRENT,
+            );
+        }
+    }
+}
+
+const NOT_CURRENT: &str =
+    "give the tables and types as they are now, for example from pg_dump --schema-only";
+
+fn column_key(table: &str, column: &Ident) -> String {
+    format!("{table}.{}", column.value.to_lowercase())
+}
+
+fn checked(file: &File<'_>, check: &CheckConstraint) -> (Expr, Place) {
+    located(file, &check.expr)
+}
