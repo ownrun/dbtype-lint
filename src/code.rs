@@ -7,9 +7,9 @@ use std::sync::Arc;
 use tree_sitter::{Language as Grammar, Node, Parser, Range, Tree};
 
 use crate::Values;
-use crate::amount::Amounts;
 use crate::report::{Finding, Kind, Place};
-use crate::rule::Rule;
+use crate::values::amount::Amounts;
+use crate::values::rule::Rule;
 
 /// The language of the types that the database is compared with.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

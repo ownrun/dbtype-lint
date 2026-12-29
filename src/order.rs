@@ -8,10 +8,13 @@ use std::process::{Command, Stdio};
 
 use anyhow::Context as _;
 
+use crate::compare::plain;
+use crate::known::KnownLine;
+use crate::load::Loaded;
 use crate::report::{Finding, Kind};
 use crate::rust::{Crate, Held, RustType};
 use crate::sql::{Item, Schema};
-use crate::{KnownLine, Loaded, plain, queries, stored};
+use crate::{queries, stored};
 
 /// The schema and the code of one version.
 #[derive(Debug)]

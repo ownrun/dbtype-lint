@@ -1,0 +1,220 @@
+//! What all languages share: a type, its fields, and the values that it accepts.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use syn::{Block, ItemEnum, ItemStruct, Meta, Signature, Type};
+
+use super::attributes::{found, identifier};
+use crate::report::{Place, Unreadable};
+use crate::stored::Native;
+use crate::{Values, plain};
+
+pub(super) type FilePath = Arc<Path>;
+
+#[derive(Debug)]
+pub enum Definition {
+    Struct(ItemStruct),
+    Enum(ItemEnum),
+    /// All values of a type in another language.
+    Given(Result<Reading, Unreadable>),
+    /// The constants of a Go type. Code can make other values too.
+    Constants(Values),
+    /// A type without a rule, that holds all of these.
+    Free(Values),
+    /// The type of a Rust field, and what `#[validate(...)]` says about it.
+    Checked(Box<Type>, Vec<Meta>),
+    /// All ways in which code could write an enum of Java or Kotlin.
+    Ways(Vec<Values>),
+    /// A method writes other texts than the constants.
+    ByHand,
+    /// A struct or an interface in another language.
+    Row {
+        table: Option<String>,
+        columns: Vec<Column>,
+    },
+}
+
+/// A field in another language than Rust.
+#[derive(Debug, Clone)]
+pub struct Column {
+    /// For messages, with its type.
+    pub field: String,
+    pub name: String,
+    /// The code names the column. Otherwise it is the name of the field.
+    pub is_explicit: bool,
+    pub place: Place,
+    pub holds: Holds,
+    pub native: Native,
+}
+
+#[derive(Debug, Clone)]
+pub enum Holds {
+    Named {
+        name: String,
+        /// The other package that the code names. If not, a type of this file or package is meant.
+        package: Option<String>,
+    },
+    Plain,
+    /// A type of the language itself, and all its values.
+    Basic(Values),
+    Bool,
+    Unclear(&'static str),
+}
+
+#[derive(Debug)]
+pub struct RustType {
+    pub name: String,
+    pub place: Place,
+    pub(super) definition: Definition,
+    pub(super) path: FilePath,
+}
+
+#[derive(Debug)]
+pub(super) struct Function {
+    pub(super) signature: Signature,
+    pub(super) block: Block,
+    pub(super) path: FilePath,
+    /// Code outside of the type can call it.
+    pub(super) is_public: bool,
+}
+
+/// What a Rust type accepts.
+#[derive(Debug, Clone)]
+pub struct Reading {
+    pub values: Values,
+    /// A step that the linter cannot read. The type accepts no more than `values`, maybe less.
+    pub unread: Option<Unreadable>,
+    /// Exactly the ASCII texts that the type accepts, if all that is unread is a length in bytes.
+    pub ascii: Option<Values>,
+}
+
+impl Reading {
+    pub const fn exact(values: Values) -> Self {
+        Self {
+            values,
+            unread: None,
+            ascii: None,
+        }
+    }
+
+    /// Exactly the ASCII texts that the type accepts, if they are known.
+    fn on_ascii(&self) -> Option<Values> {
+        match self.unread {
+            None => Some(self.values.and(&Values::ascii())),
+            Some(_) => self.ascii.clone(),
+        }
+    }
+
+    /// What a type accepts that can be made in both ways.
+    pub fn or(self, other: Self) -> Self {
+        let ascii = self.on_ascii().zip(other.on_ascii());
+        let unread = self.unread.or(other.unread);
+        Self {
+            values: self.values.or(&other.values),
+            ascii: ascii
+                .filter(|_| unread.is_some())
+                .map(|(one, two)| one.or(&two)),
+            unread,
+        }
+    }
+}
+
+/// What a struct field holds.
+#[derive(Debug, Clone, Copy)]
+pub enum Held<'a> {
+    Type(&'a RustType),
+    /// A text, a whole number or bytes, without a rule.
+    Plain,
+    Bool,
+    /// Why the linter cannot tell.
+    Unclear(&'static str),
+}
+
+/// A field of a struct that can be a row of a table.
+#[derive(Debug)]
+pub struct Field<'a> {
+    pub name: String,
+    pub place: Place,
+    pub held: Held<'a>,
+    /// The name of its column in the code.
+    pub column: String,
+    pub native: Native,
+    /// Diesel names the table, so the name of the struct does not matter.
+    pub(super) is_certain: bool,
+    /// The code names the table. A field of a base class can be in several.
+    pub names_table: bool,
+}
+
+impl RustType {
+    pub fn new(name: String, place: Place, definition: Definition) -> Self {
+        Self {
+            name,
+            path: Arc::clone(&place.path),
+            place,
+            definition,
+        }
+    }
+
+    pub const fn is_row(&self) -> bool {
+        matches!(self.definition, Definition::Row { .. })
+    }
+
+    /// Whether an SQL type has this name. `Order$Status` in Java can be `status` or `order_status`.
+    pub fn is_called(&self, sql: &str) -> bool {
+        let last = self.name.rsplit('$').next().unwrap_or(&self.name);
+        [&self.name, last]
+            .iter()
+            .any(|name| plain(name) == plain(sql))
+    }
+
+    /// Whether code can make other values than those that are known.
+    pub const fn is_open(&self) -> bool {
+        matches!(self.definition, Definition::Constants(_))
+    }
+
+    /// The table that Diesel writes this struct to: `diesel(table_name = users)`.
+    pub(super) fn table(&self) -> Option<String> {
+        let Definition::Struct(item) = &self.definition else {
+            return None;
+        };
+        let new = found(&item.attrs, ("diesel", "table_name"));
+        let old = found(&item.attrs, ("table_name", ""));
+        let sea = found(&item.attrs, ("sea_orm", "table_name"));
+        new.iter().chain(&old).chain(&sea).find_map(identifier)
+    }
+
+    /// Whether the name is the one of the table, or its singular: `User` for `users`.
+    pub fn is_named_after(&self, table: &str) -> bool {
+        let (mut name, table) = (plain(&self.name), plain(table));
+        if self.is_row() {
+            // Such as `OrderRow` or `OrdersTable`.
+            let ends = ["row", "table", "entity", "model", "record"];
+            let short = ends.iter().find_map(|end| name.strip_suffix(end));
+            name = short
+                .filter(|short| !short.is_empty())
+                .unwrap_or(&name)
+                .to_owned();
+        }
+        let is_plural = |ending: &str, plural: &str| {
+            let start = name.strip_suffix(ending);
+            start.is_some_and(|start| table.strip_prefix(start) == Some(plural))
+        };
+        name == table || is_plural("", "s") || is_plural("", "es") || is_plural("y", "ies")
+    }
+
+    /// Whether this is a struct for the rows of the table.
+    pub(super) fn is_row_of(&self, table: &str) -> bool {
+        match &self.definition {
+            Definition::Struct(_) => match self.table() {
+                Some(name) => table.rsplit('.').next() == Some(&name.to_lowercase()),
+                None => self.is_named_after(table),
+            },
+            Definition::Row { table: own, .. } => match own {
+                Some(name) => plain(name) == plain(table),
+                None => self.is_named_after(table),
+            },
+            _ => false,
+        }
+    }
+}

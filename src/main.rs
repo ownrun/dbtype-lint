@@ -6,9 +6,9 @@ use std::process::ExitCode;
 use clap::Parser;
 use dbtype_lint::check;
 use dbtype_lint::code::Language;
-use dbtype_lint::database::Database;
-use dbtype_lint::ignore::RULES;
+use dbtype_lint::queries::ignore::RULES;
 use dbtype_lint::report::{Kind, Printer};
+use dbtype_lint::sql::database::Database;
 
 /// Check that SQL types and columns accept the same values as their Rust types.
 #[derive(Debug, Parser)]

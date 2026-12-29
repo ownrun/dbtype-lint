@@ -6,9 +6,9 @@ use std::process::Command;
 use std::sync::Arc;
 
 use dbtype_lint::Values;
-use dbtype_lint::database::Database::{self, Cockroach, Mariadb, Mysql, Postgres, Sqlite};
-use dbtype_lint::migrations::Migrations;
 use dbtype_lint::sql::Schema;
+use dbtype_lint::sql::database::Database::{self, Cockroach, Mariadb, Mysql, Postgres, Sqlite};
+use dbtype_lint::sql::migrations::Migrations;
 
 fn values(database: Database, column: &str) -> anyhow::Result<Result<Values, String>> {
     let mut schema = Schema {
