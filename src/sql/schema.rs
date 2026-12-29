@@ -21,7 +21,7 @@ use crate::sql::migrations::last;
 use crate::sql::unique::Uniques;
 use crate::sql::{File, Item, MODIFIERS, ValueType, key, triggered, values_in};
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Schema {
     pub database: Database,
     pub items: BTreeMap<String, Item>,
@@ -195,11 +195,19 @@ impl Schema {
                 if self.is_other_type(&mut item, &data_type) {
                     let what = "a later statement gives this column another type".to_owned();
                     let place = place.clone();
-                    item.doubt = Some(Unreadable { what, place });
+                    item.retyped = Some(Unreadable { what, place });
                 }
                 self.items.insert(name, item);
             }
         }
+    }
+
+    /// The same with the first type of each column.
+    pub fn with_first_types(&self) -> Self {
+        let mut first = self.clone();
+        let items = first.items.values_mut();
+        items.for_each(|item| item.retyped = None);
+        first
     }
 
     /// Whether the column holds other values with this type. A `CHECK` can make both the same.

@@ -159,12 +159,8 @@ fn a_later_type_in_a_dump_needs_no_order() -> anyhow::Result<()> {
     let has_order = text.contains("order:") || text.contains("no safe order");
     assert!(is_done && !has_order, "{text}");
 
-    // These are reasons for an order, whatever the type is: a new name, another unique key, a
-    // column that needs a value, and NULL.
+    // These are reasons for an order, whatever the later type is.
     let insert = |sql: &str| format!("const INSERT: &str = \"INSERT INTO orders {sql}\";");
-    let row = |ty: &str| {
-        format!("#[derive(sqlx::FromRow)] pub struct Order {{ pub a: {ty}, pub b: i64 }}")
-    };
     let key = |name: &str| {
         insert(&format!(
             "({name}) VALUES (1) ON CONFLICT ({name}) DO NOTHING"
@@ -193,10 +189,24 @@ fn a_later_type_in_a_dump_needs_no_order() -> anyhow::Result<()> {
             "a",
         ),
         (
-            "a int NOT NULL, b bigint",
-            row("i32"),
-            "a int, b bigint",
-            row("Option<i64>"),
+            "a int NOT NULL, b int",
+            insert("(a) VALUES (1)"),
+            "a int, b int NOT NULL",
+            insert("(b) VALUES (1)"),
+            "b",
+        ),
+        (
+            "a int",
+            insert("(a) VALUES (1)"),
+            "a int, b int NOT NULL",
+            insert("(a, b) VALUES (1, 1)"),
+            "b",
+        ),
+        (
+            "a varchar(3), b int",
+            insert("(b, a) VALUES (1, 'New')"),
+            "a varchar(8)",
+            insert("(a) VALUES ('Paid')"),
             "a",
         ),
     ];
@@ -208,9 +218,21 @@ fn a_later_type_in_a_dump_needs_no_order() -> anyhow::Result<()> {
         std::fs::write(folder.join("code.rs"), old_code)?;
         git(
             &folder,
-            &["commit", "--quiet", "--all", "--message", "next"],
+            &[
+                "commit",
+                "--quiet",
+                "--allow-empty",
+                "--all",
+                "--message",
+                "next",
+            ],
         )?;
-        let later = format!("ALTER TABLE orders ALTER COLUMN {retyped} TYPE bigint;");
+        let ty = if new.contains("varchar") {
+            "varchar(16)"
+        } else {
+            "bigint"
+        };
+        let later = format!("ALTER TABLE orders ALTER COLUMN {retyped} TYPE {ty};");
         std::fs::write(
             folder.join("db.sql"),
             format!("CREATE TABLE orders ({new});\n{later}"),

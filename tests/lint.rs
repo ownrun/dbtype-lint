@@ -661,6 +661,7 @@ fn the_first_type_of_a_column_says_nothing_if_a_later_one_is_different() -> anyh
         "match: public.users.shade and Level",
         "match: public.users.status and Status",
         "differ: app.crews.size holds numbers that do not fit into Crew.size",
+        "differ: pets.age can be NULL, and Pet.age cannot",
         "differ: public.users.same holds numbers that do not fit into User.same",
         "not checked: cannot compare public.users.level: cannot read its rule",
     ];

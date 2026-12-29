@@ -17,7 +17,7 @@ use crate::values::bytes::Bytes;
 use crate::values::rule::Rule;
 
 /// An SQL type or a column.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Item {
     pub place: Place,
     /// How the rules call the value: `value` in a type, or the name of the column.
@@ -36,6 +36,8 @@ pub struct Item {
     pub default: Option<(Expr, Place)>,
     /// A migration that could not be followed can have changed it.
     pub doubt: Option<Unreadable>,
+    /// A later statement gives it another type, so only its values are not certain.
+    pub retyped: Option<Unreadable>,
     /// Whether the column can be NULL, if that is known.
     pub takes_null: Option<bool>,
     /// The database can give a new row a value, such as the next number.
@@ -61,6 +63,7 @@ impl Item {
             checks: Vec::new(),
             default: None,
             doubt: None,
+            retyped: None,
             takes_null: None,
             is_filled: false,
             is_computed: false,
@@ -107,6 +110,7 @@ impl Item {
             checks: checks.into_iter().map(located).collect(),
             default: default.map(located),
             doubt: None,
+            retyped: None,
             takes_null: None,
             is_filled: false,
             is_computed: false,
@@ -115,7 +119,7 @@ impl Item {
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Clone)]
 pub enum ValueType {
     /// A built-in type, or an enum with its values.
     Known(Values),

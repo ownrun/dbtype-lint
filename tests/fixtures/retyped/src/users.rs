@@ -55,3 +55,9 @@ pub struct Crew {
     pub id: i32,
     pub size: i32,
 }
+
+#[derive(sqlx::FromRow)]
+pub struct Pet {
+    pub id: i32,
+    pub age: i32,
+}

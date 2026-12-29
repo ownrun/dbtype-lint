@@ -27,16 +27,9 @@ pub struct Version {
 /// What a database with this schema refuses from this code, by the column and the part of the code.
 fn refused(schema: &Schema, version: &Version, lines: &[KnownLine]) -> BTreeMap<String, String> {
     let source = &version.source;
-    // Nobody can tell which values these columns refuse. All else does not depend on the type.
-    let is_unsure = |name: &str| {
-        let own = version.schema.items.get(name);
-        own.is_some_and(|item| item.doubt.is_some())
-    };
     let mut found = BTreeMap::new();
     for (name, item) in &schema.items {
-        let mut types = held(schema, source, lines, (name, item));
-        types.retain(|_| !is_unsure(name));
-        for ty in types {
+        for ty in held(schema, source, lines, (name, item)) {
             // Only what is certain.
             let Ok(values) = schema.values(item) else {
                 continue;
@@ -73,10 +66,7 @@ fn refused(schema: &Schema, version: &Version, lines: &[KnownLine]) -> BTreeMap<
         true,
         &mut Vec::new(),
     );
-    let written = written
-        .into_iter()
-        .filter(|(name, finding)| finding.rule != Some("impossible-value") || !is_unsure(name));
-    found.extend(written.map(|(_, finding)| {
+    found.extend(written.into_iter().map(|(_, finding)| {
         let place = finding.places.first().map(|(place, _)| place);
         let place = place.map(|place| format!(" ({}:{})", place.path.display(), place.line));
         let text = format!("{}{}", finding.title, place.unwrap_or_default());
@@ -133,12 +123,12 @@ pub fn order(
     // What the same version refuses too has nothing to do with the order.
     let only = |schema: &Schema, version: &Version| {
         let mut all = refused(schema, version, lines);
-        let always = refused(&version.schema, version, lines);
+        let always = refused(&version.schema.with_first_types(), version, lines);
         all.retain(|name, _| !always.contains_key(name));
         all.into_values().collect::<Vec<_>>()
     };
-    let new_code = only(&old.schema, new);
-    let old_code = only(&new.schema, old);
+    let new_code = only(&old.schema.with_first_types(), new);
+    let old_code = only(&new.schema.with_first_types(), old);
     let migration = new_code
         .iter()
         .map(|why| format!("run the migration before the new code: in {since}, {why}"));

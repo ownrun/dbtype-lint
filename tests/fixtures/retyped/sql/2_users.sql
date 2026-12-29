@@ -23,3 +23,5 @@ CREATE TABLE app.jobs (id integer PRIMARY KEY, size bigint NOT NULL);
 -- A `search_path` can put it into `app`.
 CREATE TABLE teams (id integer PRIMARY KEY, size bigint NOT NULL);
 CREATE TABLE app.crews (id integer PRIMARY KEY, size bigint NOT NULL);
+CREATE TABLE pets (id integer PRIMARY KEY, age smallint);
+ALTER TABLE pets ALTER COLUMN age TYPE integer;
