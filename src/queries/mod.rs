@@ -55,6 +55,7 @@ pub fn in_code(
     language: Language,
     files: &[(Arc<Path>, String)],
     only_writes: bool,
+    lengths: &mut Vec<Finding>,
 ) -> (Vec<(String, Finding)>, Coverage) {
     let unsure = changed(schema, files);
     let migrations = files
@@ -67,6 +68,8 @@ pub fn in_code(
     };
     let (mut found, mut coverage) = (Vec::new(), Coverage::default());
     for (path, text) in files {
+        let ignores = Ignores::new(path, text);
+        lengths.retain(|one| !ignores.hides(path, one));
         // A migration in code runs with the schema of its time.
         if is_migration(path) {
             continue;
@@ -76,7 +79,6 @@ pub fn in_code(
         if !VERBS.iter().any(|verb| lower.contains(verb)) {
             continue;
         }
-        let ignores = Ignores::new(path, text);
         for text in texts(language, File { path, text }) {
             let start = text.pieces.first().map_or(0, |piece| piece.start.line);
             let mut all = in_text(&known, &text, only_writes, &mut coverage);

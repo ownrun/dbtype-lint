@@ -252,7 +252,13 @@ impl Migrations {
             Op::ModifyColumn { .. } | Op::ChangeColumn { .. } => {
                 self.change_column(path, &name, operation)?;
             }
-            Op::AlterColumn { column_name, op } => table.column(column_name)?.alter(path, op),
+            Op::AlterColumn { column_name, op } => {
+                let column = table.column(column_name)?;
+                column.alter(path, op);
+                if matches!(op, AlterColumnOperation::SetDataType { .. }) {
+                    column.resized = Some(place(path, column_name.span));
+                }
+            }
             Op::RenameTable { table_name } => return self.rename_table(&name, table_name),
             _ => {}
         }
@@ -303,6 +309,7 @@ impl Migrations {
             takes_null
         };
         column.is_computed = is_computed(options.iter());
+        column.resized = None;
         column.is_filled = database.fills(data_type, options.iter()) && column.default.is_none();
         column.collation = database.collation(options.iter(), collation.as_deref());
         column.doubt = None;

@@ -90,9 +90,10 @@ impl Crate {
             return self.nutype_values(ty, nutype, base);
         }
         let read = self.made_values(ty, item, &base, &outer)?;
-        let is_narrower = read.values.beyond_missing(&base.values).is_some();
+        // This takes minutes for a large length.
+        let is_narrower = || read.values.beyond_missing(&base.values).is_some();
         match skipped_check(item) {
-            Some((span, what)) if is_narrower => Ok(Reading {
+            Some((span, what)) if is_narrower() => Ok(Reading {
                 unread: Some(Unreadable {
                     what: what.to_owned(),
                     place: place(&ty.path, span),

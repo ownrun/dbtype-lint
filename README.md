@@ -192,17 +192,24 @@ differ: emails.reason and EmailReason accept different values
 ### Lengths
 
 A Rust check with `len()` counts bytes, and SQL counts characters. For ASCII texts that is the same,
-so a column is compared for those, and the finding says so. A length such as `varchar(20)` alone,
-without a `CHECK`, is not compared.
+so a column is compared for those, and the finding says so.
+
+A length such as `varchar(20)` alone, without a `CHECK`, only counts if the code has a rule that allows longer
+texts: `users.code holds 20 characters, and User.code allows 30`. The database refuses those, or cuts them.
+This is always a `maybe`, which `--maybe` prints, since other code can change the text on its way to the column:
+a converter, a hook, a trigger, or the hash of a password. The finding also says what else is not clear, such as
+a check that the linter cannot read. The file for `--known` does not hide it, but the rule `text-length`
+[does](#findings-that-you-do-not-want).
 
 ## Every column
 
-These checks need no rule and no type with a name. They are about fields that match a column:
+These checks need no rule in the database and no type with a name. They are about fields that match a column:
 
 | Finding | Example | Rule |
 | --- | --- | --- |
 | `users.note can be NULL, and User.note cannot` | `note text` and `pub note: String` | |
 | `orders.amount holds numbers that do not fit into Order.amount` | `bigint` and `i32` | |
+| `orders.code holds 20 characters, and Order.code allows 30` | `varchar(20)` and `@Size(max = 30)`, or an enum with a longer value | `text-length` |
 | `orders.size and Order.size hold other kinds of values` | `bigint` and `String` | |
 | `the table orders has no column for Order.gone` | a migration dropped or renamed the column | |
 | ``orders.status can never hold `cancelled` `` | `WHERE status = 'cancelled'` in a query, but the rule has `canceled` | `impossible-value` |
@@ -245,20 +252,22 @@ These checks need no rule and no type with a name. They are about fields that ma
 
 ### Findings that you do not want
 
-The checks of SQL in the code have a rule, which is also printed with each finding. Put it into a comment on
-the line of the finding, above it, or above the start of the SQL:
+The checks of SQL in the code and of lengths have a rule, which is also printed with each finding. Put it into a
+comment on the line of the finding, above it, or above the start of the SQL. For a length, that is the line with
+the name of the column or of the field:
 
 ```go
 // dbtype-lint: ignore unknown-column the old database still has it
 db.Query("SELECT total FROM old.orders")
 ```
 
-A comment that hides nothing is `outdated`, so none is left behind. `--ignore unknown-column` turns a rule
+A comment that hides nothing is `outdated`, so none is left behind, except for `text-length`, which can depend on
+the other code that the linter reads. `--ignore unknown-column` turns a rule
 off, and `--ignore unknown-column=src/old` turns it off in one folder or file.
 
 What looks wrong when the linter cannot be sure is a `maybe`: SQL that can be a part of a larger query, or
-that names several unknown columns and so can be for another database. The last line only counts them, `--maybe`
-prints them, and they never make the run fail.
+that names several unknown columns and so can be for another database, or a [length](#lengths) that is too short.
+The last line only counts them, `--maybe` prints them, and they never make the run fail.
 
 ## The order of a change
 

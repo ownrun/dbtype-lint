@@ -1,14 +1,15 @@
 //! Compare every column with its field, also without a rule: whether both can hold NULL, whether every
-//! number fits, and whether the column is there at all.
+//! number and text fits, and whether the column is there at all.
 
 use crate::Values;
 use crate::code::Language;
 use crate::compare::{label, plain};
 use crate::report::{Finding, Kind, Place};
-use crate::rust::{Crate, Field};
+use crate::rust::{Crate, Field, Held};
 use crate::sql::database::Database;
 use crate::sql::{Item, Schema};
 use crate::values::amount::Amounts;
+use crate::values::rule::{Rule, quoted};
 
 /// What the language itself holds in a field.
 #[derive(Debug, Clone)]
@@ -185,6 +186,95 @@ fn size(
         }
         _ => None,
     }
+}
+
+/// Columns such as `varchar(20)` without another rule, whose type in the code allows longer texts.
+/// Always a `maybe`: hooks, converters, triggers and hashes can make a text shorter on its way.
+pub fn lengths(schema: &Schema, source: &Crate) -> Vec<(String, Finding)> {
+    let mut found = Vec::new();
+    for (name, item) in &schema.items {
+        let Some((table, column)) = name.rsplit_once('.') else {
+            continue;
+        };
+        // A rule is compared as a whole, and a domain with its own type.
+        let is_plain = !item.is_type && !item.has_rule() && schema.base(item).is_none();
+        if !is_plain || item.is_computed || is_shared(schema, name) {
+            continue;
+        }
+        let Ok(Values::Text(rule)) = schema.values(item) else {
+            continue;
+        };
+        let Some(limit) = rule.longest() else {
+            continue;
+        };
+        let fields = source.fields(table, column);
+        let all = fields.iter().map(|field| longer(source, limit, field));
+        let all: Vec<_> = all.collect();
+        let Some((allows, mut notes)) = all.iter().flatten().next().cloned() else {
+            continue;
+        };
+        if all.iter().any(Option::is_none) {
+            notes.push("several types could hold it, and they do not agree".to_owned());
+        }
+        if schema.tables.get(table) == Some(&false) {
+            notes.push("not every change of this table could be followed".to_owned());
+        }
+        let mut places = vec![(item.place.clone(), label(item).to_owned())];
+        if let Some(place) = &item.resized {
+            places.push((place.clone(), "this gives it another type".to_owned()));
+        }
+        for field in &fields {
+            places.push((field.place.clone(), "the field".to_owned()));
+            if let Held::Type(ty) = field.held
+                && ty.place != field.place
+            {
+                places.push((ty.place.clone(), format!("the type {}", ty.name)));
+            }
+        }
+        let characters = if limit == 1 {
+            "character"
+        } else {
+            "characters"
+        };
+        let finding = Finding {
+            kind: Kind::Maybe,
+            rule: Some("text-length"),
+            title: format!("{name} holds {limit} {characters}, and {allows}"),
+            places,
+            notes,
+        };
+        found.push((name.clone(), finding));
+    }
+    found
+}
+
+/// What the code allows if it is more than `limit`, with an example and what is not clear.
+fn longer(source: &Crate, limit: usize, field: &Field<'_>) -> Option<(String, Vec<String>)> {
+    let Held::Type(ty) = field.held else {
+        return None;
+    };
+    let short = Values::Text(Rule::length(0, Some(limit)));
+    let reading = source.values_beside(ty, &short).ok()?;
+    let unread = reading.unread.map(|unread| unread.what);
+    // A length in another unit is exact for ASCII texts.
+    let ascii = reading.ascii.filter(|_| unread.is_some());
+    let Values::Text(rule) = ascii.unwrap_or(reading.values) else {
+        return None;
+    };
+    if rule == Rule::any() || !rule.is_longer_than(limit) {
+        return None;
+    }
+    let allows = match rule.longest() {
+        Some(longest) => format!("{} allows {longest}", field.name),
+        None => format!("{} has no limit", field.name),
+    };
+    let example = rule.listed_beyond(limit);
+    let example = example.map(|word| format!("example: the column refuses {}", quoted(word)));
+    let is_open = ty
+        .is_open()
+        .then_some("the code can have constants that it never stores");
+    let notes = example.into_iter().chain(unread);
+    Some((allows, notes.chain(is_open.map(str::to_owned)).collect()))
 }
 
 /// Fields that the code calls columns, and that their table does not have.

@@ -151,3 +151,4 @@ not checked: cannot compare public.people.phone: cannot read the rule of Phone
    |   ^^^^^ Person.phone holds Phone
 
 11 match, 1 partly, 4 differ, 1 missing, 7 unnamed, 2 not checked, 0 left out
+Maybe wrong: 1, see them with --maybe

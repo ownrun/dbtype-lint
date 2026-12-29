@@ -107,8 +107,15 @@ pub fn check(
     findings.append(&mut pairs.findings);
     let all = unnamed.len();
     let mut others = stored::findings(schema, source);
-    others.extend(in_sql(schema, &sources, code));
-    let (in_code, coverage) = queries::in_code(schema, language, code, false);
+    // A line that names the type compares it with the whole column.
+    let is_linked = |name: &str| links.iter().any(|line| line.column == name);
+    let lengths = stored::lengths(schema, source).into_iter();
+    let lengths = lengths.filter(|(name, _)| !is_linked(name));
+    let mut lengths: Vec<_> = lengths.map(|(_, finding)| finding).collect();
+    others.extend(in_sql(schema, &sources, code, &mut lengths));
+    let (in_code, coverage) = queries::in_code(schema, language, code, false, &mut lengths);
+    // The list of columns without a type does not hide them.
+    findings.append(&mut lengths);
     others.extend(in_code);
     let (listed, kept): (Vec<_>, Vec<_>) = kept
         .into_iter()
@@ -179,6 +186,7 @@ fn in_sql(
     schema: &sql::Schema,
     sources: &BTreeMap<PathBuf, String>,
     code: &[Loaded],
+    lengths: &mut Vec<Finding>,
 ) -> Vec<(String, Finding)> {
     let mut found = Vec::new();
     let mut in_schema = queries::in_schema(schema);
@@ -187,6 +195,7 @@ fn in_sql(
             continue;
         }
         let ignores = Ignores::new(&Arc::from(path.as_path()), text);
+        lengths.retain(|one| !ignores.hides(path, one));
         in_schema.retain(|(_, one)| {
             let place = one.places.first().map(|(place, _)| place);
             let line = place.filter(|place| *place.path == **path);

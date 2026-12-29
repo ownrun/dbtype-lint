@@ -334,6 +334,7 @@ impl Migrations {
                 item.takes_null = column.takes_null;
                 item.is_filled = column.is_filled || column.is_key;
                 item.is_computed = column.is_computed;
+                item.resized = column.resized;
                 let key = format!("{name}.{}", column.name);
                 schema.items.insert(key, item);
             });

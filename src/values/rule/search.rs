@@ -296,6 +296,38 @@ mod tests {
         pattern.map_or_else(Rule::any, |pattern| Rule::pattern(pattern, matches))
     }
 
+    #[test]
+    fn the_longest_text_is_known() {
+        let listed = |words: &[&str]| Rule::listed(words.iter().map(|word| (*word).to_owned()));
+        let short = regex_syntax::parse("^[a-z]{1,4}$").ok();
+        let short = short.and_then(|hir| Pattern::new(&hir));
+        let split = || Rule::split('@', Rule::length(1, Some(5)), Rule::length(1, Some(6)));
+        let cases = [
+            (Rule::any(), None),
+            (Rule::length(1, Some(30)), Some(30)),
+            (listed(&["new", "gone"]), Some(4)),
+            (
+                listed(&["new", "gone"]).and(&Rule::except(["gone".to_owned()])),
+                Some(3),
+            ),
+            (listed(&["new"]).or(&Rule::length(0, Some(9))), Some(9)),
+            (listed(&["new"]).or(&Rule::length(5, None)), None),
+            // This refuses the short texts.
+            (
+                short.map_or_else(Rule::any, |one| Rule::pattern(one, false)),
+                None,
+            ),
+            (split().unwrap_or_else(Rule::any), Some(12)),
+        ];
+        for (rule, longest) in cases {
+            assert_eq!(rule.longest(), longest, "{rule:?}");
+            for limit in [2, 3, 4, 9, 12, 30] {
+                let expected = longest.is_none_or(|longest| longest > limit);
+                assert_eq!(rule.is_longer_than(limit), expected, "{limit} {rule:?}");
+            }
+        }
+    }
+
     /// Compare many pairs of small rules with the answers for every text they can accept.
     #[test]
     fn rules_are_equal_exactly_when_all_answers_are() {
