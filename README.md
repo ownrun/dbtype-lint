@@ -30,8 +30,22 @@ differ: shop.order_code and OrderCode accept different values
 
 ## Use
 
+On Linux and macOS, this puts the program into the current folder. Move it to a folder of your `PATH`:
+
+```sh
+curl -fsSL "https://github.com/ownrun/dbtype-lint/releases/latest/download/dbtype-lint-$(uname -s)-$(uname -m).tar.gz" |
+  tar -xz dbtype-lint
+```
+
+With Rust, you can build it on any system:
+
 ```sh
 cargo install --locked --git https://github.com/ownrun/dbtype-lint
+```
+
+Then compare the SQL with the code:
+
+```sh
 dbtype-lint --sql db/types.sql --rust shop
 ```
 
@@ -57,7 +71,7 @@ The exit code is 1 if there is a finding. Add `--verbose` to see the pairs that 
 
 ### GitHub Actions
 
-After `actions/checkout`, on a runner with Rust, such as `ubuntu-latest`:
+After `actions/checkout`, on a runner with Linux or macOS. Others need Rust:
 
 ```yaml
 - uses: ownrun/dbtype-lint@v0.8.5

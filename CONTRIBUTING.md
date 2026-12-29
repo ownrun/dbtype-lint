@@ -16,6 +16,8 @@ In a pull request, change `version` in `Cargo.toml` and the version in `README.m
 `cargo check` to update `Cargo.lock`. A test checks that the README matches.
 
 After merging, CI tests main, creates the tag and the release, and lists the merged pull requests.
+The release has binaries for Linux and macOS, and `source.sha256`. The action only takes a binary if that
+hash is the one of its own source.
 Without a new version, nothing is released. Never move a tag that is already published.
 
 GitHub has no documented way to automate the Marketplace. To show a release there, edit it on the
