@@ -115,7 +115,7 @@ impl Item {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub enum ValueType {
     /// A built-in type, or an enum with its values.
     Known(Values),

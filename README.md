@@ -293,7 +293,8 @@ This includes a new `NOT NULL` column without a default: an `INSERT` in the old 
 `--migrations` follows the SQL files of a folder and compares what they leave. It needs no database.
 
 - **Order:** the numbers in the names decide, so `V2__a.sql` comes before `V10__b.sql`. The names of
-  sqlx, Diesel and refinery work. `down.sql` and `.down.sql` files are skipped.
+  sqlx, Diesel and refinery work. `down.sql` and `.down.sql` files are skipped, and `1_users_down.sql` is if there
+  is a `1_users_up.sql`.
 - **Changes:** types, values of enums, tables, columns, rules and defaults can be added, renamed,
   changed and dropped. Rules without a name get the one that the database gives them.
 - **Placeholders:** a schema such as `${schema}.orders` or `{{ .Schema }}.orders` is left away.
@@ -414,7 +415,7 @@ Test files, `vendor`, `node_modules` and `target` are skipped.
 - **SQL:** `CREATE DOMAIN`, also on top of other domains, `CREATE TYPE ... AS ENUM`, `varchar(n)`,
   whole numbers, `bytea` and the columns of tables. Rules can use lengths, limits, lists of values, the
   first byte, `btrim`, `lower`, `LIKE`, patterns, `AND` and `OR`.
-- **Rust enums:** the texts come from `sqlx` or
+- **Rust enums:** the texts come from `sqlx`, SeaORM or
   [diesel-derive-enum](https://docs.rs/diesel-derive-enum), also inside of `cfg_attr`. Without them,
   `as_str`, `strum` and `serde` have to agree. `serde` alone is `not checked`, because it shows what
   JSON gets and not what the database gets, unless `Display` writes the same texts. An enum with

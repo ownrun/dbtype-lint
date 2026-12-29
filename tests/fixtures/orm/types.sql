@@ -1,0 +1,9 @@
+CREATE TABLE teas (
+    id bigint PRIMARY KEY,
+    kind text NOT NULL CHECK (kind IN ('B', 'G')),
+    shade text NOT NULL CHECK (shade IN ('very_light', 'DARK')),
+    sort text NOT NULL CHECK (sort IN ('leaf', 'bag')),
+    level integer NOT NULL CHECK (level IN (1, 2)),
+    -- The rule and the code are not the same here.
+    size text NOT NULL CHECK (size IN ('small', 'large'))
+);

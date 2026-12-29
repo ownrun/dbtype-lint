@@ -11,7 +11,7 @@ use bytes::Bytes;
 use rule::Rule;
 
 /// Which values a type accepts.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Values {
     Text(Rule),
     Number(Amounts),

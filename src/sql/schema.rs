@@ -6,13 +6,13 @@ use std::sync::Arc;
 
 use sqlparser::ast::{
     AlterColumnOperation, AlterTable, AlterTableOperation, CheckConstraint, ColumnDef,
-    ColumnOption, CreateTable, Expr, Ident, ReferentialAction, Spanned as _, Statement,
-    TableConstraint, UserDefinedTypeRepresentation,
+    ColumnOption, CreateTable, DataType, Expr, Ident, ObjectName, ReferentialAction, Spanned as _,
+    Statement, TableConstraint, UserDefinedTypeRepresentation,
 };
 use sqlparser::keywords::Keyword;
 use sqlparser::tokenizer::{Span, Token, TokenWithSpan};
 
-use crate::report::{Finding, Kind, Place};
+use crate::report::{Finding, Kind, Place, Unreadable};
 use crate::sql::database::{Database, is_computed, table_collation};
 use crate::sql::dropped::Dropped;
 use crate::sql::item::located;
@@ -216,7 +216,7 @@ impl Schema {
     }
 
     fn alter_table(&mut self, file: &File<'_>, start: Span, alter: &AlterTable) {
-        let name = key(&alter.name);
+        let name = self.own_table(&alter.name);
         let prefix = format!("{name}.");
         let columns: Vec<_> = self
             .items
@@ -232,7 +232,7 @@ impl Schema {
                     self.constrain(file.path, &name, &columns, constraint);
                 }
                 AlterTableOperation::AlterColumn { column_name, op } => {
-                    self.alter_null(&name, column_name, op);
+                    self.alter_column(file, &name, column_name, op);
                 }
                 AlterTableOperation::AddColumn { .. }
                 | AlterTableOperation::DropColumn { .. }
@@ -272,15 +272,68 @@ impl Schema {
             }
             _ => return,
         };
+        let (file, table) = (&File { path }, self.own_table(&alter.name));
         for operation in &alter.operations {
-            if let AlterTableOperation::AlterColumn { column_name, op } = operation {
-                self.alter_null(&key(&alter.name), column_name, op);
+            use AlterTableOperation as Op;
+            match operation {
+                Op::AlterColumn { column_name, op } => {
+                    self.alter_column(file, &table, column_name, op);
+                }
+                Op::ModifyColumn {
+                    col_name: column,
+                    data_type,
+                    ..
+                }
+                | Op::ChangeColumn {
+                    old_name: column,
+                    data_type,
+                    ..
+                } => self.alter_type(file, &table, column, data_type),
+                _ => {}
             }
         }
     }
 
-    fn alter_null(&mut self, table: &str, column: &Ident, change: &AlterColumnOperation) {
+    /// The table that a statement names, as `users` and `public.users` are the same one.
+    fn own_table(&self, name: &ObjectName) -> String {
+        let name = key(name);
+        let other = match name.strip_prefix("public.") {
+            Some(plain) => plain.to_owned(),
+            None => format!("public.{name}"),
+        };
+        let is_other = !self.tables.contains_key(&name) && self.tables.contains_key(&other);
+        if is_other { other } else { name }
+    }
+
+    /// The order of the statements is only clear in one file.
+    fn alter_type(&mut self, file: &File<'_>, table: &str, column: &Ident, data_type: &DataType) {
+        let (new, is_array) = self.database.value_type(data_type);
+        let Some(item) = self.items.get_mut(&column_key(table, column)) else {
+            return;
+        };
+        if item.data_type == new && item.is_array == is_array {
+            return;
+        }
+        let place = file.place(column.span);
+        if item.place.path == place.path {
+            (item.data_type, item.is_array, item.resized) = (new, is_array, Some(place));
+        } else {
+            let what = "another file gives this column another type".to_owned();
+            item.doubt = Some(Unreadable { what, place });
+        }
+    }
+
+    fn alter_column(
+        &mut self,
+        file: &File<'_>,
+        table: &str,
+        column: &Ident,
+        change: &AlterColumnOperation,
+    ) {
         let takes_null = match change {
+            AlterColumnOperation::SetDataType { data_type, .. } => {
+                return self.alter_type(file, table, column, data_type);
+            }
             AlterColumnOperation::SetNotNull => false,
             AlterColumnOperation::DropNotNull => true,
             // Such as `SET DEFAULT nextval('orders_id_seq')` in a dump.

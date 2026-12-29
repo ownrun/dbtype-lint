@@ -145,6 +145,14 @@ const NAMINGS: &[Naming] = &[
         derive: Some("DbEnum"),
     },
     Naming {
+        library: "sea_orm",
+        style: &[("sea_orm", "rename_all")],
+        own: &[("sea_orm", "string_value")],
+        // One of the options has to be there.
+        default_style: "",
+        derive: Some("DeriveActiveEnum"),
+    },
+    Naming {
         library: "strum",
         style: &[("strum", "serialize_all")],
         own: &[("strum", "to_string"), ("strum", "serialize")],
@@ -202,10 +210,23 @@ impl Naming {
             let what = "sqlx stores an enum with repr as a number".to_owned();
             return Err((item.ident.span(), what));
         }
+        let is_sea_orm = self.library == "sea_orm";
+        if is_sea_orm
+            && text(&item.attrs, &[("sea_orm", "rs_type")])?.is_some_and(|ty| ty != "String")
+        {
+            let what = "SeaORM stores this enum as a number".to_owned();
+            return Err((item.ident.span(), what));
+        }
         let style = text(&item.attrs, self.style)?;
         let style = style.as_deref().unwrap_or(self.default_style);
         let words = used_variants(item).map(|variant| {
             let own = text(&variant.attrs, self.own)?;
+            // In SeaORM, `rename = "UPPERCASE"` is the style of one variant.
+            let restyled = match is_sea_orm {
+                true => text(&variant.attrs, &[("sea_orm", "rename")])?,
+                false => None,
+            };
+            let style = restyled.as_deref().unwrap_or(style);
             own.or_else(|| styled(&variant.ident.to_string(), style))
                 .ok_or_else(|| {
                     let what = "cannot tell the text of this variant, name it with rename";
@@ -221,7 +242,7 @@ fn used_variants(item: &ItemEnum) -> impl Iterator<Item = &syn::Variant> {
     variants.filter(|variant| !is_test(&variant.attrs))
 }
 
-/// The texts of an enum. `sqlx` and Diesel write to the database, so they decide. Without them,
+/// The texts of an enum. `sqlx`, Diesel and SeaORM write to the database, so they decide. Without them,
 /// `as_str`, `strum` and `serde` must agree, and `serde` alone only shows what JSON gets. `Display`
 /// can be for people, so it only counts next to a `serde` that agrees.
 pub(super) fn enum_rule(

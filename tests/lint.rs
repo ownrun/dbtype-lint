@@ -584,6 +584,65 @@ fn a_migration_that_is_not_clear_is_never_guessed() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The first line of each finding and match.
+fn titles(arguments: &[&str]) -> anyhow::Result<Vec<String>> {
+    let output = Command::new(env!("CARGO_BIN_EXE_dbtype-lint"))
+        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures"))
+        .args(arguments)
+        .arg("--verbose")
+        .output()?;
+    let text = String::from_utf8(output.stdout)?;
+    let kinds = ["match: ", "differ: ", "not checked: ", "left out: "];
+    let is_title = |line: &&str| kinds.iter().any(|kind| line.starts_with(kind));
+    let lines = text.lines().filter(is_title);
+    Ok(lines.map(str::to_owned).collect())
+}
+
+#[test]
+fn a_file_is_only_undone_if_it_is_one_of_a_pair() -> anyhow::Result<()> {
+    // `V3__scale_down.sql` is a normal migration, and `2_size_down.sql` is not.
+    let found = titles(&["--migrations", "undo/steps", "--rust", "undo/src"])?;
+    let expected = ["differ: users.size holds numbers that do not fit into User.size"];
+    assert_eq!(found, expected);
+    Ok(())
+}
+
+#[test]
+fn enums_of_sea_orm_have_the_texts_that_it_stores() -> anyhow::Result<()> {
+    let expected = [
+        "match: teas.kind and Kind",
+        "match: teas.shade and Shade",
+        "match: teas.sort and Sort",
+        "differ: teas.size and Size accept different values",
+        "not checked: cannot compare teas.level: cannot read the rule of Level",
+    ];
+    assert_eq!(
+        titles(&["--sql", "orm/types.sql", "--rust", "orm"])?,
+        expected
+    );
+    Ok(())
+}
+
+#[test]
+fn a_later_type_in_a_dump_counts() -> anyhow::Result<()> {
+    // `total` gets its type in another file, so nothing is sure.
+    let expected = [
+        "match: public.users.status and Status",
+        "differ: public.users.same holds numbers that do not fit into User.same",
+        "differ: public.users.size holds numbers that do not fit into User.size",
+    ];
+    let code = ["--rust", "retyped/src"];
+    let found = titles(&[&["--sql", "retyped/sql"], &code[..]].concat())?;
+    assert_eq!(found, expected);
+    let expected = [
+        "differ: users.id holds numbers that do not fit into User.id",
+        "differ: users.size holds numbers that do not fit into User.size",
+    ];
+    let mysql = ["--database", "mysql", "--sql", "retyped/mysql.sql"];
+    assert_eq!(titles(&[&mysql[..], &code[..]].concat())?, expected);
+    Ok(())
+}
+
 #[test]
 fn the_linter_needs_a_schema_or_migrations() -> anyhow::Result<()> {
     let run = |arguments: &[&str]| {

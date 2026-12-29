@@ -65,8 +65,7 @@ pub(super) fn read(
     schema.is_followed = !migrations.is_empty();
     let mut followed = migrations::Migrations::new(database);
     for path in migrations {
-        let mut found = load(path, &["sql"], |_| false)?;
-        found.retain(|(path, _)| !migrations::is_down(path));
+        let mut found = migrations::without_down(load(path, &["sql"], |_| false)?);
         found.sort_by_cached_key(|(path, _)| migrations::order(path));
         found
             .iter()
@@ -113,9 +112,9 @@ pub(super) fn read(
                 let own: Vec<_> = migrations.iter().map(|path| plain(path)).collect();
                 let is_own = |path: &Path| {
                     let mut own = own.iter().filter(|own| !own.as_os_str().is_empty());
-                    migrations::is_down(path) || own.any(|own| plain(path).starts_with(own))
+                    own.any(|own| plain(path).starts_with(own))
                 };
-                let others = others.into_iter().flatten();
+                let others = migrations::without_down(others.concat()).into_iter();
                 let others = others.filter(|(path, _)| !is_own(path)).collect();
                 schema.dropped.forget_made(&others);
             }

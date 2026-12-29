@@ -2,13 +2,12 @@ left out: autolinks: a rule over autolink_repo_id, autolink_space_id (code/app/s
 left out: labels: a rule over label_space_id, label_repo_id (code/app/store/database/migrate/postgres/0060_create_table_labels.up.sql:21)
 left out: manifest_references: a rule over manifest_ref_parent_id, manifest_ref_child_id (code/app/store/database/migrate/postgres/0067_create_ar_tables.up.sql:146)
 left out: a change of migrations that cannot be followed: no earlier migration creates it (code/app/store/database/migrate/postgres/0000_alter_table_migrations.up.sql:2)
-left out: a change of webhooks that cannot be followed: no earlier migration creates the column (code/app/store/database/migrate/postgres/0021_alter_table_webhook_add_internal_down.sql:1)
-left out: a change of infra_provisioned that cannot be followed: no earlier migration creates the column (code/app/store/database/migrate/postgres/0058_alter_cde_infraprovisioned_down.sql:1)
-left out: a change of infra_provisioned that cannot be followed: no earlier migration creates the column (code/app/store/database/migrate/postgres/0058_alter_cde_infraprovisioned_down.sql:2)
 left out: a change of images that cannot be followed: no earlier migration creates the rule unique_image_registry_id_and_name (code/app/store/database/migrate/postgres/0135_alter_images_add_image_type.up.sql:2)
 differ: ai_tasks.aitask_gitspace_instance_id can be NULL, and aiTask.GitspaceInstanceID cannot
 differ: gitspace_configs.gconf_branch can be NULL, and gitspaceConfig.Branch cannot
 differ: gitspace_events.geven_query_key can be NULL, and gitspaceEvent.QueryKey cannot
+differ: infra_provisioned.iprov_server_host_ip can be NULL, and infraProvisioned.ServerHostIP cannot
+differ: infra_provisioned.iprov_server_host_port can be NULL, and infraProvisioned.ServerHostPort cannot
 differ: lfs_objects.lfs_object_repo_id can be NULL, and lfsObject.RepoID cannot
 differ: principals.principal_admin can be NULL, and Principal.Admin cannot
 differ: principals.principal_blocked can be NULL, and Principal.Blocked cannot
@@ -36,4 +35,4 @@ differ: ON DELETE SET NULL can never empty rules.rule_created_by
 missing: the SQL type image_type_enum has no Go type
 missing: the SQL type registry_task_status has no Go type
 missing: the SQL type upstream_proxy_config_firewall_mode has no Go type
-0 match, 0 partly, 27 differ, 3 missing, 364 unnamed, 0 not checked, 8 left out
+0 match, 0 partly, 29 differ, 3 missing, 364 unnamed, 0 not checked, 5 left out
