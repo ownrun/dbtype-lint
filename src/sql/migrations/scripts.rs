@@ -202,17 +202,7 @@ impl Migrations {
             }
             return;
         };
-        let shift = |found: Location| {
-            let column = if found.line == 1 {
-                found.column + at.column + skipped as u64 - 1
-            } else {
-                found.column
-            };
-            Location::new(found.line + at.line - 1, column)
-        };
-        tokens.iter_mut().for_each(|token| {
-            token.span = Span::new(shift(token.span.start), shift(token.span.end))
-        });
+        move_to(&mut tokens, at, skipped);
         let texts: Vec<_> = tokens
             .iter()
             .filter_map(|token| match &token.token {
@@ -223,21 +213,7 @@ impl Migrations {
             .collect();
         let has = |word: Keyword| tokens.iter().any(|token| keyword(token) == Some(word));
         if has(Keyword::EXECUTE) {
-            self.forget_null(&texts.join(" "));
-        }
-        if has(Keyword::EXECUTE) && !is_about_keys(&texts) {
-            let why = "a script makes the statement";
-            let found = match dynamic_change(&texts.join(" ")) {
-                Some(Keyword::ALTER) => {
-                    self.doubt_words(body, why, here);
-                    true
-                }
-                found => found.is_some(),
-            };
-            if found {
-                let what = "a script that makes statements about tables or types";
-                self.left_out.push((what.to_owned(), here.clone()));
-            }
+            self.doubt_executed(body, &texts, here);
         }
 
         let pieces: Vec<_> = tokens
@@ -310,4 +286,39 @@ impl Migrations {
         }
         *self = trial;
     }
+
+    /// Doubt what a script can change with the statements that it makes and runs with `EXECUTE`.
+    fn doubt_executed(&mut self, body: &str, texts: &[&str], here: &Place) {
+        self.forget_null(&texts.join(" "));
+        if !is_about_keys(texts) {
+            let why = "a script makes the statement";
+            let found = match dynamic_change(&texts.join(" ")) {
+                Some(Keyword::ALTER) => {
+                    self.doubt_words(body, why, here);
+                    true
+                }
+                found => found.is_some(),
+            };
+            if found {
+                let what = "a script that makes statements about tables or types";
+                self.left_out.push((what.to_owned(), here.clone()));
+            }
+        }
+    }
+}
+
+/// Give the tokens of a script their places in the file. The script starts at `at`, after `skipped`
+/// characters such as `$$`.
+fn move_to(tokens: &mut [TokenWithSpan], at: Location, skipped: usize) {
+    let shift = |found: Location| {
+        let column = if found.line == 1 {
+            found.column + at.column + skipped as u64 - 1
+        } else {
+            found.column
+        };
+        Location::new(found.line + at.line - 1, column)
+    };
+    tokens
+        .iter_mut()
+        .for_each(|token| token.span = Span::new(shift(token.span.start), shift(token.span.end)));
 }

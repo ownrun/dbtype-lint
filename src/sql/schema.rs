@@ -5,8 +5,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use sqlparser::ast::{
-    AlterColumnOperation, AlterTableOperation, CheckConstraint, ColumnOption, Expr, Ident,
-    ReferentialAction, Spanned as _, Statement, TableConstraint, UserDefinedTypeRepresentation,
+    AlterColumnOperation, AlterTable, AlterTableOperation, CheckConstraint, ColumnDef,
+    ColumnOption, CreateTable, Expr, Ident, ReferentialAction, Spanned as _, Statement,
+    TableConstraint, UserDefinedTypeRepresentation,
 };
 use sqlparser::keywords::Keyword;
 use sqlparser::tokenizer::{Span, Token, TokenWithSpan};
@@ -89,31 +90,7 @@ impl Schema {
             (Keyword::CREATE, Keyword::TABLE | Keyword::DOMAIN | Keyword::TYPE) => true,
             // Owners, defaults and storage settings say nothing about values.
             (Keyword::ALTER, Keyword::TABLE | Keyword::DOMAIN | Keyword::TYPE) => {
-                let next = |at: usize| {
-                    let mut rest = tokens[at + 1..].iter();
-                    rest.find(|token| !matches!(token.token, Token::Whitespace(_)))
-                };
-                // `pg_dump` writes `ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY`.
-                let is_identity = |at: usize| {
-                    next(at).is_some_and(|token| {
-                        token.token.to_string().eq_ignore_ascii_case("generated")
-                    })
-                };
-                tokens
-                    .iter()
-                    .enumerate()
-                    .any(|(at, token)| match &token.token {
-                        Token::Word(word) => {
-                            !is_identity(at)
-                                && matches!(
-                                    word.keyword,
-                                    Keyword::ADD | Keyword::DROP | Keyword::RENAME | Keyword::TYPE
-                                )
-                                && token.span != start
-                                && word.keyword != object
-                        }
-                        _ => false,
-                    })
+                changes_values(tokens, start, object)
             }
             _ => false,
         };
@@ -149,117 +126,125 @@ impl Schema {
                     self.items.insert(key(&name), item);
                 }
             }
-            Ok(Statement::CreateTable(table)) => {
-                let name = key(&table.name);
-                if table.query.is_some() {
-                    let what = format!("{name}: columns that a query makes");
-                    self.left_out.push((what, file.place(table.name.span())));
-                }
-                let has_all = table.query.is_none()
-                    && table.like.is_none()
-                    && table.inherits.is_none()
-                    && table.partition_of.is_none();
-                self.tables.insert(name.clone(), has_all);
-                let collation = table_collation(&table.table_options.to_string());
-                let is_about = |check: &CheckConstraint, column: &Ident| {
-                    let mut words = values_in(&check.expr.to_string()).into_iter();
-                    words.any(|word| word.eq_ignore_ascii_case(&column.value))
-                };
-                table.columns.iter().for_each(|column| {
-                    let options = column.options.iter().map(|option| &option.option);
-                    let own = |expr: &Expr| (expr.clone(), Arc::clone(file.path));
-                    let checks = options.clone().filter_map(|option| match option {
-                        ColumnOption::Check(check)
-                            if check.enforced != Some(false) && is_about(check, &column.name) =>
-                        {
-                            Some(own(&check.expr))
-                        }
-                        _ => None,
-                    });
-                    let default = options.clone().find_map(|option| match option {
-                        ColumnOption::Default(value) => Some(own(value)),
-                        _ => None,
-                    });
-                    let column_name = column.name.value.to_lowercase();
-                    let mut item = Item::new(
-                        self.database,
-                        file.place(column.name.span),
-                        Some(&column_name),
-                        &column.data_type,
-                        checks.collect(),
-                        default,
-                    );
-                    item.compare_with(
-                        self.database
-                            .collation(options.clone(), collation.as_deref()),
-                    );
-                    item.takes_null = Database::takes_null(&column.data_type, options.clone());
-                    item.is_filled = self.database.fills(&column.data_type, options.clone());
-                    item.is_computed = is_computed(options.clone());
-                    item.is_reference = options
-                        .clone()
-                        .any(|option| matches!(option, ColumnOption::ForeignKey(_)));
-                    self.items.insert(column_key(&name, &column.name), item);
-                });
-                let keys = table.columns.iter().flat_map(|column| {
-                    let options = column.options.iter();
-                    options.filter_map(move |option| match &option.option {
-                        ColumnOption::ForeignKey(key) => Some((column, key)),
-                        _ => None,
-                    })
-                });
-                keys.filter(|(_, key)| key.on_delete == Some(ReferentialAction::SetNull))
-                    .for_each(|(column, _)| self.emptied.push(column_key(&name, &column.name)));
-                let columns: Vec<_> = table.columns.iter().map(|c| c.name.clone()).collect();
-                // A rule after one column can be about another.
-                let others = table.columns.iter().flat_map(|column| {
-                    column
-                        .options
-                        .iter()
-                        .filter_map(|option| match &option.option {
-                            ColumnOption::Check(check) if !is_about(check, &column.name) => {
-                                Some(TableConstraint::Check(check.clone()))
-                            }
-                            _ => None,
-                        })
-                });
-                let rules = table.constraints.iter().cloned().chain(others);
-                rules.for_each(|rule| self.constrain(file.path, &name, &columns, &rule));
-            }
-            Ok(Statement::AlterTable(alter)) => {
-                let name = key(&alter.name);
-                let prefix = format!("{name}.");
-                let columns: Vec<_> = self
-                    .items
-                    .keys()
-                    .filter_map(|item| item.strip_prefix(&prefix))
-                    .map(Ident::new)
-                    .collect();
-                alter
-                    .operations
-                    .iter()
-                    .for_each(|operation| match operation {
-                        AlterTableOperation::AddConstraint { constraint, .. } => {
-                            self.constrain(file.path, &name, &columns, constraint);
-                        }
-                        AlterTableOperation::AlterColumn { column_name, op } => {
-                            self.alter_null(&name, column_name, op);
-                        }
-                        AlterTableOperation::AddColumn { .. }
-                        | AlterTableOperation::DropColumn { .. }
-                        | AlterTableOperation::RenameColumn { .. }
-                        | AlterTableOperation::ModifyColumn { .. }
-                        | AlterTableOperation::ChangeColumn { .. }
-                        | AlterTableOperation::DropConstraint { .. } => {
-                            self.tables.insert(name.clone(), false);
-                            self.refuse(file.place(start), "a change of a table", NOT_CURRENT);
-                        }
-                        _ => {}
-                    });
-            }
+            Ok(Statement::CreateTable(table)) => self.create_table(file, &table),
+            Ok(Statement::AlterTable(alter)) => self.alter_table(file, start, &alter),
             Ok(_) => self.refuse(file.place(start), "a change of a type", NOT_CURRENT),
             Err(err) => self.refuse(file.place(start), "this statement", &err.to_string()),
         }
+    }
+
+    fn create_table(&mut self, file: &File<'_>, table: &CreateTable) {
+        let name = key(&table.name);
+        if table.query.is_some() {
+            let what = format!("{name}: columns that a query makes");
+            self.left_out.push((what, file.place(table.name.span())));
+        }
+        let has_all = table.query.is_none()
+            && table.like.is_none()
+            && table.inherits.is_none()
+            && table.partition_of.is_none();
+        self.tables.insert(name.clone(), has_all);
+        let collation = table_collation(&table.table_options.to_string());
+        table
+            .columns
+            .iter()
+            .for_each(|column| self.create_column(file, &name, column, collation.as_deref()));
+        let keys = table.columns.iter().flat_map(|column| {
+            let options = column.options.iter();
+            options.filter_map(move |option| match &option.option {
+                ColumnOption::ForeignKey(key) => Some((column, key)),
+                _ => None,
+            })
+        });
+        keys.filter(|(_, key)| key.on_delete == Some(ReferentialAction::SetNull))
+            .for_each(|(column, _)| self.emptied.push(column_key(&name, &column.name)));
+        let columns: Vec<_> = table.columns.iter().map(|c| c.name.clone()).collect();
+        // A rule after one column can be about another.
+        let others = table.columns.iter().flat_map(|column| {
+            column
+                .options
+                .iter()
+                .filter_map(|option| match &option.option {
+                    ColumnOption::Check(check) if !is_about(check, &column.name) => {
+                        Some(TableConstraint::Check(check.clone()))
+                    }
+                    _ => None,
+                })
+        });
+        let rules = table.constraints.iter().cloned().chain(others);
+        rules.for_each(|rule| self.constrain(file.path, &name, &columns, &rule));
+    }
+
+    fn create_column(
+        &mut self,
+        file: &File<'_>,
+        table: &str,
+        column: &ColumnDef,
+        collation: Option<&str>,
+    ) {
+        let options = column.options.iter().map(|option| &option.option);
+        let own = |expr: &Expr| (expr.clone(), Arc::clone(file.path));
+        let checks = options.clone().filter_map(|option| match option {
+            ColumnOption::Check(check)
+                if check.enforced != Some(false) && is_about(check, &column.name) =>
+            {
+                Some(own(&check.expr))
+            }
+            _ => None,
+        });
+        let default = options.clone().find_map(|option| match option {
+            ColumnOption::Default(value) => Some(own(value)),
+            _ => None,
+        });
+        let column_name = column.name.value.to_lowercase();
+        let mut item = Item::new(
+            self.database,
+            file.place(column.name.span),
+            Some(&column_name),
+            &column.data_type,
+            checks.collect(),
+            default,
+        );
+        item.compare_with(self.database.collation(options.clone(), collation));
+        item.takes_null = Database::takes_null(&column.data_type, options.clone());
+        item.is_filled = self.database.fills(&column.data_type, options.clone());
+        item.is_computed = is_computed(options.clone());
+        item.is_reference = options
+            .clone()
+            .any(|option| matches!(option, ColumnOption::ForeignKey(_)));
+        self.items.insert(column_key(table, &column.name), item);
+    }
+
+    fn alter_table(&mut self, file: &File<'_>, start: Span, alter: &AlterTable) {
+        let name = key(&alter.name);
+        let prefix = format!("{name}.");
+        let columns: Vec<_> = self
+            .items
+            .keys()
+            .filter_map(|item| item.strip_prefix(&prefix))
+            .map(Ident::new)
+            .collect();
+        alter
+            .operations
+            .iter()
+            .for_each(|operation| match operation {
+                AlterTableOperation::AddConstraint { constraint, .. } => {
+                    self.constrain(file.path, &name, &columns, constraint);
+                }
+                AlterTableOperation::AlterColumn { column_name, op } => {
+                    self.alter_null(&name, column_name, op);
+                }
+                AlterTableOperation::AddColumn { .. }
+                | AlterTableOperation::DropColumn { .. }
+                | AlterTableOperation::RenameColumn { .. }
+                | AlterTableOperation::ModifyColumn { .. }
+                | AlterTableOperation::ChangeColumn { .. }
+                | AlterTableOperation::DropConstraint { .. } => {
+                    self.tables.insert(name.clone(), false);
+                    self.refuse(file.place(start), "a change of a table", NOT_CURRENT);
+                }
+                _ => {}
+            });
     }
 
     /// `ALTER TABLE users ALTER COLUMN name SET NOT NULL`, and the condition of an index.
@@ -398,4 +383,36 @@ fn column_key(table: &str, column: &Ident) -> String {
 
 fn checked(file: &File<'_>, check: &CheckConstraint) -> (Expr, Place) {
     located(file, &check.expr)
+}
+
+/// Whether an `ALTER` can change which values are accepted. `start` is the place of that word.
+fn changes_values(tokens: &[TokenWithSpan], start: Span, object: Keyword) -> bool {
+    let next = |at: usize| {
+        let mut rest = tokens[at + 1..].iter();
+        rest.find(|token| !matches!(token.token, Token::Whitespace(_)))
+    };
+    // `pg_dump` writes `ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY`.
+    let is_identity = |at: usize| {
+        next(at).is_some_and(|token| token.token.to_string().eq_ignore_ascii_case("generated"))
+    };
+    tokens
+        .iter()
+        .enumerate()
+        .any(|(at, token)| match &token.token {
+            Token::Word(word) => {
+                !is_identity(at)
+                    && matches!(
+                        word.keyword,
+                        Keyword::ADD | Keyword::DROP | Keyword::RENAME | Keyword::TYPE
+                    )
+                    && token.span != start
+                    && word.keyword != object
+            }
+            _ => false,
+        })
+}
+
+fn is_about(check: &CheckConstraint, column: &Ident) -> bool {
+    let mut words = values_in(&check.expr.to_string()).into_iter();
+    words.any(|word| word.eq_ignore_ascii_case(&column.value))
 }

@@ -189,7 +189,6 @@ impl Migrations {
                 Err(NOT_CREATED.into())
             };
         };
-        let database = self.database;
         let table = self.table(&name)?;
         let has_column =
             |table: &Table, column: &str| table.columns.iter().any(|c| c.name == column);
@@ -250,97 +249,105 @@ impl Migrations {
             } => {
                 table.rename_column(path, old_column_name, new_column_name)?;
             }
-            Op::ModifyColumn {
-                col_name: old,
-                data_type,
-                options,
-                ..
+            Op::ModifyColumn { .. } | Op::ChangeColumn { .. } => {
+                self.change_column(path, &name, operation)?;
             }
-            | Op::ChangeColumn {
-                old_name: old,
-                data_type,
-                options,
-                ..
-            } => {
-                let new = match operation {
-                    Op::ChangeColumn { new_name, .. } => new_name,
-                    _ => old,
-                };
-                if lower(new) != lower(old) {
-                    table.rename_column(path, old, new)?;
-                }
-                let collation = table.collation.clone();
-                let column = table.column(new)?;
-                column.place = place(path, new.span);
-                column.data_type = plain_type(data_type);
-                column.default = default_of(path, options.iter());
-                let takes_null = Database::takes_null(data_type, options.iter());
-                column.takes_null = if column.is_key {
-                    Some(false)
-                } else {
-                    takes_null
-                };
-                column.is_computed = is_computed(options.iter());
-                column.is_filled =
-                    database.fills(data_type, options.iter()) && column.default.is_none();
-                column.collation = database.collation(options.iter(), collation.as_deref());
-                column.doubt = None;
-                let own = Ident::new(column_rule(&lower(new)));
-                table.constraints.retain(|rule| rule.name != own.value);
-                let own = (database == Database::Mariadb).then_some(&own);
-                options.iter().try_for_each(|option| match option {
-                    ColumnOption::Check(check) => {
-                        let rule = TableConstraint::Check(check.clone());
-                        self.constrain(path, &name, &rule, own)
-                    }
-                    _ => Ok(()),
-                })?;
-            }
-            Op::AlterColumn { column_name, op } => {
-                let column = table.column(column_name)?;
-                match op {
-                    AlterColumnOperation::SetDefault { value } => {
-                        column.default = Some((value.clone(), Arc::clone(path)));
-                    }
-                    AlterColumnOperation::DropDefault => column.default = None,
-                    AlterColumnOperation::SetNotNull => column.takes_null = Some(false),
-                    AlterColumnOperation::DropNotNull => column.takes_null = Some(true),
-                    AlterColumnOperation::SetDataType { data_type, .. } => {
-                        column.data_type = plain_type(data_type);
-                    }
-                    AlterColumnOperation::AddGenerated { .. } => column.is_filled = true,
-                    AlterColumnOperation::GenericOptions { .. } => {}
-                }
-            }
-            Op::RenameTable { table_name } => {
-                let (RenameTableNameKind::As(new) | RenameTableNameKind::To(new)) = table_name;
-                let new = beside(&name, last(&known(new)));
-                if self.tables.contains_key(&new) {
-                    return Err(Failure::Exists);
-                }
-                if let Some(mut table) = self.tables.remove(&name) {
-                    if database.is_mysql() {
-                        // The names that MySQL made follow the table.
-                        let start = |table: &str| format!("{}_chk_", last(table));
-                        table.constraints.iter_mut().for_each(|rule| {
-                            if let Some(rest) = rule.name.strip_prefix(&start(&name)) {
-                                rule.name = format!("{}{rest}", start(&new));
-                            }
-                        });
-                    }
-                    self.tables.insert(new.clone(), table);
-                }
-                let rules = self.tables.values_mut().flat_map(|t| &mut t.constraints);
-                rules.for_each(|rule| match &mut rule.rule {
-                    TableConstraint::ForeignKey(key) if known(&key.foreign_table) == name => {
-                        key.foreign_table = object(&new);
-                    }
-                    _ => {}
-                });
-                return Ok(new);
-            }
+            Op::AlterColumn { column_name, op } => table.column(column_name)?.alter(path, op),
+            Op::RenameTable { table_name } => return self.rename_table(&name, table_name),
             _ => {}
         }
         Ok(name)
+    }
+
+    /// `MODIFY COLUMN` and `CHANGE COLUMN`, which give the whole column again.
+    fn change_column(
+        &mut self,
+        path: &Arc<Path>,
+        name: &str,
+        operation: &AlterTableOperation,
+    ) -> Result<(), Failure> {
+        use AlterTableOperation as Op;
+        let (Op::ModifyColumn {
+            col_name: old,
+            data_type,
+            options,
+            ..
+        }
+        | Op::ChangeColumn {
+            old_name: old,
+            data_type,
+            options,
+            ..
+        }) = operation
+        else {
+            return Ok(());
+        };
+        let database = self.database;
+        let table = self.table(name)?;
+        let new = match operation {
+            Op::ChangeColumn { new_name, .. } => new_name,
+            _ => old,
+        };
+        if lower(new) != lower(old) {
+            table.rename_column(path, old, new)?;
+        }
+        let collation = table.collation.clone();
+        let column = table.column(new)?;
+        column.place = place(path, new.span);
+        column.data_type = plain_type(data_type);
+        column.default = default_of(path, options.iter());
+        let takes_null = Database::takes_null(data_type, options.iter());
+        column.takes_null = if column.is_key {
+            Some(false)
+        } else {
+            takes_null
+        };
+        column.is_computed = is_computed(options.iter());
+        column.is_filled = database.fills(data_type, options.iter()) && column.default.is_none();
+        column.collation = database.collation(options.iter(), collation.as_deref());
+        column.doubt = None;
+        let own = Ident::new(column_rule(&lower(new)));
+        table.constraints.retain(|rule| rule.name != own.value);
+        let own = (database == Database::Mariadb).then_some(&own);
+        options.iter().try_for_each(|option| match option {
+            ColumnOption::Check(check) => {
+                let rule = TableConstraint::Check(check.clone());
+                self.constrain(path, name, &rule, own)
+            }
+            _ => Ok(()),
+        })
+    }
+
+    /// The result is the new name.
+    fn rename_table(
+        &mut self,
+        name: &str,
+        table_name: &RenameTableNameKind,
+    ) -> Result<String, Failure> {
+        let (RenameTableNameKind::As(new) | RenameTableNameKind::To(new)) = table_name;
+        let new = beside(name, last(&known(new)));
+        if self.tables.contains_key(&new) {
+            return Err(Failure::Exists);
+        }
+        if let Some(mut table) = self.tables.remove(name) {
+            if self.database.is_mysql() {
+                // The names that MySQL made follow the table.
+                let start = |table: &str| format!("{}_chk_", last(table));
+                table.constraints.iter_mut().for_each(|rule| {
+                    if let Some(rest) = rule.name.strip_prefix(&start(name)) {
+                        rule.name = format!("{}{rest}", start(&new));
+                    }
+                });
+            }
+            self.tables.insert(new.clone(), table);
+        }
+        let rules = self.tables.values_mut().flat_map(|t| &mut t.constraints);
+        rules.for_each(|rule| match &mut rule.rule {
+            TableConstraint::ForeignKey(key) if known(&key.foreign_table) == name => {
+                key.foreign_table = object(&new);
+            }
+            _ => {}
+        });
+        Ok(new)
     }
 }

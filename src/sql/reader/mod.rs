@@ -407,16 +407,7 @@ impl Reader<'_> {
                 Ok(Rule::length(1, None))
             }
             Expr::BinaryOp { left, op, right } if self.is_length(left) => {
-                let limit = self.number(right)?;
-                match op {
-                    Op::LtEq => Ok(Rule::length(0, Some(limit))),
-                    Op::Lt if limit > 0 => Ok(Rule::length(0, Some(limit - 1))),
-                    Op::GtEq => Ok(Rule::length(limit, None)),
-                    Op::Gt => Ok(Rule::length(limit + 1, None)),
-                    Op::Eq => Ok(Rule::length(limit, Some(limit))),
-                    Op::NotEq if limit == 0 => Ok(Rule::length(1, None)),
-                    _ => self.refuse(expr, "cannot read this rule"),
-                }
+                self.length(expr, op, right)
             }
             Expr::Between {
                 expr: subject,
@@ -455,49 +446,77 @@ impl Reader<'_> {
                 compare_op: Op::NotEq,
                 right,
             } if self.is(left, "value") => Ok(self.except(self.array(right)?)),
-            Expr::BinaryOp { left, op, right } if self.is(left, "value") => match op {
-                Op::Glob => self.glob(right, true),
-                Op::PGRegexNotMatch if self.database == Database::Sqlite => self.glob(right, false),
-                Op::PGRegexMatch => self.pattern(right, true),
-                Op::PGRegexNotMatch => self.pattern(right, false),
-                Op::Eq if self.is_trimmed(right) => Ok(Rule::trimmed(&self.space())),
-                // pg_dump writes LIKE like this.
-                Op::PGLikeMatch => self.like(right, true),
-                Op::PGNotLikeMatch => self.like(right, false),
-                Op::Eq if self.is(right, "lower(value)") => {
-                    self.needs_capitals(expr, "lower")?;
-                    self.needs_ascii(
-                        expr,
-                        "lower() depends on the Unicode version of the database",
-                    );
-                    Ok(Rule::every(Set::of(|c| !c.is_ascii_uppercase())))
-                }
-                Op::Eq if self.is(right, "upper(value)") => {
-                    self.needs_capitals(expr, "upper")?;
-                    self.needs_ascii(
-                        expr,
-                        "upper() depends on the Unicode version of the database",
-                    );
-                    Ok(Rule::every(Set::of(|c| !c.is_ascii_lowercase())))
-                }
-                Op::Eq => Ok(Rule::listed([self.text(right)?])),
-                Op::NotEq => Ok(match self.text(right)? {
-                    text if text.is_empty() && self.collation.ignores_last_spaces => {
-                        Rule::beyond(self.space())
-                    }
-                    text if text.is_empty() => Rule::length(1, None),
-                    text => {
-                        self.needs_capitals(expr, &text)?;
-                        self.except(vec![text])
-                    }
-                }),
-                _ => self.refuse(expr, "cannot read this rule"),
-            },
+            Expr::BinaryOp { left, op, right } if self.is(left, "value") => {
+                self.comparison(expr, op, right)
+            }
             Expr::BinaryOp {
                 left,
                 op: Op::NotEq,
                 right,
             } if self.is_trimmed(left) && self.is(right, "''") => Ok(Rule::beyond(self.space())),
+            _ => self.refuse(expr, "cannot read this rule"),
+        }
+    }
+
+    /// The rest of a rule such as `length(value) < 9`.
+    fn length(&self, expr: &Expr, op: &BinaryOperator, right: &Expr) -> Result<Rule, Unreadable> {
+        use BinaryOperator as Op;
+        let limit = self.number(right)?;
+        match op {
+            Op::LtEq => Ok(Rule::length(0, Some(limit))),
+            Op::Lt if limit > 0 => Ok(Rule::length(0, Some(limit - 1))),
+            Op::GtEq => Ok(Rule::length(limit, None)),
+            Op::Gt => Ok(Rule::length(limit + 1, None)),
+            Op::Eq => Ok(Rule::length(limit, Some(limit))),
+            Op::NotEq if limit == 0 => Ok(Rule::length(1, None)),
+            _ => self.refuse(expr, "cannot read this rule"),
+        }
+    }
+
+    /// The rest of a rule that starts with the value itself, such as `value <> ''`.
+    fn comparison(
+        &self,
+        expr: &Expr,
+        op: &BinaryOperator,
+        right: &Expr,
+    ) -> Result<Rule, Unreadable> {
+        use BinaryOperator as Op;
+        match op {
+            Op::Glob => self.glob(right, true),
+            Op::PGRegexNotMatch if self.database == Database::Sqlite => self.glob(right, false),
+            Op::PGRegexMatch => self.pattern(right, true),
+            Op::PGRegexNotMatch => self.pattern(right, false),
+            Op::Eq if self.is_trimmed(right) => Ok(Rule::trimmed(&self.space())),
+            // pg_dump writes LIKE like this.
+            Op::PGLikeMatch => self.like(right, true),
+            Op::PGNotLikeMatch => self.like(right, false),
+            Op::Eq if self.is(right, "lower(value)") => {
+                self.needs_capitals(expr, "lower")?;
+                self.needs_ascii(
+                    expr,
+                    "lower() depends on the Unicode version of the database",
+                );
+                Ok(Rule::every(Set::of(|c| !c.is_ascii_uppercase())))
+            }
+            Op::Eq if self.is(right, "upper(value)") => {
+                self.needs_capitals(expr, "upper")?;
+                self.needs_ascii(
+                    expr,
+                    "upper() depends on the Unicode version of the database",
+                );
+                Ok(Rule::every(Set::of(|c| !c.is_ascii_lowercase())))
+            }
+            Op::Eq => Ok(Rule::listed([self.text(right)?])),
+            Op::NotEq => Ok(match self.text(right)? {
+                text if text.is_empty() && self.collation.ignores_last_spaces => {
+                    Rule::beyond(self.space())
+                }
+                text if text.is_empty() => Rule::length(1, None),
+                text => {
+                    self.needs_capitals(expr, &text)?;
+                    self.except(vec![text])
+                }
+            }),
             _ => self.refuse(expr, "cannot read this rule"),
         }
     }

@@ -109,6 +109,17 @@ impl Migrations {
                 return Err((name, Failure::Unclear(err.to_string())));
             }
         };
+        self.apply(path, statement, is_domain, replaces)
+    }
+
+    /// Apply what the parser read. A change of a domain looks like one of a table.
+    fn apply(
+        &mut self,
+        path: &Arc<Path>,
+        statement: Statement,
+        is_domain: bool,
+        replaces: bool,
+    ) -> Result<(), (String, Failure)> {
         match statement {
             Statement::CreateTable(table) => {
                 let name = known(&table.name);

@@ -5,8 +5,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use sqlparser::ast::{
-    ArrayElemTypeDef, ColumnOption, DataType, Expr, Ident, ObjectName, TableConstraint,
-    visit_expressions_mut,
+    AlterColumnOperation, ArrayElemTypeDef, ColumnOption, DataType, Expr, Ident, ObjectName,
+    TableConstraint, visit_expressions_mut,
 };
 
 use crate::report::{Place, Unreadable};
@@ -37,6 +37,22 @@ impl Column {
             && default(self) == default(other)
             && self.collation == other.collation
             && self.doubt.is_some() == other.doubt.is_some()
+    }
+
+    pub(super) fn alter(&mut self, path: &Arc<Path>, change: &AlterColumnOperation) {
+        match change {
+            AlterColumnOperation::SetDefault { value } => {
+                self.default = Some((value.clone(), Arc::clone(path)));
+            }
+            AlterColumnOperation::DropDefault => self.default = None,
+            AlterColumnOperation::SetNotNull => self.takes_null = Some(false),
+            AlterColumnOperation::DropNotNull => self.takes_null = Some(true),
+            AlterColumnOperation::SetDataType { data_type, .. } => {
+                self.data_type = plain_type(data_type);
+            }
+            AlterColumnOperation::AddGenerated { .. } => self.is_filled = true,
+            AlterColumnOperation::GenericOptions { .. } => {}
+        }
     }
 }
 
