@@ -35,7 +35,7 @@ runs:
       # A binary only runs on the system that built it, or on a newer one.
       run: |
         cd "$GITHUB_ACTION_PATH"
-        hash=$(cat Cargo.toml Cargo.lock src/*.rs | sha256sum | cut -d ' ' -f 1)
+        hash=$(find Cargo.toml Cargo.lock src -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -d ' ' -f 1)
         echo "key=dbtype-lint-$RUNNER_OS-$RUNNER_ARCH-$ImageOS-$hash" >> "$GITHUB_OUTPUT"
     - id: cache
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
