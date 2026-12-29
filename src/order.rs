@@ -74,7 +74,10 @@ fn refused(schema: &Schema, version: &Version, lines: &[KnownLine]) -> BTreeMap<
         true,
         &mut Vec::new(),
     );
-    let written = written.into_iter().filter(|(name, _)| !is_unsure(name));
+    // A column that is not there is missing with any type.
+    let written = written
+        .into_iter()
+        .filter(|(name, finding)| finding.rule == Some("unknown-column") || !is_unsure(name));
     found.extend(written.map(|(_, finding)| {
         let place = finding.places.first().map(|(place, _)| place);
         let place = place.map(|place| format!(" ({}:{})", place.path.display(), place.line));

@@ -158,6 +158,23 @@ fn a_later_type_in_a_dump_needs_no_order() -> anyhow::Result<()> {
     let is_done = text.contains("unnamed: orders.status");
     let has_order = text.contains("order:") || text.contains("no safe order");
     assert!(is_done && !has_order, "{text}");
+
+    // A new name is a reason for an order, whatever the type is.
+    let insert = |column: &str| {
+        let insert = format!("INSERT INTO orders (id, {column}) VALUES (1, 'New')");
+        format!("const INSERT: &str = \"{insert}\";")
+    };
+    std::fs::write(folder.join("db.sql"), table)?;
+    std::fs::write(folder.join("code.rs"), insert("status"))?;
+    git(
+        &folder,
+        &["commit", "--quiet", "--all", "--message", "insert"],
+    )?;
+    let renamed = format!("{table}\n{later}").replace("status", "state");
+    std::fs::write(folder.join("db.sql"), renamed)?;
+    std::fs::write(folder.join("code.rs"), insert("state"))?;
+    let (text, _) = run()?;
+    assert!(text.contains("no safe order"), "{text}");
     Ok(())
 }
 
