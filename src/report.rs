@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 /// A range in one line of a file. Lines and columns start at 1.
@@ -95,8 +95,16 @@ fn github_error(finding: &Finding, index: Option<usize>) -> String {
             lines.push(format!("{}:{}: {label}", place.path.display(), place.line));
             continue;
         }
-        // GitHub does not know in which folder the linter runs.
+        // GitHub does not know in which folder the linter runs, and does not follow `..`.
         let path = std::path::absolute(&place.path).unwrap_or_else(|_| place.path.to_path_buf());
+        let path = path.components().fold(PathBuf::new(), |mut path, part| {
+            if part == Component::ParentDir {
+                path.pop();
+            } else {
+                path.push(part);
+            }
+            path
+        });
         let (path, line, column) = (path.display().to_string(), place.line, place.column);
         // Writing to a string cannot fail.
         let _written = write!(out, ",file={},line={line},col={column}", property(&path));
@@ -175,7 +183,7 @@ mod tests {
 
     fn finding(title: &str, lines: &[usize]) -> Finding {
         let place = |line: &usize| Place {
-            path: Arc::from(Path::new("/a,b.sql")),
+            path: Arc::from(Path::new("/x/../a,b.sql")),
             line: *line,
             column: 3,
             width: 1,
@@ -203,9 +211,9 @@ mod tests {
             github_errors(&[&one, &two, &order]),
             [
                 format!("{start}::no{notes}"),
-                format!("{start},file=/a%2Cb.sql,line=1,col=3::one%0A/a,b.sql:2: here{notes}"),
+                format!("{start},file=/a%2Cb.sql,line=1,col=3::one%0A/x/../a,b.sql:2: here{notes}"),
                 format!("{start},file=/a%2Cb.sql,line=3,col=3::two{notes}"),
-                format!("{start},file=/a%2Cb.sql,line=2,col=3::one%0A/a,b.sql:1: here{notes}"),
+                format!("{start},file=/a%2Cb.sql,line=2,col=3::one%0A/x/../a,b.sql:1: here{notes}"),
             ]
         );
         assert_eq!(github_errors(&[&one; 11]).len(), SHOWN);
