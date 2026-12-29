@@ -24,6 +24,16 @@ pub struct Version {
     pub code: Vec<Loaded>,
 }
 
+impl Version {
+    /// shortcut: the order counts only the first type of a column, and not the names of SeaORM. It
+    /// takes a refusal for certain, so both need an order that can also say that it does not know.
+    pub fn for_order(&mut self) {
+        self.source.ignores_sea_orm = true;
+        let items = self.schema.items.values_mut();
+        items.for_each(|item| item.retyped = None);
+    }
+}
+
 /// What a database with this schema refuses from this code, by the column and the part of the code.
 fn refused(schema: &Schema, version: &Version, lines: &[KnownLine]) -> BTreeMap<String, String> {
     let source = &version.source;

@@ -584,6 +584,99 @@ fn a_migration_that_is_not_clear_is_never_guessed() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The first line of each finding and match.
+fn titles(arguments: &[&str]) -> anyhow::Result<Vec<String>> {
+    let output = Command::new(env!("CARGO_BIN_EXE_dbtype-lint"))
+        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures"))
+        .args(arguments)
+        .arg("--verbose")
+        .output()?;
+    let error = String::from_utf8(output.stderr)?;
+    anyhow::ensure!(error.is_empty(), "{error}");
+    let text = String::from_utf8(output.stdout)?;
+    let kinds = [
+        "match: ",
+        "differ: ",
+        "not checked: ",
+        "left out: ",
+        "unnamed: ",
+        "missing: ",
+        "outdated: ",
+    ];
+    let is_title = |line: &&str| kinds.iter().any(|kind| line.starts_with(kind));
+    let lines = text.lines().filter(is_title);
+    Ok(lines.map(str::to_owned).collect())
+}
+
+#[test]
+fn a_file_is_only_undone_if_it_is_one_of_a_pair() -> anyhow::Result<()> {
+    // `V3__scale_down.sql` is a normal migration. `2_size_down.sql` would come before `2_size_up.sql`,
+    // and drop a column that is not there yet.
+    let found = titles(&["--migrations", "undo/steps", "--rust", "undo/src"])?;
+    let expected = ["differ: users.size holds numbers that do not fit into User.size"];
+    assert_eq!(found, expected);
+    // Files for `--sql` are all read, so their comments count.
+    let one = ["--sql", "undo/index_down.sql", "--rust", "undo/src"];
+    for more in [
+        ["--sql", "undo/index_up.sql"],
+        ["--migrations", "undo/more"],
+    ] {
+        let found = titles(&[&one[..], &more[..]].concat())?;
+        assert!(found.is_empty(), "{found:?}");
+    }
+    for folder in ["undo", "./undo"] {
+        let found = titles(&[&one[..], &["--migrations", folder]].concat())?;
+        let has = |word: &str| found.iter().any(|one| one.contains(word));
+        assert!(!has("NULL") && !has("outdated"), "{found:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn enums_of_sea_orm_have_the_texts_that_it_stores() -> anyhow::Result<()> {
+    let expected = [
+        "match: teas.form and Form",
+        "match: teas.grade and Grade",
+        "match: teas.kind and Kind",
+        "match: teas.login and Login",
+        "match: teas.origin and Origin",
+        "match: teas.shade and Shade",
+        "match: teas.sort and Sort",
+        "match: teas.taste and Taste",
+        "differ: teas.size and Size accept different values",
+        "not checked: cannot compare teas.level: SQL holds a number, Rust holds a text",
+        "not checked: cannot compare teas.role: cannot read the rule of Role",
+    ];
+    assert_eq!(
+        titles(&["--sql", "orm/types.sql", "--rust", "orm"])?,
+        expected
+    );
+    Ok(())
+}
+
+#[test]
+fn the_first_type_of_a_column_says_nothing_if_a_later_one_is_different() -> anyhow::Result<()> {
+    let expected = [
+        "match: mood and Mood",
+        "match: public.users.shade and Level",
+        "match: public.users.status and Status",
+        "differ: app.crews.size holds numbers that do not fit into Crew.size",
+        "differ: pets.age can be NULL, and Pet.age cannot",
+        "differ: public.users.same holds numbers that do not fit into User.same",
+        "not checked: cannot compare public.users.level: cannot read its rule",
+    ];
+    let code = ["--rust", "retyped/src"];
+    let found = titles(&[&["--sql", "retyped/sql"], &code[..]].concat())?;
+    assert_eq!(found, expected);
+    let expected = [
+        "differ: users.id holds numbers that do not fit into User.id",
+        "not checked: cannot compare users.level: cannot read its rule",
+    ];
+    let mysql = ["--database", "mysql", "--sql", "retyped/mysql.sql"];
+    assert_eq!(titles(&[&mysql[..], &code[..]].concat())?, expected);
+    Ok(())
+}
+
 #[test]
 fn the_linter_needs_a_schema_or_migrations() -> anyhow::Result<()> {
     let run = |arguments: &[&str]| {

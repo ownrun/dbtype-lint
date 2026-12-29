@@ -41,10 +41,13 @@ pub struct Migrations {
     dropped: Dropped,
 }
 
-/// Whether the file takes a migration back.
-pub fn is_down(path: &Path) -> bool {
+/// Whether the file takes a migration back. `has` tells whether there is a file with that name.
+pub fn is_down(path: &Path, has: impl Fn(&Path) -> bool) -> bool {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    name == "down.sql" || name.ends_with(".down.sql")
+    // `V2__scale_down.sql` can be a normal migration.
+    let up = name.strip_suffix("_down.sql");
+    let up = up.map(|name| path.with_file_name(format!("{name}_up.sql")));
+    name == "down.sql" || name.ends_with(".down.sql") || up.is_some_and(|up| has(&up))
 }
 
 /// Sorts `V2__b.sql` before `V10__a.sql`. Prisma and Diesel sort their folders as texts, and Diesel

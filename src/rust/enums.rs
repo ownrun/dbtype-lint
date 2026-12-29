@@ -145,6 +145,14 @@ const NAMINGS: &[Naming] = &[
         derive: Some("DbEnum"),
     },
     Naming {
+        library: "sea_orm",
+        style: &[("sea_orm", "rename_all")],
+        own: &[("sea_orm", "string_value")],
+        // Without a name, it stores a number.
+        default_style: "",
+        derive: Some("DeriveActiveEnum"),
+    },
+    Naming {
         library: "strum",
         style: &[("strum", "serialize_all")],
         own: &[("strum", "to_string"), ("strum", "serialize")],
@@ -206,7 +214,18 @@ impl Naming {
         let style = style.as_deref().unwrap_or(self.default_style);
         let words = used_variants(item).map(|variant| {
             let own = text(&variant.attrs, self.own)?;
-            own.or_else(|| styled(&variant.ident.to_string(), style))
+            // In SeaORM, `rename = "UPPERCASE"` is the style of one variant.
+            let restyled = match self.library {
+                "sea_orm" => text(&variant.attrs, &[("sea_orm", "rename")])?,
+                _ => None,
+            };
+            let style = restyled.as_deref().unwrap_or(style);
+            let name = variant.ident.to_string();
+            // SeaORM makes `Admin` of `admin` in this style, and `serde` does not.
+            let is_odd = self.library == "sea_orm"
+                && style == "PascalCase"
+                && !name.starts_with(|c: char| c.is_ascii_uppercase());
+            own.or_else(|| styled(&name, style).filter(|_| !is_odd))
                 .ok_or_else(|| {
                     let what = "cannot tell the text of this variant, name it with rename";
                     (variant.span(), what.to_owned())
@@ -216,19 +235,29 @@ impl Naming {
     }
 }
 
+/// `derive(Type)` can be the one of `sqlx`.
+fn derives_type(item: &ItemEnum) -> bool {
+    let attributes = metas(&item.attrs);
+    let mut derives = attributes
+        .iter()
+        .filter(|meta| meta.path().is_ident("derive"));
+    derives.any(|meta| options(meta).iter().any(|one| one.path().is_ident("Type")))
+}
+
 fn used_variants(item: &ItemEnum) -> impl Iterator<Item = &syn::Variant> {
     let variants = item.variants.iter();
     variants.filter(|variant| !is_test(&variant.attrs))
 }
 
-/// The texts of an enum. `sqlx` and Diesel write to the database, so they decide. Without them,
-/// `as_str`, `strum` and `serde` must agree, and `serde` alone only shows what JSON gets. `Display`
+/// The texts of an enum. `sqlx` and Diesel write to the database, so they decide, and SeaORM if
+/// neither they nor `as_str` say something else. Without them, `as_str`, `strum` and `serde` must agree, and `serde` alone only shows what JSON gets. `Display`
 /// can be for people, so it only counts next to a `serde` that agrees.
 pub(super) fn enum_rule(
     path: &FilePath,
     item: &ItemEnum,
     texts: Option<&BTreeMap<String, String>>,
     display: Option<&BTreeMap<String, String>>,
+    (has_as_str, ignores_sea_orm): (bool, bool),
 ) -> Result<Rule, Unreadable> {
     let refuse = |(span, what): (Span, String)| Unreadable {
         what,
@@ -242,7 +271,11 @@ pub(super) fn enum_rule(
         NAMINGS
             .iter()
             .filter(|naming| naming.derive.is_some() == is_database && naming.is_used(item))
-            .map(|naming| Ok((naming.library, naming.words(item).map_err(refuse)?)))
+            .filter_map(|naming| match naming.words(item) {
+                // It stores numbers, or a name is not clear. Then the others count.
+                Err(_) if naming.library == "sea_orm" => None,
+                words => Some(words.map(|words| (naming.library, words)).map_err(refuse)),
+            })
             .collect::<Result<Vec<_>, Unreadable>>()
     };
     let written = |name: &'static str, texts: &BTreeMap<String, String>| {
@@ -254,6 +287,13 @@ pub(super) fn enum_rule(
         Ok((name, words.collect::<Result<Vec<_>, _>>()?))
     };
     let mut sources = named(true)?;
+    // The code can also write to another database, without SeaORM. So what it says itself counts.
+    let own = texts.and_then(|texts| written("as_str", texts).ok());
+    let is_alone = sources.len() == 1 && !derives_type(item) && !ignores_sea_orm;
+    sources.retain(|(library, words)| {
+        let is_same = own.as_ref().is_some_and(|(_, own)| own == words);
+        *library != "sea_orm" || (is_alone && (is_same || !has_as_str))
+    });
     if sources.is_empty() {
         sources.extend(texts.map(|texts| written("as_str", texts)).transpose()?);
         sources.extend(named(false)?);

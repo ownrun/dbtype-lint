@@ -6,18 +6,20 @@ use std::sync::Arc;
 
 use sqlparser::ast::{
     AlterColumnOperation, AlterTable, AlterTableOperation, CheckConstraint, ColumnDef,
-    ColumnOption, CreateTable, Expr, Ident, ReferentialAction, Spanned as _, Statement,
-    TableConstraint, UserDefinedTypeRepresentation,
+    ColumnOption, CreateTable, DataType, Expr, Ident, ObjectName, ReferentialAction, Spanned as _,
+    Statement, TableConstraint, UserDefinedTypeRepresentation,
 };
 use sqlparser::keywords::Keyword;
+use sqlparser::parser::ParserError;
 use sqlparser::tokenizer::{Span, Token, TokenWithSpan};
 
-use crate::report::{Finding, Kind, Place};
+use crate::report::{Finding, Kind, Place, Unreadable};
 use crate::sql::database::{Database, is_computed, table_collation};
 use crate::sql::dropped::Dropped;
 use crate::sql::item::located;
+use crate::sql::migrations::last;
 use crate::sql::unique::Uniques;
-use crate::sql::{File, Item, MODIFIERS, key, triggered, values_in};
+use crate::sql::{File, Item, MODIFIERS, ValueType, key, triggered, values_in};
 
 #[derive(Debug, Default)]
 pub struct Schema {
@@ -38,6 +40,8 @@ pub struct Schema {
     /// Rules that no type can hold: over several columns, or about other kinds of values.
     pub left_out: Vec<(String, Place)>,
     pub findings: Vec<Finding>,
+    /// The columns that get a type after their table, with that type.
+    pub retyped: Vec<(ObjectName, Ident, DataType, Place)>,
 }
 
 impl Schema {
@@ -97,7 +101,7 @@ impl Schema {
         if !is_relevant {
             return self.read_other(tokens, file.path);
         }
-        match self.database.parse(tokens) {
+        match self.parse(file, tokens) {
             Ok(Statement::CreateDomain(domain)) => {
                 let checks = domain.constraints.iter().filter_map(|constraint| {
                     let TableConstraint::Check(check) = constraint else {
@@ -131,6 +135,96 @@ impl Schema {
             Ok(_) => self.refuse(file.place(start), "a change of a type", NOT_CURRENT),
             Err(err) => self.refuse(file.place(start), "this statement", &err.to_string()),
         }
+    }
+
+    /// Read the statement, and keep the new types of its columns for `doubt_retyped`.
+    fn parse(
+        &mut self,
+        file: &File<'_>,
+        tokens: &[TokenWithSpan],
+    ) -> Result<Statement, ParserError> {
+        use AlterTableOperation as Op;
+        let statement = self.database.parse(tokens)?;
+        if let Statement::AlterTable(alter) = &statement {
+            let retyped = alter.operations.iter().filter_map(|operation| {
+                let (column, data_type) = match operation {
+                    Op::AlterColumn {
+                        column_name: column,
+                        op: AlterColumnOperation::SetDataType { data_type, .. },
+                    }
+                    | Op::ModifyColumn {
+                        col_name: column,
+                        data_type,
+                        ..
+                    }
+                    | Op::ChangeColumn {
+                        old_name: column,
+                        data_type,
+                        ..
+                    } => (column, data_type),
+                    _ => return None,
+                };
+                let place = file.place(column.span);
+                Some((alter.name.clone(), column.clone(), data_type.clone(), place))
+            });
+            self.retyped.extend(retyped);
+        }
+        Ok(statement)
+    }
+
+    /// The files say how the tables are now, and nobody knows their order. So a type that changes
+    /// later is not followed, but the first one says nothing anymore.
+    pub fn doubt_retyped(&mut self) {
+        for (table, column, data_type, place) in std::mem::take(&mut self.retyped) {
+            let (table, column) = (key(&table), column.value.to_lowercase());
+            // A name without a schema can be a table of any schema.
+            let is_same = |own: &str| {
+                let plain = |name: &str| name.strip_prefix("public.").unwrap_or(name).to_owned();
+                let is_open = !own.contains('.') || !table.contains('.');
+                plain(own) == plain(&table) || (is_open && last(own) == last(&table))
+            };
+            let is_own = |name: &&String| {
+                let parts = name.rsplit_once('.');
+                parts.is_some_and(|(own, name)| name == column && is_same(own))
+            };
+            let names: Vec<_> = self.items.keys().filter(is_own).cloned().collect();
+            for name in names {
+                let Some(mut item) = self.items.remove(&name) else {
+                    continue;
+                };
+                if self.is_other_type(&mut item, &data_type) {
+                    let what = "a later statement gives this column another type".to_owned();
+                    let place = place.clone();
+                    item.retyped = Some(Unreadable { what, place });
+                }
+                self.items.insert(name, item);
+            }
+        }
+    }
+
+    /// Whether the column holds other values with this type. A `CHECK` can make both the same.
+    fn is_other_type(&self, item: &mut Item, data_type: &DataType) -> bool {
+        if item.is_type || !matches!(item.data_type, ValueType::Known(_)) {
+            return false;
+        }
+        let (mut other, mut is_array) = self.database.value_type(data_type);
+        if item.data_type == other && item.is_array == is_array {
+            return false;
+        }
+        if item.checks.is_empty() {
+            return true;
+        }
+        let first = self.values(item);
+        let mut swap = |item: &mut Item| {
+            std::mem::swap(&mut item.data_type, &mut other);
+            std::mem::swap(&mut item.is_array, &mut is_array);
+        };
+        swap(item);
+        let later = self.values(item);
+        swap(item);
+        // A type that is not in the files, such as `pg_catalog.text`, leaves the `CHECK` as it is.
+        matches!((first, later), (Ok(first), Ok(later))
+            if first.beyond_missing(&later).is_some() || later.beyond_missing(&first).is_some())
     }
 
     fn create_table(&mut self, file: &File<'_>, table: &CreateTable) {
@@ -263,7 +357,7 @@ impl Schema {
         if !is_known {
             return;
         }
-        let alter = match self.database.parse(tokens) {
+        let alter = match self.parse(&File { path }, tokens) {
             Ok(Statement::AlterTable(alter)) => alter,
             Ok(Statement::CreateIndex(index)) => {
                 let table = key(&index.table_name);

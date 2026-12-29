@@ -1,0 +1,1 @@
+ALTER TABLE users ADD COLUMN size bigint NOT NULL;

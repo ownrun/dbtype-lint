@@ -129,7 +129,7 @@ impl Schema {
             what: what.to_owned(),
             place: item.place.clone(),
         };
-        if let Some(doubt) = &item.doubt {
+        if let Some(doubt) = item.doubt.as_ref().or(item.retyped.as_ref()) {
             return Err(doubt.clone());
         }
         if let ValueType::OddText(why) = &item.data_type {

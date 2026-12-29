@@ -27,6 +27,7 @@ pub struct Crate {
     calls: Vec<(FilePath, SynPath, TokenStream)>,
     pub findings: Vec<Finding>,
     pub language: Language,
+    pub ignores_sea_orm: bool,
     /// The columns in `COALESCE(name, '')` and `IFNULL(name, '')` anywhere in the code.
     pub replaced: BTreeSet<String>,
     /// The structs for the rows of a table, by its name and the number of types when it was asked.
