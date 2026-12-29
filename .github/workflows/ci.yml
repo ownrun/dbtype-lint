@@ -87,6 +87,17 @@ jobs:
           for demo in types go typescript java; do
             (examples/demo-$demo/run.sh || true) | diff "examples/demo-$demo/output.txt" -
           done
+      - name: Temporary, compare the speed
+        if: matrix.runner == 'ubuntu-latest'
+        run: |
+          cargo build --locked --release
+          for project in windmill thingsboard lemmy; do
+            (PATH="$PWD/target/release:$PATH" "examples/$project/run.sh" || true) > /dev/null
+            for one in release "$TARGET/release" release "$TARGET/release"; do
+              echo "$project $one"
+              time (PATH="$PWD/target/$one:$PATH" "examples/$project/run.sh" || true) > /dev/null
+            done
+          done
       - name: Pack
         run: |
           mkdir dist
