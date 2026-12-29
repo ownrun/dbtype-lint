@@ -34,11 +34,15 @@ pub enum Kind {
     Outdated,
     /// The linter cannot read a rule, so the pair is not checked.
     NotChecked,
+    /// It looks wrong, but the linter cannot be sure. This is no reason to fail.
+    Maybe,
 }
 
 #[derive(Debug, Clone)]
 pub struct Finding {
     pub kind: Kind,
+    /// The name that turns it off, for SQL in the code.
+    pub rule: Option<&'static str>,
     pub title: String,
     pub places: Vec<(Place, String)>,
     pub notes: Vec<String>,
@@ -70,6 +74,7 @@ impl Printer {
             Kind::Unnamed => self.paint("1;33", "unnamed"),
             Kind::Outdated => self.paint("1;33", "outdated"),
             Kind::NotChecked => self.paint("1;33", "not checked"),
+            Kind::Maybe => self.paint("1;33", "maybe"),
         };
         let mut out = format!("{label}: {}\n", self.paint("1", &finding.title));
         finding.places.iter().for_each(|(place, label)| {
@@ -99,7 +104,8 @@ impl Printer {
                 indent = place.column - 1,
             );
         });
-        finding.notes.iter().for_each(|note| {
+        let rule = finding.rule.map(|rule| format!("rule: {rule}"));
+        finding.notes.iter().chain(&rule).for_each(|note| {
             out.push_str("  = ");
             out.push_str(note);
             out.push('\n');

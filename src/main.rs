@@ -7,6 +7,7 @@ use clap::Parser;
 use dbtype_lint::check;
 use dbtype_lint::code::Language;
 use dbtype_lint::database::Database;
+use dbtype_lint::ignore::RULES;
 use dbtype_lint::report::{Kind, Printer};
 
 /// Check that SQL types and columns accept the same values as their Rust types.
@@ -58,9 +59,29 @@ struct Arguments {
     #[arg(long)]
     since: Option<String>,
 
+    /// A rule for SQL in the code that should find nothing, such as `unknown-column`, or nothing in a
+    /// folder or file, such as `unknown-column=src/old`.
+    #[arg(long, num_args = 1.., value_parser = ignored)]
+    ignore: Vec<(String, Option<PathBuf>)>,
+
+    /// Also print what looks wrong when the linter cannot be sure. It is never a reason to fail.
+    #[arg(long)]
+    maybe: bool,
+
     /// Also print the pairs that match.
     #[arg(long)]
     verbose: bool,
+}
+
+fn ignored(text: &str) -> Result<(String, Option<PathBuf>), String> {
+    let (rule, path) = match text.split_once('=') {
+        Some((rule, path)) => (rule, Some(PathBuf::from(path))),
+        None => (text, None),
+    };
+    match RULES.contains(&rule) {
+        true => Ok((rule.to_owned(), path)),
+        false => Err(format!("the rules are {}", RULES.join(", "))),
+    }
 }
 
 fn main() -> anyhow::Result<ExitCode> {
@@ -76,7 +97,7 @@ fn main() -> anyhow::Result<ExitCode> {
     } else {
         (Language::Rust, &arguments.rust)
     };
-    let report = check(
+    let mut report = check(
         arguments.database,
         &arguments.sql,
         &arguments.migrations,
@@ -85,6 +106,13 @@ fn main() -> anyhow::Result<ExitCode> {
         arguments.known.as_deref(),
         arguments.since.as_deref(),
     )?;
+    report.findings.retain(|one| {
+        let place = one.places.first().map(|(place, _)| &place.path);
+        !arguments.ignore.iter().any(|(rule, path)| {
+            let is_there = |path: &PathBuf| place.is_some_and(|place| place.starts_with(path));
+            one.rule == Some(rule) && path.as_ref().is_none_or(is_there)
+        })
+    });
     let printer = Printer::new(report.sources, std::io::stdout().is_terminal());
     if arguments.verbose {
         report
@@ -109,6 +137,7 @@ fn main() -> anyhow::Result<ExitCode> {
     report
         .findings
         .iter()
+        .filter(|finding| arguments.maybe || finding.kind != Kind::Maybe)
         .for_each(|finding| println!("{}", printer.print(finding)));
     let count = |kind: Kind| report.findings.iter().filter(|f| f.kind == kind).count();
     let known = if arguments.known.is_some() {
@@ -152,7 +181,16 @@ fn main() -> anyhow::Result<ExitCode> {
             reasons.collect::<String>()
         );
     }
-    Ok(if report.findings.is_empty() {
+    let maybe = count(Kind::Maybe);
+    if maybe > 0 {
+        let hint = if arguments.maybe {
+            ""
+        } else {
+            ", see them with --maybe"
+        };
+        println!("Maybe wrong: {maybe}{hint}");
+    }
+    Ok(if report.findings.len() == maybe {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE

@@ -7,6 +7,8 @@ match: delphi_severity and DelphiSeverity
 left out: attributions_exemptions: a rule over version_id, project_id (code/apps/labrinth/migrations/20260521120000_project_attribution_external_license.sql:7)
 left out: delphi_rules.on_issue_types: a list of any texts (code/apps/labrinth/migrations/20260830120001_delphi_rule_issue_types.sql:2)
 differ: `ON CONFLICT (user_id)` needs a unique index of user_limits on these columns
+  = rule: conflict-key
 differ: this SQL compares dependencies.mod_dependency_id, dependencies.dependency_id, dependencies.dependency_file_name with NULL, which is never true
+  = rule: null-comparison
 missing: the SQL type delphi_report_issue_status has no Rust type
 1 match, 0 partly, 2 differ, 1 missing, 162 unnamed, 0 not checked, 2 left out

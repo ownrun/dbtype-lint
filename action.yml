@@ -23,6 +23,8 @@ inputs:
     description: Kotlin folders or files, with spaces between them. Java files in them are read too
   known:
     description: A file with columns that may go without a type or a comparison for now, or with the name of their type, one on each line. An SQL type can have such a line too
+  ignore:
+    description: Rules for SQL in the code that should find nothing, such as unknown-column, or nothing in a folder, such as unknown-column=src/old, with spaces between them
   since:
     description: An earlier version in git, such as origin/main, to find out if the migration or the code has to come first. It needs fetch-depth 0 in actions/checkout
 runs:
@@ -58,5 +60,6 @@ runs:
         KOTLIN: ${{ inputs.kotlin }}
         KNOWN: ${{ inputs.known }}
         SINCE: ${{ inputs.since }}
+        IGNORE: ${{ inputs.ignore }}
       # shellcheck disable=SC2086 # The paths are split at spaces.
-      run: ~/.dbtype-lint/bin/dbtype-lint --database "$DATABASE" ${SQL:+--sql $SQL} ${MIGRATIONS:+--migrations $MIGRATIONS} ${RUST:+--rust $RUST} ${GO:+--go $GO} ${TYPESCRIPT:+--typescript $TYPESCRIPT} ${JAVA:+--java $JAVA} ${KOTLIN:+--kotlin $KOTLIN} ${KNOWN:+--known "$KNOWN"} ${SINCE:+--since "$SINCE"}
+      run: ~/.dbtype-lint/bin/dbtype-lint --database "$DATABASE" ${SQL:+--sql $SQL} ${MIGRATIONS:+--migrations $MIGRATIONS} ${RUST:+--rust $RUST} ${GO:+--go $GO} ${TYPESCRIPT:+--typescript $TYPESCRIPT} ${JAVA:+--java $JAVA} ${KOTLIN:+--kotlin $KOTLIN} ${KNOWN:+--known "$KNOWN"} ${SINCE:+--since "$SINCE"} ${IGNORE:+--ignore $IGNORE}

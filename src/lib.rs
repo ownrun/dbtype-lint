@@ -12,6 +12,7 @@ mod dropped;
 mod filled;
 pub mod go;
 mod go_checks;
+pub mod ignore;
 mod java;
 mod java_checks;
 pub mod migrations;
@@ -37,6 +38,7 @@ use anyhow::Context as _;
 use bytes::Bytes;
 use code::Language;
 use database::Database;
+use ignore::Ignores;
 use prisma::{Prisma, is_prisma};
 use queries::Coverage;
 use report::{Finding, Kind, Place, Unreadable};
@@ -283,7 +285,21 @@ pub fn check(
     findings.append(&mut pairs.findings);
     let all = unnamed.len();
     let mut others = stored::findings(schema, source);
-    others.extend(queries::in_schema(schema));
+    let mut in_schema = queries::in_schema(schema);
+    for (path, text) in &sources {
+        if code.iter().any(|(one, _)| **one == **path) {
+            continue;
+        }
+        let ignores = Ignores::new(&Arc::from(path.as_path()), text);
+        in_schema.retain(|(_, one)| {
+            let place = one.places.first().map(|(place, _)| place);
+            let line = place.filter(|place| *place.path == **path);
+            let line = line.map_or(0, |place| place.line);
+            !one.rule.is_some_and(|rule| ignores.has(rule, [line; 2]))
+        });
+        others.extend(ignores.unused().map(|one| (String::new(), one)));
+    }
+    others.extend(in_schema);
     let (in_code, coverage) = queries::in_code(schema, language, code, false);
     others.extend(in_code);
     let (listed, kept): (Vec<_>, Vec<_>) = kept
@@ -508,6 +524,7 @@ fn rust_name(name: &str) -> String {
 fn not_checked(title: String, err: Unreadable) -> Finding {
     Finding {
         kind: Kind::NotChecked,
+        rule: None,
         title,
         places: vec![(err.place, err.what)],
         notes: Vec::new(),
@@ -585,6 +602,7 @@ impl Pairs {
         let label = label(item);
         let differ = |notes: Vec<String>| Finding {
             kind: Kind::Differ,
+            rule: None,
             title: format!("{name} and {} accept different values", ty.name),
             places: vec![
                 (item.place.clone(), label.to_owned()),
@@ -842,6 +860,7 @@ fn refused(name: &str, item: &sql::Item, why: &str, places: Vec<(Place, String)>
     let place = (item.place.clone(), label(item).to_owned());
     Finding {
         kind: Kind::NotChecked,
+        rule: None,
         title: format!("cannot compare {name}: {why}"),
         places: std::iter::once(place).chain(places).collect(),
         notes: Vec::new(),
@@ -868,6 +887,7 @@ fn missing(
         .any(|other| other.is_type && schema.base(other) == Some(name));
     (!is_free && !is_base).then(|| Finding {
         kind: Kind::Missing,
+        rule: None,
         title: format!("the SQL type {name} has no {code} type"),
         places: vec![(
             item.place.clone(),
@@ -886,6 +906,7 @@ fn refused_defaults(schema: &sql::Schema) -> Vec<Finding> {
             let place = schema.refused_default(item)?;
             Some(Finding {
                 kind: Kind::Differ,
+                rule: None,
                 title: format!("the default of {name} breaks its own rule"),
                 places: vec![(place.clone(), "the rule refuses this value".to_owned())],
                 notes: Vec::new(),
@@ -977,6 +998,7 @@ fn accept_known(unnamed: &mut BTreeMap<String, Finding>, lines: Vec<KnownLine>) 
         .filter(|line| unnamed.remove(&line.column).is_none())
         .map(|line| Finding {
             kind: Kind::Outdated,
+            rule: None,
             title: format!("{} is not a column that needs a type", line.column),
             places: vec![(line.place, "delete this line".to_owned())],
             notes: Vec::new(),
@@ -1003,6 +1025,7 @@ fn unnamed(schema: &sql::Schema) -> BTreeMap<String, Finding> {
             };
             let finding = Finding {
                 kind: Kind::Unnamed,
+                rule: None,
                 title: format!("{name} needs a type of its own"),
                 places: vec![(item.place.clone(), label)],
                 notes: Vec::new(),

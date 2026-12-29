@@ -68,4 +68,5 @@ differ: sync_status and SyncStatus accept different values
   = example: only Rust accepts "inprogress"
 differ: plugin_config.value can be NULL, and PluginConfig.value cannot
 differ: an INSERT leaves out artifact_metadata.format, which needs a value
+  = rule: missing-value
 21 match, 0 partly, 6 differ, 0 missing, 454 unnamed, 0 not checked, 23 left out
