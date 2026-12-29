@@ -192,12 +192,30 @@ impl<'a> File<'a> {
     }
 }
 
-/// The text of a file. Old Python files can be in Latin-1.
+/// The text of a file.
 pub fn read(path: &Path) -> std::io::Result<String> {
+    decoded(path, std::fs::read(path)?).map_err(std::io::Error::other)
+}
+
+/// Python files say at their start if they are not in UTF-8. Of the others, only Latin-1 is known.
+pub fn decoded(path: &Path, bytes: Vec<u8>) -> Result<String, std::string::FromUtf8Error> {
     let is_python = path.extension().is_some_and(|ending| ending == "py");
-    match String::from_utf8(std::fs::read(path)?) {
-        Err(err) if is_python => Ok(err.into_bytes().into_iter().map(char::from).collect()),
-        text => text.map_err(std::io::Error::other),
+    match String::from_utf8(bytes) {
+        Err(err) if is_python => {
+            let text = String::from_utf8_lossy(err.as_bytes());
+            let mut start = text.lines().take(2).map(str::to_lowercase);
+            let is_latin = start.any(|line| {
+                let name = line.split_once("coding").map_or("", |(_, name)| name);
+                let name = name.trim_start_matches([':', '=', ' ']).replace('_', "-");
+                let name = name.split([' ', ';']).next().unwrap_or_default();
+                ["latin-1", "latin1", "iso-8859-1", "iso8859-1"].contains(&name)
+            });
+            Ok(match is_latin {
+                true => err.as_bytes().iter().copied().map(char::from).collect(),
+                false => text.into_owned(),
+            })
+        }
+        text => text,
     }
 }
 
@@ -239,4 +257,26 @@ pub fn unescaped(text: &str) -> Option<String> {
         });
     }
     Some(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A guess would give texts that nobody wrote.
+    #[test]
+    fn python_says_its_encoding() -> anyhow::Result<()> {
+        let read = |name: &str, start: &str| {
+            let bytes = [start.as_bytes(), b"KIND = '\xe9'"].concat();
+            decoded(Path::new(name), bytes)
+        };
+        let latin = read("a.py", "#!/bin/python\n# -*- coding: latin-1 -*-\n")?;
+        assert!(latin.ends_with("KIND = 'é'"), "{latin}");
+        for start in ["# coding=cp1251\n", ""] {
+            let other = read("a.py", start)?;
+            assert!(other.ends_with("KIND = '\u{fffd}'"), "{other}");
+        }
+        assert!(read("a.go", "").is_err());
+        Ok(())
+    }
 }

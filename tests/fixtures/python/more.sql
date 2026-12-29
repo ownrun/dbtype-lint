@@ -2,6 +2,10 @@ CREATE TYPE size AS ENUM ('SMALL', 'LARGE');
 CREATE TYPE state AS ENUM ('open', 'closed');
 CREATE TYPE span AS ENUM ('1m', 'day');
 CREATE TYPE helped AS ENUM ('small', 'large');
+CREATE TYPE place AS ENUM ('home', 'work');
+CREATE TYPE rank AS ENUM ('1', '2');
+CREATE TYPE week_day AS ENUM ('MON', 'TUE');
+CREATE TYPE mode AS ENUM ('ON', 'OFF');
 CREATE TYPE made AS ENUM ('a', 'b');
 CREATE TABLE app.orders (
   id bigint PRIMARY KEY,
@@ -14,6 +18,10 @@ CREATE TABLE app.orders (
   helped helped NOT NULL,
   made made NOT NULL,
   span span NOT NULL,
+  places place[],
+  rank rank,
+  day week_day,
+  mode mode,
   user_id bigint,
   "order" bigint,
   _order__token text

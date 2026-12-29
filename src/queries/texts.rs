@@ -375,7 +375,8 @@ fn said_in_python(file: File<'_>, node: Node<'_>) -> Option<(String, Place, bool
         true => inner,
         false => python::tree::unescaped(&inner)?,
     };
-    (!prefix.contains('b')).then_some((sql, start, is_exact))
+    let is_text = !prefix.contains('b') && python::tree::is_known(&sql);
+    is_text.then_some((sql, start, is_exact))
 }
 
 fn joined(file: File<'_>, all: &[Node<'_>]) -> Option<(String, Vec<Piece>)> {

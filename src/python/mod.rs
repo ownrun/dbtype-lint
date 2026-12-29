@@ -54,9 +54,15 @@ impl Python {
 
     /// The types of all files.
     pub fn finish(mut self) -> (Vec<RustType>, Vec<Finding>) {
-        self.has_map = self.modules.iter().any(|module| self.maps_enums(module));
         let (mut found, mut rows, mut types) = (Vec::new(), Vec::new(), Types::default());
+        self.has_map = self.modules.iter().any(|module| self.maps_enums(module));
         for module in &self.modules {
+            for map in maps(module) {
+                if let (module, Expr::Map(all)) = self.follow(module, map, 0) {
+                    let all = all.iter().map(|(_, value)| value);
+                    all.for_each(|one| self.declare_inner(module, one, &mut types, 0));
+                }
+            }
             for (name, item) in &module.items {
                 match item {
                     Item::Class(class) => {
@@ -101,31 +107,18 @@ impl Python {
         }
         found.extend(types.all);
         found.extend(unread);
+        for ty in types.unsure {
+            if !found.iter().any(|one| one.is_called(&ty.name)) {
+                found.push(ty);
+            }
+        }
         found.extend(rows);
         (found, self.findings)
     }
 
     /// Whether a `type_annotation_map` in this file says how enums are written.
     fn maps_enums(&self, module: &Module) -> bool {
-        const NAME: &str = "type_annotation_map";
-        let of = |name: &str, value: &'_ Expr| -> Option<Expr> {
-            match value {
-                value if name == NAME => Some(value.clone()),
-                Expr::Call(call) => call.named(NAME).cloned(),
-                _ => None,
-            }
-        };
-        let mut maps = Vec::new();
-        for (name, item) in &module.items {
-            match item {
-                Item::Value(value, _) => maps.extend(of(name, value)),
-                Item::Class(class) => {
-                    let all = class.attributes.iter();
-                    maps.extend(all.filter_map(|one| of(&one.name, one.value.as_ref()?)));
-                }
-                Item::Function => {}
-            }
-        }
+        let maps = maps(module);
         let is_enum = |key: &Expr| {
             let said = self.said(module, key, 0);
             let is_library =
@@ -140,9 +133,31 @@ impl Python {
         };
         // If the text has more of them, code changes one.
         maps.len() < module.maps
-            || maps.iter().any(|map| match map {
+            || maps.iter().any(|map| match self.follow(module, map, 0).1 {
                 Expr::Map(all) => all.iter().any(|(key, _)| is_enum(key)),
                 _ => true,
             })
     }
+}
+
+/// The `type_annotation_map` of each base class and registry in the file.
+fn maps(module: &Module) -> Vec<&Expr> {
+    fn of<'a>(name: &str, value: &'a Expr) -> Option<&'a Expr> {
+        const NAME: &str = "type_annotation_map";
+        match value {
+            value if name == NAME => Some(value),
+            Expr::Call(call) => call.named(NAME),
+            _ => None,
+        }
+    }
+    let all = module.items.iter().flat_map(|(name, item)| match item {
+        Item::Value(value, _) => of(name, value).into_iter().collect(),
+        Item::Class(class) => {
+            let all = class.attributes.iter();
+            all.filter_map(|one| of(&one.name, one.value.as_ref()?))
+                .collect()
+        }
+        Item::Function => Vec::new(),
+    });
+    all.collect()
 }

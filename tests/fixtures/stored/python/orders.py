@@ -50,6 +50,8 @@ def run(session, cursor, name):
     # The driver fills these in.
     cursor.execute("SELECT id FROM orders WHERE amount>%s AND amount<=%(most)s", (5,))
     cursor.execute("SELECT id FROM orders WHERE status = '%(status)s'" % {"status": "new"})
+    # The driver makes one `%` of it.
+    cursor.execute("SELECT id FROM orders WHERE status = '%%' AND id = %s", (5,))
     # dbtype-lint: ignore unknown-column
     cursor.execute("""\
         SELECT id, gone FROM orders

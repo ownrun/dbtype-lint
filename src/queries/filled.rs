@@ -58,7 +58,7 @@ fn mark(tokens: &[TokenWithSpan]) -> Option<usize> {
     }
 }
 
-/// `{}`, `{name}` or `%s` inside of a text or a name.
+/// `{}`, `{name}` or `%s` inside of a text or a name. `%%` can stand for one `%`.
 fn has_mark(text: &str) -> bool {
     let is_name = |name: &str| {
         name.chars()
@@ -66,7 +66,7 @@ fn has_mark(text: &str) -> bool {
     };
     let mut braces = text.split('{').skip(1);
     braces.any(|rest| rest.split_once('}').is_some_and(|(name, _)| is_name(name)))
-        || ["%s", "%d", "%v", "%q", "%("]
+        || ["%s", "%d", "%v", "%q", "%(", "%%"]
             .iter()
             .any(|one| text.contains(one))
 }

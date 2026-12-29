@@ -66,7 +66,8 @@ fn columns_of_sqlalchemy_say_what_the_database_gets() -> anyhow::Result<()> {
     let expected = std::fs::read_to_string(format!("{folder}/more.txt"))?;
     assert_eq!(lines.join("\n") + "\n", expected, "{text}");
     // The map of the base class makes SQLAlchemy store the values.
-    let text = lint(&["mapped.py"])?;
+    let text = lint(&["mapped.py", "mapped_api.py"])?;
+    assert!(!text.contains("differ: mood"), "{text}");
     assert!(
         text.contains("match: pets.own and Mood by name or value\n"),
         "{text}"

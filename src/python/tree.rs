@@ -226,6 +226,11 @@ pub fn unescaped(text: &str) -> Option<String> {
     Some(found)
 }
 
+/// Whether nothing in it was in another encoding than UTF-8.
+pub fn is_known(text: &str) -> bool {
+    !text.contains(char::REPLACEMENT_CHARACTER)
+}
+
 fn text_of(file: File<'_>, node: Node<'_>) -> Option<String> {
     if node.kind() == "concatenated_string" {
         return children(node)
@@ -233,7 +238,7 @@ fn text_of(file: File<'_>, node: Node<'_>) -> Option<String> {
             .map(|one| text_of(file, one))
             .collect();
     }
-    let (prefix, inner, _) = literal(file, node)?;
+    let (prefix, inner, _) = literal(file, node).filter(|(_, inner, _)| is_known(inner))?;
     match prefix.as_str() {
         "" | "u" => unescaped(inner),
         "r" => Some(inner.to_owned()),
@@ -314,6 +319,23 @@ pub(super) fn expr(file: File<'_>, node: Node<'_>) -> Expr {
         "call" => match (field("function").and_then(path), field("arguments")) {
             (Some(name), Some(list)) if list.kind() == "argument_list" => {
                 Expr::Call(call(file, node, name, list))
+            }
+            // `Enum(Status).with_variant(...)`: what the other databases get is not known here.
+            (None, Some(_)) => {
+                let method = field("function");
+                let inner = method.and_then(|one| one.child_by_field_name("object"));
+                match inner.map(|one| expr(file, one)) {
+                    Some(inner @ Expr::Call(_)) if file.text(node).contains("with_variant") => {
+                        Expr::Call(Call {
+                            name: vec!["with_variant".to_owned()],
+                            arguments: vec![(String::new(), inner)],
+                            spread: None,
+                            has_more: false,
+                            place: file.place(node),
+                        })
+                    }
+                    _ => Expr::Other,
+                }
             }
             _ => Expr::Other,
         },

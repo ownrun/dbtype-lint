@@ -2,7 +2,7 @@ import enum
 from enum import Enum as PyEnum
 from typing import Literal, Optional
 
-from sqlalchemy import Column, ForeignKey, Integer, String, Table
+from sqlalchemy import ARRAY, Column, ForeignKey, Integer, String, Table
 from sqlalchemy import Enum as SAEnum
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.sql import quoted_name
@@ -53,6 +53,17 @@ class Status(PyEnum):
     DOWN = 2
 
 
+class Rank(enum.IntEnum):
+    LOW = 1
+    HIGH = 2
+
+
+class Day(PyEnum):
+    MON = 1
+    TUE = 2
+
+
+Mode = PyEnum("Mode", "ON OFF")
 CODES = ("a", "b")
 
 
@@ -78,6 +89,11 @@ class Order(Base):
     helped: Mapped[Size] = mapped_column(SAEnum(Size, name="helped", values_callable=values_of))
     made = Column(SAEnum(*Names.all(), name="made"), nullable=False)
     span: Mapped[Span] = mapped_column(SAEnum(Span, name="span", values_callable=lambda all: [one.value for one in all]))
+    places = Column(ARRAY(SAEnum("home", "work", name="place")))
+    # The database gets "1", and not 1.
+    rank = Column(SAEnum(Rank, values_callable=lambda all: [str(one.value) for one in all]))
+    day = Column(SAEnum(Day, name="week_day").with_variant(String(3), "sqlite"))
+    mode = Column(SAEnum(Mode))
     user = Column(Names.USER, Integer)
     position = Column(quoted_name("order", True), Integer)
     version = Column("xmin", String, system=True)

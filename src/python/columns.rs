@@ -27,6 +27,8 @@ pub(super) struct Types {
     values: Vec<BTreeSet<Literal>>,
     /// Those with a name in the database, but with values that nobody can read here.
     pub(super) unread: Vec<RustType>,
+    /// The same, but the class of that name can be in these files.
+    pub(super) unsure: Vec<RustType>,
 }
 
 impl Types {
@@ -106,19 +108,30 @@ fn whole() -> Stored {
     )])))
 }
 
-/// Whether `values_callable` takes the values, or the names. Nothing if it does something else.
+/// Whether `values_callable` takes the values, or the names. Nothing if it does something else, as
+/// in `str(one.value)`.
 fn takes_values(code: &str) -> Option<bool> {
-    let changes = [
-        " if ", ".lower", ".upper", ".replace", ".title", "+", "!=", "==",
-    ];
-    if changes.iter().any(|one| code.contains(one)) {
-        return None;
-    }
-    match (code.contains(".value"), code.contains(".name")) {
-        (true, false) => Some(true),
-        (false, true) => Some(false),
-        _ => None,
-    }
+    let is_only = |(at, found): (usize, &str)| {
+        let before = code[..at].trim_end_matches(|c: char| c.is_alphanumeric() || c == '_');
+        let after = code[at + found.len()..].trim_start();
+        match before.trim_end().chars().last()? {
+            // `[one.value for one in all]`
+            '[' | '(' => Some(after.starts_with("for ")),
+            // `map(lambda one: one.value, all)`
+            ':' => Some(after.starts_with(',')),
+            _ => None,
+        }
+    };
+    let has = |part: &str| {
+        let all: Vec<_> = code.match_indices(part).collect();
+        match all[..] {
+            [] => Some(false),
+            [only] => is_only(only)?.then_some(true),
+            _ => None,
+        }
+    };
+    let (values, names) = (has(".value")?, has(".name")?);
+    (values != names && !code.contains(" if ")).then_some(values)
 }
 
 impl Python {
@@ -354,6 +367,7 @@ impl Python {
             let holds = given.or(own).map_or(Holds::Unclear(why), |owner| {
                 named(by_any(&owner.class.name), &owner.class.place.path)
             });
+            self.declare_inner(module, ty, types, 0);
             return (holds, None);
         }
         let last = name.last().map(|last| last.to_lowercase());
@@ -365,7 +379,10 @@ impl Python {
             "largebinary" | "bytea" | "blob" | "binary" | "varbinary" => {
                 basic(Values::Bytes(Bytes::any()))
             }
-            "array" => (Holds::Unclear(LIST), None),
+            "array" => {
+                self.declare_inner(module, ty, types, 0);
+                (Holds::Unclear(LIST), None)
+            }
             // The member of an enum goes to the database as the text or the number that it is.
             last if TEXTS.contains(&last) => {
                 let own = said.and_then(|said| self.written(said, field, types, false));
@@ -377,7 +394,32 @@ impl Python {
                 let (all, number) = whole();
                 (own.unwrap_or(all), number)
             }
-            _ => (Holds::Unclear(UNKNOWN), None),
+            _ => {
+                self.declare_inner(module, ty, types, 0);
+                (Holds::Unclear(UNKNOWN), None)
+            }
+        }
+    }
+
+    /// The SQL types that a type names inside, as in `ARRAY(Enum(Status, name="order_status"))`.
+    pub(super) fn declare_inner(&self, module: &Module, ty: &Expr, types: &mut Types, depth: u8) {
+        let (module, Expr::Call(call)) = self.follow(module, ty, 0) else {
+            return;
+        };
+        if call.last().eq_ignore_ascii_case("enum") && self.find(module, &call.name).is_none() {
+            let field = Field {
+                module,
+                label: String::new(),
+                name: None,
+                place: call.place.clone(),
+                ty: None,
+                call: None,
+                is_certain: false,
+            };
+            self.listed(&field, module, call, types);
+        } else if depth < 9 {
+            let all = call.placed();
+            all.for_each(|one| self.declare_inner(module, one, types, depth + 1));
         }
     }
 
@@ -438,7 +480,11 @@ impl Python {
         if let Some(owner) = self.enum_of(said.module, said.ty) {
             let class = owner.class;
             let name = match self.has_map {
-                true => by_any(&class.name),
+                true => {
+                    let ty = self.enum_types(owner, self.kind(owner, 0)).pop();
+                    types.unread.extend(ty);
+                    by_any(&class.name)
+                }
                 false => {
                     let members = self.members(owner, self.kind(owner, 0));
                     let names = members.map(|all| all.names);
@@ -518,13 +564,17 @@ impl Python {
             }
             return named(name, &class.place.path);
         }
-        let Some(all) = self.values(module, call) else {
+        let Some(values) = self.values(module, call) else {
             types.unread.extend(own.map(unread));
+            // `Enum(Status)` takes the name of a class that nobody can read here.
+            if let ([Expr::Name(path)], None, true) = (&all[..], own, is_native) {
+                types.unsure.extend(path.last().map(|last| unread(last)));
+            }
             return Holds::Unclear(UNKNOWN);
         };
         match own {
-            Some(own) => types.declare(own, &field.place, &all),
-            None => types.declare_field(field, &all),
+            Some(own) => types.declare(own, &field.place, &values),
+            None => types.declare_field(field, &values),
         }
     }
 
