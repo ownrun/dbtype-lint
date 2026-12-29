@@ -42,6 +42,7 @@ pub(super) fn drizzle_table(file: File<'_>, name: Node<'_>, value: Node<'_>) -> 
         table: Some(table),
         columns: columns.collect(),
         checks: BTreeMap::new(),
+        bases: Vec::new(),
     })
 }
 

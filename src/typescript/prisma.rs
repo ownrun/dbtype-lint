@@ -114,6 +114,7 @@ impl Prisma {
                 let definition = Definition::Row {
                     table: Some(model.table.unwrap_or_else(|| model.name.clone())),
                     columns: columns.collect(),
+                    embeds: Vec::new(),
                 };
                 RustType::new(model.name, model.place, definition)
             })

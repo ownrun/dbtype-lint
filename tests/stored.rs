@@ -682,6 +682,61 @@ fn a_large_limit_is_no_problem() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `Order` has `status` from `Audit`, which it embeds or extends.
+#[test]
+fn fields_of_embedded_structs_and_bases_count() -> anyhow::Result<()> {
+    let folder = PathBuf::from(FIXTURES).with_file_name("embedded");
+    let common = [
+        "customers.kind and Kind",
+        "invoices.status and Status",
+        "items.state and ItemState",
+        "orders.mode and Mode",
+        "orders.origin and Origin",
+        "orders.status and Status",
+    ];
+    // Only GORM and Bun put a text before the names. An interface does not say who writes NULL.
+    let cases = [
+        (
+            "go",
+            vec!["orders.author_role and Role"],
+            vec!["differ: orders.created_by can be NULL, and Audit.CreatedBy cannot"],
+        ),
+        (
+            "rust",
+            vec![],
+            vec!["differ: orders.created_by can be NULL, and Audit.created_by cannot"],
+        ),
+        ("typescript", vec![], vec![]),
+    ];
+    for (language, more, differs) in cases {
+        let code = format!("--{language}");
+        let arguments = [
+            "--verbose",
+            "--maybe",
+            "--sql",
+            "schema.sql",
+            &code,
+            language,
+        ];
+        let (text, _) = lint(&folder, &arguments)?;
+        let matches = text.lines().filter_map(|line| line.strip_prefix("match: "));
+        let mut expected = [&common[..], &more].concat();
+        expected.sort_unstable();
+        assert_eq!(matches.collect::<Vec<_>>(), expected, "{text}");
+        assert_eq!(found(&text), differs, "{text}");
+        // Two structs have `level`, and the others are from structs of other tables.
+        for unclear in ["orders.level", "orders.kind", "order_items.state"] {
+            assert!(text.contains(&format!("unnamed: {unclear} ")), "{text}");
+        }
+        // It is unclear whether these fields hold the columns, so there is no claim at all.
+        let unclear = text
+            .lines()
+            .filter(|line| line.starts_with("unnamed: parcels."));
+        assert_eq!(unclear.count(), 9, "{text}");
+    }
+    Ok(())
+}
+
 /// `orders.status` and `OrderStatus`, although the field is a plain text.
 #[test]
 fn names_of_the_table_and_the_column_lead_to_a_type() -> anyhow::Result<()> {

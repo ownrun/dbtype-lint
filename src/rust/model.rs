@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use syn::{Block, ItemEnum, ItemStruct, Meta, Signature, Type};
 
-use super::attributes::{found, identifier};
+use super::attributes::{embedded, found, identifier};
 use crate::report::{Place, Unreadable};
 use crate::stored::Native;
 use crate::{Values, plain};
@@ -32,7 +32,21 @@ pub enum Definition {
     Row {
         table: Option<String>,
         columns: Vec<Column>,
+        embeds: Vec<Embed>,
     },
+}
+
+/// Another struct whose fields count as those of this one: it is embedded, or the base of a class.
+#[derive(Debug, Clone)]
+pub struct Embed {
+    pub name: String,
+    /// From where it is, if the code says so: the folder in Go, the import in TypeScript, and the
+    /// first part of the path in Rust.
+    pub package: Option<String>,
+    /// What comes before the names of its columns.
+    pub prefix: String,
+    /// It can be missing, and then all its fields are.
+    pub is_optional: bool,
 }
 
 /// A field in another language than Rust.
@@ -193,19 +207,40 @@ impl RustType {
         new.iter().chain(&old).chain(&sea).find_map(identifier)
     }
 
+    /// The structs whose fields are those of this one too.
+    pub(super) fn embeds(&self) -> Vec<Embed> {
+        match &self.definition {
+            Definition::Row { embeds, .. } => embeds.clone(),
+            Definition::Struct(item) => item.fields.iter().filter_map(embedded).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The table that the code names.
+    pub(super) fn named_table(&self) -> Option<String> {
+        match &self.definition {
+            Definition::Row { table, .. } => table.clone(),
+            _ => self.table(),
+        }
+    }
+
+    /// The name without endings such as in `OrderRow` or `OrdersTable`.
+    pub(super) fn table_name(&self) -> String {
+        let name = plain(&self.name);
+        let ends = ["row", "table", "entity", "model", "record"];
+        let mut short = ends.iter().filter_map(|end| name.strip_suffix(end));
+        match short
+            .next()
+            .filter(|short| self.is_row() && !short.is_empty())
+        {
+            Some(short) => short.to_owned(),
+            None => name,
+        }
+    }
+
     /// Whether the name is the one of the table, or its singular: `User` for `users`.
     pub fn is_named_after(&self, table: &str) -> bool {
-        let (mut name, table) = (plain(&self.name), plain(table));
-        if self.is_row() {
-            // Such as `OrderRow` or `OrdersTable`.
-            let ends = ["row", "table", "entity", "model", "record"];
-            let short = ends.iter().find_map(|end| name.strip_suffix(end));
-            name = short
-                .filter(|short| !short.is_empty())
-                .unwrap_or(&name)
-                .to_owned();
-        }
-        is_same_or_plural(&name, &table)
+        is_same_or_plural(&self.table_name(), &plain(table))
     }
 
     /// Whether the name is the one of the table and the column: `OrderStatus` for `orders.status`.

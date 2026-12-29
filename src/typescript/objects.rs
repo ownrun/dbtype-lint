@@ -107,7 +107,15 @@ impl<'a> TypeScript<'a> {
         }
         let table = self.tables.get(name).cloned();
         let place = file.place(part(node, "name")?);
-        Some((place, Definition::Row { table, columns }))
+        let embeds = Vec::new();
+        Some((
+            place,
+            Definition::Row {
+                table,
+                columns,
+                embeds,
+            },
+        ))
     }
 
     fn object_field(

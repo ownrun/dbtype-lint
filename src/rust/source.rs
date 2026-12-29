@@ -7,9 +7,10 @@ use std::sync::Arc;
 use proc_macro2::{Delimiter, Group, Span, TokenStream, TokenTree};
 use quote::ToTokens;
 use syn::spanned::Spanned as _;
-use syn::{Expr, ImplItem, Item, ItemStruct, Path as SynPath, Type, Visibility};
+use syn::{Expr, ImplItem, Item, ItemStruct, Path as SynPath, Type, UseTree, Visibility};
 
 use super::attributes::{NAMED, READ, found, metas, options};
+use super::embedded::{OWN, Tables};
 use super::model::{Definition, FilePath, Function, RustType};
 use super::syntax::{flat, is_test, last_segment, place};
 use crate::code::Language;
@@ -30,6 +31,9 @@ pub struct Crate {
     pub ignores_sea_orm: bool,
     /// The columns in `COALESCE(name, '')` and `IFNULL(name, '')` anywhere in the code.
     pub replaced: BTreeSet<String>,
+    pub tables: Tables,
+    /// The names from other files of the crate, by file. `*` is for all names of a module.
+    pub(super) brought: BTreeSet<(FilePath, String)>,
     /// The structs for the rows of a table, by its name and the number of types when it was asked.
     pub(super) rows: RefCell<BTreeMap<(String, usize), Vec<usize>>>,
 }
@@ -89,6 +93,21 @@ impl Crate {
             });
     }
 
+    /// The names that `use crate::models::{Audit, Meta}` brings into a file.
+    fn add_names(&mut self, path: &FilePath, tree: &UseTree) {
+        let name = match tree {
+            UseTree::Path(inner) => return self.add_names(path, &inner.tree),
+            UseTree::Group(all) => {
+                return all.items.iter().for_each(|one| self.add_names(path, one));
+            }
+            UseTree::Name(name) => name.ident.to_string(),
+            UseTree::Glob(_) => "*".to_owned(),
+            // The file has another name for it.
+            UseTree::Rename(_) => return,
+        };
+        self.brought.insert((Arc::clone(path), name));
+    }
+
     fn read_items(&mut self, path: &FilePath, items: Vec<Item>) {
         items.into_iter().for_each(|item| match item {
             Item::Mod(module) if !is_test(&module.attrs) => {
@@ -113,6 +132,13 @@ impl Crate {
                 };
                 let name = function.signature.ident.to_string();
                 self.add_function(String::new(), name, function);
+            }
+            Item::Use(item) => {
+                if let UseTree::Path(tree) = item.tree
+                    && OWN.contains(&tree.ident.to_string().as_str())
+                {
+                    self.add_names(path, &tree.tree);
+                }
             }
             Item::Const(item) if !is_test(&item.attrs) => {
                 self.add_constant(path, String::new(), &item.ident, *item.expr);
