@@ -1,0 +1,26 @@
+left out: users.id: no single type bigserial is in these files (code/scripts/db/data-management-init.sql:255)
+differ: t_chunk_upload_request.total_file_num can be NULL, and ChunkUploadPreRequest.total_file_num cannot
+differ: t_chunk_upload_request.upload_path can be NULL, and ChunkUploadPreRequest.upload_path cannot
+differ: t_clean_task.name can be NULL, and CleaningTask.name cannot
+differ: t_clean_task.retry_count can be NULL, and CleaningTask.retry_count cannot
+differ: t_clean_task.src_dataset_id can be NULL, and CleaningTask.src_dataset_id cannot
+differ: t_clean_task.src_dataset_name can be NULL, and CleaningTask.src_dataset_name cannot
+differ: t_clean_task.status can be NULL, and CleaningTask.status cannot
+differ: t_clean_template.name can be NULL, and CleaningTemplate.name cannot
+differ: t_data_synthesis_chunk_instances.synthesis_file_instance_id can be NULL, and DataSynthesisChunkInstance.synthesis_file_instance_id cannot
+differ: t_data_synthesis_data.chunk_instance_id can be NULL, and SynthesisData.chunk_instance_id cannot
+differ: t_data_synthesis_data.synthesis_file_instance_id can be NULL, and SynthesisData.synthesis_file_instance_id cannot
+differ: t_data_synthesis_file_instances.synthesis_instance_id can be NULL, and DataSynthesisFileInstance.synthesis_instance_id cannot
+differ: t_de_eval_file.file_name can be NULL, and EvaluationFile.file_name cannot
+differ: t_operator.is_star can be NULL, and Operator.is_star cannot
+differ: t_operator.name can be NULL, and Operator.name cannot
+differ: t_operator.version can be NULL, and Operator.version cannot
+differ: t_operator_category.name can be NULL, and Category.name cannot
+differ: t_operator_category.parent_id can be NULL, and Category.parent_id cannot
+differ: t_operator_release.release_date can be NULL, and OperatorRelease.release_date cannot
+differ: t_rag_file.status can be NULL, and RagFile.status cannot
+differ: t_st_ratio_relations.ratio_instance_id can be NULL, and RatioRelation.ratio_instance_id cannot
+differ: the table t_dm_dataset_tags has no column for BaseEntity.updated_at
+differ: the table t_dm_dataset_tags has no column for BaseEntity.created_by
+differ: the table t_dm_dataset_tags has no column for BaseEntity.updated_by
+0 match, 0 partly, 24 differ, 0 missing, 244 unnamed, 0 not checked, 1 left out

@@ -233,6 +233,7 @@ impl Crate {
             place: place(path, name.span()),
             definition,
             path: Arc::clone(path),
+            is_only_for_field: false,
         });
     }
 

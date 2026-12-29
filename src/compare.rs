@@ -17,6 +17,13 @@ pub(super) fn plain(name: &str) -> String {
         .collect()
 }
 
+/// Whether the code can mean this table. `auth.users` is not `public.users`.
+pub(super) fn is_table(own: &str, sql: &str) -> bool {
+    let schemas = own.rsplit_once('.').zip(sql.rsplit_once('.'));
+    plain(own) == plain(sql)
+        && schemas.is_none_or(|((one, _), (other, _))| plain(one) == plain(other))
+}
+
 /// The usual Rust name for an SQL type, for messages.
 fn rust_name(name: &str) -> String {
     let last = name.rsplit('.').next().unwrap_or(name);

@@ -1,0 +1,8 @@
+match: procrastinate_job_status and Status
+match: procrastinate_lock_mode and LockMode
+left out: procrastinate_jobs: a rule over status, abort_requested (code/procrastinate/sql/schema.sql:85)
+left out: procrastinate_events.id: no single type bigserial is in these files (code/procrastinate/sql/schema.sql:98)
+left out: procrastinate_jobs.id: no single type bigserial is in these files (code/procrastinate/sql/schema.sql:72)
+left out: procrastinate_periodic_defers.id: no single type bigserial is in these files (code/procrastinate/sql/schema.sql:89)
+missing: the SQL type procrastinate_job_event_type has no Python type
+2 match, 0 partly, 0 differ, 1 missing, 6 unnamed, 0 not checked, 4 left out, 0 known, 0 outdated

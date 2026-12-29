@@ -20,6 +20,7 @@ pub enum Language {
     TypeScript,
     Java,
     Kotlin,
+    Python,
 }
 
 impl Language {
@@ -30,6 +31,7 @@ impl Language {
             Self::TypeScript => "TypeScript",
             Self::Java => "Java",
             Self::Kotlin => "Kotlin",
+            Self::Python => "Python",
         }
     }
 
@@ -40,6 +42,7 @@ impl Language {
             Self::TypeScript => &["ts", "tsx", "mts", "cts", "prisma"],
             // Many projects have both.
             Self::Java | Self::Kotlin => &["java", "kt"],
+            Self::Python => &["py"],
         }
     }
 
@@ -73,6 +76,20 @@ impl Language {
                 folders.contains(&&*name)
                     || name == "target"
                     || ends.iter().any(|end| name.ends_with(end))
+            }
+            Self::Python => {
+                // Alembic has migrations, which are for the tables of their time.
+                let others = [
+                    "test",
+                    "tests",
+                    "conftest.py",
+                    "venv",
+                    ".venv",
+                    "site-packages",
+                    "node_modules",
+                    "alembic",
+                ];
+                others.contains(&&*name) || name.starts_with("test_") || name.ends_with("_test.py")
             }
         }
     }
@@ -175,6 +192,33 @@ impl<'a> File<'a> {
     }
 }
 
+/// The text of a file.
+pub fn read(path: &Path) -> std::io::Result<String> {
+    decoded(path, std::fs::read(path)?).map_err(std::io::Error::other)
+}
+
+/// Python files say at their start if they are not in UTF-8. Of the others, only Latin-1 is known.
+pub fn decoded(path: &Path, bytes: Vec<u8>) -> Result<String, std::string::FromUtf8Error> {
+    let is_python = path.extension().is_some_and(|ending| ending == "py");
+    match String::from_utf8(bytes) {
+        Err(err) if is_python => {
+            let text = String::from_utf8_lossy(err.as_bytes());
+            let mut start = text.lines().take(2).map(str::to_lowercase);
+            let is_latin = start.any(|line| {
+                let name = line.split_once("coding").map_or("", |(_, name)| name);
+                let name = name.trim_start_matches([':', '=', ' ']).replace('_', "-");
+                let name = name.split([' ', ';']).next().unwrap_or_default();
+                ["latin-1", "latin1", "iso-8859-1", "iso8859-1"].contains(&name)
+            });
+            Ok(match is_latin {
+                true => err.as_bytes().iter().copied().map(char::from).collect(),
+                false => text.into_owned(),
+            })
+        }
+        text => text,
+    }
+}
+
 pub fn children(node: Node<'_>) -> Vec<Node<'_>> {
     node.named_children(&mut node.walk())
         .filter(|child| !child.kind().ends_with("comment"))
@@ -213,4 +257,26 @@ pub fn unescaped(text: &str) -> Option<String> {
         });
     }
     Some(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A guess would give texts that nobody wrote.
+    #[test]
+    fn python_says_its_encoding() -> anyhow::Result<()> {
+        let read = |name: &str, start: &str| {
+            let bytes = [start.as_bytes(), b"KIND = '\xe9'"].concat();
+            decoded(Path::new(name), bytes)
+        };
+        let latin = read("a.py", "#!/bin/python\n# -*- coding: latin-1 -*-\n")?;
+        assert!(latin.ends_with("KIND = 'é'"), "{latin}");
+        for start in ["# coding=cp1251\n", ""] {
+            let other = read("a.py", start)?;
+            assert!(other.ends_with("KIND = '\u{fffd}'"), "{other}");
+        }
+        assert!(read("a.go", "").is_err());
+        Ok(())
+    }
 }

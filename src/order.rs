@@ -8,6 +8,7 @@ use std::process::{Command, Stdio};
 
 use anyhow::Context as _;
 
+use crate::code::decoded;
 use crate::compare::plain;
 use crate::known::KnownLine;
 use crate::load::Loaded;
@@ -222,7 +223,9 @@ pub fn old_files(
                 .parse::<usize>();
             let size = size.with_context(|| format!("git gave {about}"))?;
             let text = after.get(1..=size).context("git gave less than the file")?;
-            found.insert(path, String::from_utf8_lossy(text).into_owned());
+            let text = decoded(&path, text.to_vec())
+                .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned());
+            found.insert(path, text);
             rest = after.get(size + 2..).unwrap_or_default();
         }
     }

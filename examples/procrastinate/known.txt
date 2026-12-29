@@ -1,0 +1,2 @@
+procrastinate_job_status = Status
+procrastinate_lock_mode = LockMode

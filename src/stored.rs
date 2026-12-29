@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use crate::Values;
 use crate::code::Language;
-use crate::compare::{label, plain};
+use crate::compare::{is_table, label, plain};
 use crate::report::{Finding, Kind, Place};
 use crate::rust::{Crate, Field, Held};
 use crate::sql::database::Database;
@@ -140,6 +140,7 @@ fn null(
         Language::Go => "this is no pointer and no `sql.Null`",
         Language::TypeScript => "this is never null",
         Language::Java | Language::Kotlin => "this is a primitive type",
+        Language::Python => "the code says that this is never `None`",
     };
     let title = format!("{name} can be NULL, and {} cannot", field.name);
     Some(finding(title, item, "has no `NOT NULL`", field, code))
@@ -157,7 +158,7 @@ fn size(
     let sql = Basic::of(&values);
     // Go and JDBC turn most values into each other. SQLite has no sizes, and keeps any value in any
     // column.
-    let is_strict = matches!(language, Language::Rust | Language::TypeScript)
+    let is_strict = !matches!(language, Language::Go | Language::Java | Language::Kotlin)
         && schema.database != Database::Sqlite;
     match (&sql, basic) {
         (Basic::Whole(all), Basic::Whole(fits)) if schema.database != Database::Sqlite => {
@@ -290,7 +291,7 @@ pub fn gone(schema: &Schema, source: &Crate) -> Vec<(String, Finding)> {
         let tables: Vec<_> = schema
             .tables
             .iter()
-            .filter(|(name, _)| plain(name) == plain(&table))
+            .filter(|(name, _)| is_table(&table, name))
             .collect();
         let [(name, has_all)] = tables[..] else {
             continue;

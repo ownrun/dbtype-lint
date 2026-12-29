@@ -10,6 +10,8 @@ use tree_sitter::Node;
 
 use crate::code::{File, Language, children, unescaped};
 use crate::java;
+use crate::python;
+use crate::queries::VERBS;
 use crate::report::Place;
 use crate::sql::place;
 
@@ -94,6 +96,7 @@ pub(super) fn texts(language: Language, file: File<'_>) -> Vec<Text> {
             let grammar = match language {
                 Language::Java | Language::Kotlin => java::grammar(file.path),
                 Language::Go => tree_sitter_go::LANGUAGE.into(),
+                Language::Python => tree_sitter_python::LANGUAGE.into(),
                 _ => file.typescript(),
             };
             if let Some(tree) = file.parse(&grammar) {
@@ -210,6 +213,8 @@ fn is_part(node: Node<'_>) -> bool {
             "binary_expression",
             "additive_expression",
             "parenthesized_expression",
+            // Python
+            "binary_operator",
         ];
         kinds.contains(&parent.kind())
     })
@@ -227,6 +232,10 @@ fn called<'a>(file: File<'a>, node: Node<'_>) -> Option<&'a str> {
     let before = file
         .text
         .get(list.parent()?.start_byte()..list.start_byte())?;
+    // `execute(text("..."))` of SQLAlchemy.
+    if list.parent()?.kind() == "call" && before.rsplit('.').next() == Some("text") {
+        return called(file, list.parent()?);
+    }
     // `queryForObject<User>` in TypeScript.
     let name = before.split('<').next().unwrap_or(before).trim_end();
     name.rsplit(['.', ' ']).next()
@@ -248,6 +257,7 @@ fn is_run(file: File<'_>, node: Node<'_>) -> bool {
         let name = match kind {
             "expression_list" | "annotation_argument_list" | "element_value_pair" => None,
             "short_var_declaration" => left,
+            "assignment" if is_python(file) => left,
             "const_spec" | "var_spec" | "variable_declarator" => name,
             _ => return false,
         };
@@ -293,8 +303,8 @@ fn literals<'tree>(node: Node<'tree>) -> Option<Vec<Node<'tree>>> {
     ];
     match node.kind() {
         kind if TEXTS.contains(&kind) => return Some(vec![node]),
-        "parenthesized_expression" => {}
-        "binary_expression" | "additive_expression" => {
+        "parenthesized_expression" | "concatenated_string" => {}
+        "binary_expression" | "additive_expression" | "binary_operator" => {
             let is_sum = node.children(&mut node.walk()).any(|one| one.kind() == "+");
             if !is_sum {
                 return None;
@@ -311,6 +321,9 @@ fn said(file: File<'_>, node: Node<'_>) -> Option<(String, Place, bool)> {
     // shortcut: a text of Kotlin with `$id` is skipped. Read it when a project has many.
     if java::has_variable(file, node) {
         return None;
+    }
+    if is_python(file) {
+        return said_in_python(file, node);
     }
     let raw = file.text(node);
     let quotes = if raw.starts_with("\"\"\"") { 3 } else { 1 };
@@ -330,6 +343,40 @@ fn said(file: File<'_>, node: Node<'_>) -> Option<(String, Place, bool)> {
     let is_exact = is_raw || !inner.contains('\\');
     let sql = if is_raw { inner } else { unescaped(&inner)? };
     Some((sql, start, is_exact))
+}
+
+fn is_python(file: File<'_>) -> bool {
+    file.path.extension().is_some_and(|ending| ending == "py")
+}
+
+/// `f"... {name}"` has `{    }` in place of the name.
+fn said_in_python(file: File<'_>, node: Node<'_>) -> Option<(String, Place, bool)> {
+    let (prefix, inner, quotes) = python::tree::literal(file, node)?;
+    let mut inner = inner.to_owned();
+    for one in children(node).into_iter().rev() {
+        if one.kind() == "interpolation" {
+            let from = one.start_byte() - node.start_byte() - quotes;
+            let to = one.end_byte() - node.start_byte() - quotes;
+            let hidden = inner.get(from + 1..to.checked_sub(1)?)?;
+            let blank = hidden.chars().map(|c| if c == '\n' { c } else { ' ' });
+            let blank = format!("{{{}}}", blank.collect::<String>());
+            inner.replace_range(from..to, &blank);
+        }
+    }
+    let mut start = file.place(node);
+    start.column += quotes;
+    let is_raw = prefix.contains('r');
+    // `"""\` hides the end of the first line. With it, the other lines are where they are in the file.
+    if !is_raw && inner.starts_with("\\\n") {
+        inner.remove(0);
+    }
+    let is_exact = is_raw || !inner.contains('\\');
+    let sql = match is_raw {
+        true => inner,
+        false => python::tree::unescaped(&inner)?,
+    };
+    let is_text = !prefix.contains('b') && python::tree::is_known(&sql);
+    is_text.then_some((sql, start, is_exact))
 }
 
 fn joined(file: File<'_>, all: &[Node<'_>]) -> Option<(String, Vec<Piece>)> {
@@ -359,15 +406,27 @@ fn tree_texts(file: File<'_>, node: Node<'_>, found: &mut Vec<Text>) {
         if is_jpql(file, node) {
             continue;
         }
+        // The text that says what a function does.
+        let is_alone = node
+            .parent()
+            .is_some_and(|one| one.kind() == "expression_statement");
+        if is_alone && is_python(file) && node.kind() == "string" {
+            continue;
+        }
         let Some(all) = literals(node) else {
             open.extend(children(node));
             continue;
         };
-        found.extend(joined(file, &all).map(|(sql, pieces)| Text {
-            sql,
-            pieces,
-            is_run: is_run(file, node),
-            is_part: is_part(node),
+        found.extend(joined(file, &all).map(|(sql, pieces)| {
+            let first = sql.split_whitespace().next().unwrap_or_default();
+            // Asked for each text, and slow in a file with thousands of constants.
+            let is_sql = VERBS.contains(&first.to_lowercase().as_str());
+            Text {
+                sql,
+                pieces,
+                is_run: is_sql && is_run(file, node),
+                is_part: is_part(node),
+            }
         }));
     }
 }

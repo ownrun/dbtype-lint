@@ -10,7 +10,7 @@ use crate::code::Language;
 use crate::sql::database::Database;
 use crate::sql::migrations;
 use crate::typescript::prisma::{Prisma, is_prisma};
-use crate::{go, java, order, rust, sql, typescript};
+use crate::{go, java, order, python, rust, sql, typescript};
 
 /// A file and its text.
 pub(super) type Loaded = (Arc<Path>, String);
@@ -86,6 +86,7 @@ pub(super) fn read(
         Language::Go => |path| Language::Go.skips(path),
         Language::TypeScript => |path| Language::TypeScript.skips(path),
         Language::Java | Language::Kotlin => |path| Language::Java.skips(path),
+        Language::Python => |path| Language::Python.skips(path),
     };
     let mut all = Vec::new();
     for path in code {
@@ -93,6 +94,14 @@ pub(super) fn read(
         let is_crate = language == Language::Rust && source.is_dir();
         let path = if is_crate { &source } else { path };
         all.extend(load(path, language.extensions(), skips)?);
+    }
+    if language == Language::Python {
+        // Alembic has migrations in any folder. Their tables are those of their time.
+        let is_revision = |text: &str| {
+            let has = |start: &str| text.lines().any(|line| line.starts_with(start));
+            has("down_revision") && has("revision")
+        };
+        all.retain(|(_, text)| !is_revision(text));
     }
     schema.dropped.retain_named(&all);
     if !schema.dropped.tables.is_empty() {
@@ -196,6 +205,11 @@ pub(super) fn read_code(language: Language, files: &[(Arc<Path>, String)]) -> ru
             let mut java = java::Java::default();
             files.for_each(|(path, text)| java.read(path, text));
             (source.types, source.findings) = java.finish();
+        }
+        Language::Python => {
+            let mut python = python::Python::default();
+            files.for_each(|(path, text)| python.read(path, text));
+            (source.types, source.findings) = python.finish();
         }
     }
     source

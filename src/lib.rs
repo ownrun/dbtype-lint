@@ -9,6 +9,7 @@ mod java;
 mod known;
 mod load;
 mod order;
+pub mod python;
 pub mod queries;
 pub mod report;
 pub mod rust;
@@ -77,8 +78,8 @@ pub fn check(
         files(path, extensions, skips)?
             .into_iter()
             .map(|path| {
-                let text = std::fs::read_to_string(&path)
-                    .with_context(|| format!("reading {}", path.display()))?;
+                let text =
+                    code::read(&path).with_context(|| format!("reading {}", path.display()))?;
                 sources.insert(path.clone(), text.clone());
                 Ok((Arc::from(path), text))
             })

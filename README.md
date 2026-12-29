@@ -2,7 +2,7 @@
 
 **Check that your database and your code accept the same values.** It reads the SQL of PostgreSQL,
 MySQL, SQLite, MariaDB and CockroachDB, and types in Rust, Go,
-TypeScript, Java and Kotlin.
+TypeScript, Java, Kotlin and Python.
 
 A server often checks a value in its code, and the database checks it again. When the two rules
 differ, the database refuses values that the code accepted, or allows values that it never would.
@@ -61,7 +61,7 @@ dbtype-lint --migrations migrations --rust shop
 For another database, add `--database mysql`, `sqlite`, `mariadb` or `cockroach`. More is in
 [Databases](#databases).
 
-For another language, write `--go`, `--typescript`, `--java` or `--kotlin` instead of `--rust`, such as
+For another language, write `--go`, `--typescript`, `--java`, `--kotlin` or `--python` instead of `--rust`, such as
 `--go store`. More is in [Other languages](#other-languages).
 
 Before a release, add `--since origin/main` to see [what has to come first](#the-order-of-a-change), the
@@ -82,7 +82,8 @@ After `actions/checkout`, on a runner with Linux or macOS, for x86-64 or ARM64. 
 
 For a folder with migrations, write `migrations: migrations` instead of `sql`. Each one takes several
 paths, with spaces between them. For another database, add `database: mysql`.
-For another language, write `go: store`, `typescript: src`, `java: src` or `kotlin: src` instead of `rust`.
+For another language, write `go: store`, `typescript: src`, `java: src`, `kotlin: src` or `python: src` instead of
+`rust`.
 
 The action downloads the binary of its release, also if you pin the commit of that release. For other source, such
 as that of `main`, it builds the linter, which needs Rust.
@@ -257,11 +258,12 @@ These checks need no rule in the database and no type with a name. They are abou
 
 - **NULL** is only checked where reading it fails or breaks the type: structs with `FromRow`, `Queryable`
   or `DeriveEntityModel`, Go fields with a `db` tag, TypeScript types, and
-  primitive fields of JPA entities, such as `int` in Java and `Int` in Kotlin. A column with a default does
+  primitive fields of JPA entities, such as `int` in Java and `Int` in Kotlin, and columns of
+  SQLAlchemy with `nullable=False` or a type such as `Mapped[str]`. A column with a default does
   not count, and neither does one that the code reads with `COALESCE` or `IFNULL`, or that the database
   computes.
 - **A missing column** is only reported if the code names the table, as Diesel, SeaORM, GORM, Bun, Drizzle,
-  Prisma, TypeORM, JPA and Exposed do, and if every migration of the table could be followed. With GORM, Bun
+  Prisma, TypeORM, JPA, Exposed and SQLAlchemy do, and if every migration of the table could be followed. With GORM, Bun
   and TypeORM, fields of embedded structs and base classes count too.
 - **Values in SQL** are looked for in the texts of the code, in partial indexes, and in rules over several
   columns. `"SELECT id " + "FROM orders"` is read as one text, and `?`, `{}`, `%s` and `${id}` as a value
@@ -440,6 +442,24 @@ Both are read with `--java` and with `--kotlin`. The option only decides the nam
   it, with the names from `@AttributeOverride`. With annotations on the methods, the methods are read.
 - **Not read:** Room, because Android keeps those tables in the app.
 
+**Python**
+
+- **Values:** the classes of `enum`, such as `class Status(str, Enum)`, also with `auto()` in a `StrEnum`, and
+  `Literal["new", "paid"]` with a name or in the field.
+- **SQLAlchemy:** the fields of a class with `__tablename__`, by `Mapped[...]`, `mapped_column` or `Column`, and
+  `Table("orders", metadata, ...)`. Columns of mixins and of bases with `__abstract__` count too. A class without a
+  `__tablename__` of its own adds its columns to the table of its base. `db.Model` of Flask-SQLAlchemy works too.
+- **Names or values:** for `Enum(Status)` and `Mapped[Status]`, SQLAlchemy stores the *names*, such as `NEW`, and not
+  the values, such as `new`, unless `values_callable` says so. The messages say `Status by name` or
+  `Status by value`. If a type of your own or a `type_annotation_map` writes the enum, the linter takes the way that
+  shares a value with the SQL.
+- **Schemas:** with `{"schema": "auth"}` in `__table_args__`, or `schema="auth"`, a model of `auth.users` is not
+  compared with `public.users`.
+- **SQL in code:** also `text("...")`, `%s`, `%(id)s` and `:id`. SQL with the placeholders of
+  another database is skipped, such as `?` for PostgreSQL and `%s` for SQLite.
+- **Not read:** Alembic and Django migrations. Give the linter the output of `pg_dump --schema-only`. Also not read are
+  the models of Django and SQLModel, the checks of Pydantic, and the length in `String(20)`.
+
 `len(s)` in Go counts bytes, and lengths in TypeScript, Java and Kotlin count an emoji twice. SQL counts
 characters. Such a check is `partly` read, unless the texts can only be ASCII.
 
@@ -474,7 +494,7 @@ a `CHECK` on the column and a Rust type in the field. In other projects:
 
 - **Plain `text` columns:** each one is reported as `unnamed`, so expect a long list at first. `--known`
   accepts the old ones.
-- **Migrations in Rust code,** such as those of SeaORM: the linter reads only SQL files. Give it the
+- **Migrations in code,** such as those of SeaORM or Alembic: the linter reads only SQL files. Give it the
   output of `pg_dump --schema-only`.
 - **Different names:** `listing_type_enum` and `ListingType` are not seen as a pair until a line
   [names the type](#name-the-type-of-a-column).

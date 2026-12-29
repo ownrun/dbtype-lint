@@ -1,0 +1,19 @@
+match: mood and Mood
+match: birds.wings and Mood by value
+match: named.state and Mood by name
+match: order_item.state and Mood by name
+match: pets.given and given
+match: pets.hidden and Mood by value
+match: pets.listed and listed
+match: pets.mixed and Mood by value
+match: pets.own and Mood by name or value
+match: pets.plain and Mood by name
+match: pets.shared and Mood by value
+match: pets.told and Mood by name
+differ: pets.created_at can be NULL, and Created.created_at cannot
+differ: the table pets has no column for Dog.gone
+differ: the table named has no column for Named.missing
+unnamed: pets.bark needs a type of its own
+unnamed: pets.species needs a type of its own
+unnamed: unknowns.state needs a type of its own
+not checked: cannot compare pets.unclear: the type of its field is unclear

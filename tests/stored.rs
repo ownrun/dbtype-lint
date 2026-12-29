@@ -22,7 +22,7 @@ fn found(text: &str) -> Vec<&str> {
 
 #[test]
 fn every_column_is_compared_with_its_field() -> anyhow::Result<()> {
-    for language in ["rust", "go", "typescript", "java", "kotlin"] {
+    for language in ["rust", "go", "typescript", "java", "kotlin", "python"] {
         let code = format!("--{language}");
         let (text, _) = lint(
             Path::new(FIXTURES),
@@ -47,6 +47,17 @@ fn a_known_column_is_left_alone() -> anyhow::Result<()> {
     let known = ["orders.status", "orders.note", "outdated"];
     let is_silent = |line: &&str| known.iter().all(|name| !line.contains(name));
     assert!(found.iter().all(is_silent), "{text}");
+    Ok(())
+}
+
+#[test]
+fn python_code_for_another_database_is_skipped() -> anyhow::Result<()> {
+    let arguments = "--database sqlite --sql lite.sql --python lite";
+    let arguments: Vec<_> = arguments.split(' ').collect();
+    let (text, _) = lint(Path::new(FIXTURES), &arguments)?;
+    assert!(found(&text).is_empty(), "{text}");
+    let expected = "SQL in the code: 1 checked, 2 skipped, 2 for another database";
+    assert!(text.contains(expected), "{text}");
     Ok(())
 }
 
