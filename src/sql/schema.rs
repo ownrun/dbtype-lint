@@ -17,6 +17,7 @@ use crate::report::{Finding, Kind, Place, Unreadable};
 use crate::sql::database::{Database, is_computed, table_collation};
 use crate::sql::dropped::Dropped;
 use crate::sql::item::located;
+use crate::sql::migrations::last;
 use crate::sql::unique::Uniques;
 use crate::sql::{File, Item, MODIFIERS, ValueType, key, triggered, values_in};
 
@@ -175,16 +176,19 @@ impl Schema {
     /// later is not followed, but the first one says nothing anymore. A rule still counts.
     pub fn doubt_retyped(&mut self) {
         for (table, column, data_type, place) in std::mem::take(&mut self.retyped) {
-            let table = key(&table);
-            let plain = table.strip_prefix("public.").unwrap_or(&table);
+            let (table, column) = (key(&table), column.value.to_lowercase());
             let new = self.database.value_type(&data_type);
-            for table in [plain.to_owned(), format!("public.{plain}")] {
-                let item = self.items.get_mut(&column_key(&table, &column));
-                let Some(item) = item.filter(|item| !item.is_type && !item.has_rule()) else {
-                    continue;
-                };
-                let is_plain = matches!(item.data_type, ValueType::Known(_));
-                if is_plain && (&item.data_type, item.is_array) != (&new.0, new.1) {
+            let plain = |name: &str| name.strip_prefix("public.").unwrap_or(name).to_owned();
+            // `users` can be a table of any schema.
+            let is_same = |own: &str| plain(own) == plain(&table) || last(own) == table;
+            for (name, item) in &mut self.items {
+                let is_own = name
+                    .rsplit_once('.')
+                    .is_some_and(|(own, name)| name == column && is_same(own));
+                let is_plain = !item.is_type
+                    && !item.has_rule()
+                    && matches!(item.data_type, ValueType::Known(_));
+                if is_own && is_plain && (&item.data_type, item.is_array) != (&new.0, new.1) {
                     let what = "a later statement gives this column another type".to_owned();
                     let place = place.clone();
                     item.doubt = Some(Unreadable { what, place });

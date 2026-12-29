@@ -220,7 +220,12 @@ impl Naming {
                 _ => None,
             };
             let style = restyled.as_deref().unwrap_or(style);
-            own.or_else(|| styled(&variant.ident.to_string(), style))
+            let name = variant.ident.to_string();
+            // SeaORM makes `Admin` of `admin` in this style, and `serde` does not.
+            let is_odd = self.library == "sea_orm"
+                && style == "PascalCase"
+                && !name.starts_with(|c: char| c.is_ascii_uppercase());
+            own.or_else(|| styled(&name, style).filter(|_| !is_odd))
                 .ok_or_else(|| {
                     let what = "cannot tell the text of this variant, name it with rename";
                     (variant.span(), what.to_owned())
@@ -325,7 +330,7 @@ fn styled(name: &str, style: &str) -> Option<String> {
         "lowercase" => Some(name.to_lowercase()),
         "UPPERCASE" => Some(name.to_uppercase()),
         "verbatim" | "verbatimcase" => Some(name.to_owned()),
-        "PascalCase" if is_clear && capitals.first() == Some(&true) => Some(name.to_owned()),
+        "PascalCase" if is_clear => Some(name.to_owned()),
         "camelCase" if is_clear => Some(
             name.chars()
                 .take(1)

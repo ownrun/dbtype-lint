@@ -84,6 +84,17 @@ pub fn check(
             })
             .collect()
     })?;
+    // Nothing in a file that takes a migration back is checked, so its comments hide nothing.
+    let is_down = |path: &Path| {
+        migrations.iter().any(|folder| path.starts_with(folder))
+            && sql::migrations::is_down(path, |other| sources.contains_key(other))
+    };
+    let undone: Vec<_> = sources
+        .keys()
+        .filter(|path| is_down(path))
+        .cloned()
+        .collect();
+    sources.retain(|path, _| !undone.contains(path));
     let order::Version {
         schema,
         source,
@@ -191,9 +202,7 @@ fn in_sql(
     let mut found = Vec::new();
     let mut in_schema = queries::in_schema(schema);
     for (path, text) in sources {
-        // Nothing in a file that takes a migration back is checked, so its comments hide nothing.
-        let is_down = sql::migrations::is_down(path, |other| sources.contains_key(other));
-        if is_down || code.iter().any(|(one, _)| **one == **path) {
+        if code.iter().any(|(one, _)| **one == **path) {
             continue;
         }
         let ignores = Ignores::new(&Arc::from(path.as_path()), text);

@@ -598,6 +598,7 @@ fn titles(arguments: &[&str]) -> anyhow::Result<Vec<String>> {
         "not checked: ",
         "left out: ",
         "unnamed: ",
+        "missing: ",
         "outdated: ",
     ];
     let is_title = |line: &&str| kinds.iter().any(|kind| line.starts_with(kind));
@@ -612,6 +613,10 @@ fn a_file_is_only_undone_if_it_is_one_of_a_pair() -> anyhow::Result<()> {
     let found = titles(&["--migrations", "undo/steps", "--rust", "undo/src"])?;
     let expected = ["differ: users.size holds numbers that do not fit into User.size"];
     assert_eq!(found, expected);
+    // Files for `--sql` are all read, so their comments count.
+    let one = "undo/index_down.sql";
+    let found = titles(&["--sql", one, "undo/index_up.sql", "--rust", "undo/src"])?;
+    assert!(found.is_empty(), "{found:?}");
     Ok(())
 }
 

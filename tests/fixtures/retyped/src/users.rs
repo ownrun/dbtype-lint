@@ -28,3 +28,9 @@ pub struct Note {
     pub id: i32,
     pub size: i32,
 }
+
+#[derive(sqlx::FromRow)]
+pub struct Job {
+    pub id: i32,
+    pub size: i32,
+}

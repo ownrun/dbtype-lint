@@ -15,3 +15,4 @@ ALTER TABLE users ALTER COLUMN small TYPE smallint;
 ALTER TABLE users ALTER COLUMN mood TYPE public.mood;
 ALTER TABLE users ALTER COLUMN status TYPE varchar(30);
 CREATE TABLE notes (id integer PRIMARY KEY, size bigint NOT NULL);
+CREATE TABLE app.jobs (id integer PRIMARY KEY, size bigint NOT NULL);
