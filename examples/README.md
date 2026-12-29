@@ -66,8 +66,8 @@ columns, which have no type of their own, are only counted in the last line of a
 | --- | --- | --- | --- | --- | --- |
 | [coder](https://github.com/coder/coder), development environments | Go | PostgreSQL | 106 | 5 | Go still has the deprecated scope `all`, and only SQL has `window` |
 | [hatchet](https://github.com/hatchet-dev/hatchet), a task queue | Go | PostgreSQL | 72 | 0 | Go has no type for 28 SQL types in the folders that are read |
-| [paperclip](https://github.com/paperclipai/paperclip), agents for companies | TypeScript | PostgreSQL | 81 | 0 | 81 lists of values match, and nothing differs |
-| [dependency-track](https://github.com/DependencyTrack/dependency-track), a check of software components | Java | PostgreSQL | 8 | 1 | Only SQL has `UNASSIGNED`, which the severity of a policy cannot be |
+| [paperclip](https://github.com/paperclipai/paperclip), agents for companies | TypeScript | PostgreSQL | 102 | 0 | For 21 columns, only the names lead to the type, such as `issues.visibility` to `IssueVisibility` |
+| [dependency-track](https://github.com/DependencyTrack/dependency-track), a check of software components | Java | PostgreSQL | 9 | 1 | Only SQL has `UNASSIGNED`, which the severity of a policy cannot be |
 | [hiero-mirror-node](https://github.com/hiero-ledger/hiero-mirror-node), an archive of a public ledger | Java | PostgreSQL | 8 | 0 | `known.txt` names four types, such as `token_type = TokenTypeEnum` |
 | [kestra](https://github.com/kestra-io/kestra), a workflow engine | Java | PostgreSQL, MySQL | 2 | 0 | The states match in both. `log_level` is an enum of SLF4J |
 | [memos](https://github.com/usememos/memos), notes | Go | SQLite, MySQL | 6 | 0 |  |

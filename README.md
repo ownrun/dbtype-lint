@@ -170,7 +170,12 @@ The column is `not checked`, with the reason, if it is unclear what to compare:
 - Diesel stores another type (`serialize_as`, `deserialize_as`), or an enum writes its texts with
   code of its own, such as `ToSql`.
 
-If there is no such field, or its type has no rule, such as `String`, the column stays `unnamed`.
+If there is no such field, or its type has no rule, such as `String`, the names of the table and the column
+can still lead to a type: `orders.status` to `OrderStatus`, and `secret_proposals.kind` also to `ProposalKind`.
+It must be the only type with that name. If both accept the same values, that is a `match`. If not, the names
+can be a coincidence, so it is only a [`maybe`](#findings-that-you-do-not-want) with the rule `guessed-type`.
+
+Any other column stays `unnamed`, and the finding says why, for example that only the code has a rule.
 `--known` accepts both `unnamed` and `not checked` columns, but not those that differ.
 
 ### Name the type of a column
@@ -272,21 +277,22 @@ These checks need no rule in the database and no type with a name. They are abou
 
 ### Findings that you do not want
 
-The checks of SQL in the code and of lengths have a rule, which is also printed with each finding. Put it into a
-comment on the line of the finding, above it, or above the start of the SQL. For a length, that is the line with
-the name of the column or of the field:
+The checks of SQL in the code, of lengths and of guessed types have a rule, which is also printed with each
+finding. Put it into a comment on the line of the finding, above it, or above the start of the SQL. For a length
+or a guessed type, that is the line with the name of the column, the field or the type:
 
 ```go
 // dbtype-lint: ignore unknown-column the old database still has it
 db.Query("SELECT total FROM old.orders")
 ```
 
-A comment that hides nothing is `outdated`, so none is left behind, except for `text-length`, which can depend on
-the other code that the linter reads. `--ignore unknown-column` turns a rule
+A comment that hides nothing is `outdated`, so none is left behind, except for `text-length` and `guessed-type`,
+which can depend on the other code that the linter reads. `--ignore unknown-column` turns a rule
 off, and `--ignore unknown-column=src/old` turns it off in one folder or file.
 
 What looks wrong when the linter cannot be sure is a `maybe`: SQL that can be a part of a larger query, or
-that names several unknown columns and so can be for another database, or a [length](#lengths) that is too short.
+that names several unknown columns and so can be for another database, a [length](#lengths) that is too short, or
+a type that [only its name](#columns-match-by-field) leads to.
 The last line only counts them, `--maybe` prints them, and they never make the run fail.
 
 ## The order of a change

@@ -146,6 +146,15 @@ pub struct Field<'a> {
     pub names_table: bool,
 }
 
+/// `user` and `users`, `box` and `boxes`, or `city` and `cities`.
+fn is_same_or_plural(name: &str, table: &str) -> bool {
+    let is_plural = |ending: &str, plural: &str| {
+        let start = name.strip_suffix(ending);
+        start.is_some_and(|start| table.strip_prefix(start) == Some(plural))
+    };
+    name == table || is_plural("", "s") || is_plural("", "es") || is_plural("y", "ies")
+}
+
 impl RustType {
     pub fn new(name: String, place: Place, definition: Definition) -> Self {
         Self {
@@ -196,11 +205,14 @@ impl RustType {
                 .unwrap_or(&name)
                 .to_owned();
         }
-        let is_plural = |ending: &str, plural: &str| {
-            let start = name.strip_suffix(ending);
-            start.is_some_and(|start| table.strip_prefix(start) == Some(plural))
-        };
-        name == table || is_plural("", "s") || is_plural("", "es") || is_plural("y", "ies")
+        is_same_or_plural(&name, &table)
+    }
+
+    /// Whether the name is the one of the table and the column: `OrderStatus` for `orders.status`.
+    pub fn is_named_after_both(&self, table: &str, column: &str) -> bool {
+        let name = plain(&self.name);
+        let start = name.strip_suffix(&plain(column));
+        start.is_some_and(|start| !start.is_empty() && is_same_or_plural(start, &plain(table)))
     }
 
     /// Whether this is a struct for the rows of the table.

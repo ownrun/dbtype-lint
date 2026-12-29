@@ -681,3 +681,84 @@ fn a_large_limit_is_no_problem() -> anyhow::Result<()> {
     assert_eq!(found, expected);
     Ok(())
 }
+
+/// `orders.status` and `OrderStatus`, although the field is a plain text.
+#[test]
+fn names_of_the_table_and_the_column_lead_to_a_type() -> anyhow::Result<()> {
+    let folder = PathBuf::from(FIXTURES).with_file_name("guessed");
+    let starts = |text: &str, kind: &str| -> Vec<String> {
+        let lines = text.lines().filter(|line| line.starts_with(kind));
+        lines.map(str::to_owned).collect()
+    };
+    let cases = [
+        (
+            "rust",
+            // `user_orders.status` is not for `OrderStatus`, and `OrderColor` is there twice.
+            vec![
+                "match: orders.status and OrderStatus",
+                "match: secret_proposals.kind and ProposalKind",
+            ],
+            1,
+        ),
+        ("java", vec!["match: orders.status and Order$Status"], 0),
+        (
+            "typescript",
+            vec!["match: orders.status and OrderStatus"],
+            1,
+        ),
+    ];
+    for (language, matches, maybes) in cases {
+        let code = format!("--{language}");
+        let arguments = [
+            "--verbose",
+            "--maybe",
+            "--sql",
+            "schema.sql",
+            &code,
+            language,
+        ];
+        let (text, _) = lint(&folder, &arguments)?;
+        assert_eq!(starts(&text, "match: "), matches, "{text}");
+        assert_eq!(starts(&text, "maybe: ").len(), maybes, "{text}");
+        assert!(found(&text).is_empty(), "{text}");
+    }
+
+    // A guess that differs changes nothing else, and its rule hides it.
+    let arguments = ["--sql", "schema.sql", "--rust", "rust"];
+    let with = |more: &[&str]| lint(&folder, &[&arguments[..], more].concat());
+    let (text, _) = with(&["--maybe"])?;
+    let differs = ["maybe: orders.size and OrderSize accept different values"];
+    assert_eq!(starts(&text, "maybe: "), differs);
+    assert!(text.contains("unnamed: orders.size "), "{text}");
+    assert!(text.contains("`orders.size = OrderSize`"), "{text}");
+    for ignored in ["guessed-type", "guessed-type=rust"] {
+        let (text, _) = with(&["--ignore", ignored])?;
+        assert!(!text.contains("Maybe wrong"), "{text}");
+    }
+
+    // The lines of a list stay as they are, and a maybe does not fail.
+    let (text, code) = with(&["--known", "known.txt", "--maybe"])?;
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(starts(&text, "maybe: "), differs);
+    assert!(text.contains("8 known, 0 outdated"), "{text}");
+    let (text, code) = with(&["--known", "sure.txt"])?;
+    assert_eq!(code, Some(1), "{text}");
+    assert_eq!(starts(&text, "differ: ").len(), 1, "{text}");
+    Ok(())
+}
+
+#[test]
+fn a_column_without_a_type_says_why() -> anyhow::Result<()> {
+    let folder = PathBuf::from(FIXTURES).with_file_name("guessed");
+    let (text, _) = lint(&folder, &["--sql", "schema.sql", "--rust", "rust"])?;
+    for why in [
+        "has a rule of its own, and Order has no field for it",
+        "has a rule of its own, and nothing in the Rust code was found for its table",
+        "takes any text, and Order.note has no rule either",
+        "Order.phase holds OrderPhase, so only the code has a rule",
+        "Order.size has a type without a rule",
+    ] {
+        assert!(text.contains(why), "{why}\n{text}");
+    }
+    Ok(())
+}

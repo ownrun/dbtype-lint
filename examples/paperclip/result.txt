@@ -79,6 +79,27 @@ match: tool_connections.credential_source and ToolConnectionCredentialSource
 match: tool_connections.ownership and ToolConnectionOwnership
 match: tool_connections.transport and ToolConnectionTransport
 match: user_inbox_agent_policies.mode and userInboxAgentPolicies["mode"]
+match: chat_conversations.state and ChatConversationState
+match: company_secret_proposals.kind and SecretProposalKind
+match: company_secret_proposals.status and SecretProposalStatus
+match: decision_queues.visibility and DecisionQueue["visibility"]
+match: folders.visibility and Folder["visibility"]
+match: issue_access_grants.subject_type and IssueAccessGrantSubjectType
+match: issues.visibility and IssueVisibility
+match: project_context_items.kind and ProjectContextItemKind
+match: projects.visibility and ProjectVisibility
+match: responsibilities.health_override and ResponsibilityHealthOverride
+match: responsibilities.metric_direction and ResponsibilityMetricDirection
+match: responsibilities.source and ResponsibilitySource
+match: responsibilities.status and ResponsibilityStatus
+match: responsibility_areas.source and ResponsibilityAreaSource
+match: responsibility_areas.status and ResponsibilityAreaStatus
+match: responsibility_dashboard_versions.cause and ResponsibilityDashboardVersionCause
+match: responsibility_metrics.direction and ResponsibilityMetricDirection
+match: responsibility_metrics.display and ResponsibilityMetricDisplay
+match: responsibility_status_reports.status and ResponsibilityStatusReportStatus
+match: routine_access_members.subject_type and RoutineAccessMemberSubjectType
+match: routines.visibility and Routine["visibility"]
 left out: ai_subscription_prices: a rule over amount_cents, cadence, status, source (code/packages/db/src/migrations/0322_reflective_kree.sql:23)
 left out: ai_subscriptions: a rule over id, merged_into_id (code/packages/db/src/migrations/0322_reflective_kree.sql:42)
 left out: budget_reservations: a rule over run_id, decision_invocation_id, fast_response_request_id, prompt_injection_invocation_id, responsibility_summary_invocation_id (code/packages/db/src/migrations/0495_tiny_rage.sql:35)
@@ -160,4 +181,4 @@ not checked: cannot compare case_access_sources.source_kind: cannot read its rul
 not checked: cannot compare case_handoffs.actor_type: cannot read its rule
 not checked: cannot compare case_handoffs.state: cannot read its rule
 not checked: cannot compare resource_lifecycle_events.resource_type: cannot read its rule
-81 match, 0 partly, 0 differ, 0 missing, 1772 unnamed, 4 not checked, 77 left out
+102 match, 0 partly, 0 differ, 0 missing, 1751 unnamed, 4 not checked, 77 left out

@@ -107,8 +107,8 @@ impl RustType {
 }
 
 impl Crate {
-    /// The fields that hold a column of a table. If Diesel names the table of some, only those.
-    pub fn fields(&self, table: &str, column: &str) -> Vec<Field<'_>> {
+    /// The structs for the rows of a table.
+    pub fn rows_of(&self, table: &str) -> impl Iterator<Item = &RustType> {
         // Asked for each column of the table, and slow for a large project.
         let mut known = self.rows.borrow_mut();
         let rows = known
@@ -119,8 +119,12 @@ impl Crate {
                 own.map(|(at, _)| at).collect()
             })
             .clone();
-        drop(known);
-        let types = rows.iter().filter_map(|at| self.types.get(*at));
+        rows.into_iter().filter_map(|at| self.types.get(at))
+    }
+
+    /// The fields that hold a column of a table. If Diesel names the table of some, only those.
+    pub fn fields(&self, table: &str, column: &str) -> Vec<Field<'_>> {
+        let types = self.rows_of(table);
         let all: Vec<_> = types.flat_map(|ty| ty.fields(self, column)).collect();
         let has_certain = all.iter().any(|field| field.is_certain);
         all.into_iter()
@@ -262,6 +266,30 @@ impl Crate {
             Ok(Some(_)) => Held::Plain,
             _ => unknown,
         }
+    }
+
+    /// The type with the name of the table and the column, if there is only one: `OrderStatus` for
+    /// `orders.status`. The first words of the table can be missing, as in `ProposalStatus` for
+    /// `secret_proposals.status`, unless that is the name of a table of its own.
+    pub fn named_after(&self, tables: &[&str], table: &str, column: &str) -> Option<&RustType> {
+        let last = table.rsplit('.').next().unwrap_or(table);
+        let starts = last
+            .match_indices('_')
+            .filter_map(|(at, _)| last.get(at + 1..));
+        let is_free = |name: &&str| tables.iter().all(|other| plain(other) != plain(name));
+        std::iter::once(last)
+            .chain(starts.filter(is_free))
+            .map(|name| {
+                let types = self.types.iter().filter(|ty| !ty.is_row());
+                types
+                    .filter(|ty| ty.is_named_after_both(name, column))
+                    .collect::<Vec<_>>()
+            })
+            .find(|found| !found.is_empty())
+            .and_then(|found| match found[..] {
+                [only] if matches!(self.stored(only), Held::Type(_)) => Some(only),
+                _ => None,
+            })
     }
 
     /// The type of this name, if there is only one and it can be compared. If not, why.

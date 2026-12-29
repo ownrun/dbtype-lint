@@ -1,0 +1,8 @@
+orders.status
+orders.size = OrderSize
+orders.color
+orders.unit
+orders.phase
+orders.note
+user_orders.status
+secret_proposals.kind
