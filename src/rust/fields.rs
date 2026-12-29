@@ -1,0 +1,308 @@
+//! The fields of structs that hold the columns of a table.
+
+use std::path::Path;
+
+use quote::ToTokens;
+use syn::{ItemEnum, ItemStruct, Type};
+
+use super::accepted::integer;
+use super::attributes::{NAMED, READ, column_name, found, is_computed, is_converted, metas};
+use super::model::{Column, Definition, Field, Held, Holds, RustType};
+use super::source::Crate;
+use super::syntax::{flat, place, without_option};
+use crate::code::Language;
+use crate::plain;
+use crate::stored::{Basic, Native};
+use crate::typescript::prisma::{PRISMA, is_prisma};
+
+impl RustType {
+    /// The fields that hold the column of its table. Several only if the code is wrong.
+    fn fields<'a>(&'a self, source: &'a Crate, column: &str) -> Vec<Field<'a>> {
+        let item = match &self.definition {
+            Definition::Struct(item) => item,
+            Definition::Row {
+                table: own,
+                columns,
+            } => {
+                let is_meant = |one: &&Column| match one.is_explicit {
+                    true => one.name.to_lowercase() == column,
+                    false => plain(&one.name) == plain(column),
+                };
+                let found = columns.iter().filter(is_meant);
+                return found
+                    .map(|one| Field {
+                        name: one.field.clone(),
+                        place: one.place.clone(),
+                        held: source.held_in(&one.holds, self),
+                        is_certain: own.is_some() || one.is_explicit,
+                        names_table: own.is_some(),
+                        column: one.name.clone(),
+                        native: match own.is_some() || one.is_explicit {
+                            true => one.native.clone(),
+                            false => Native::default(),
+                        },
+                    })
+                    .collect();
+            }
+            _ => return Vec::new(),
+        };
+        let mut fields = self.struct_fields(source, item, self.table().is_some());
+        fields.retain(|field| field.column.to_lowercase() == column);
+        fields
+    }
+
+    fn struct_fields<'a>(
+        &self,
+        source: &'a Crate,
+        item: &ItemStruct,
+        is_certain: bool,
+    ) -> Vec<Field<'a>> {
+        // Others can be only written, or filled by hand.
+        let derives = metas(&item.attrs).into_iter();
+        let derives: Vec<_> = derives
+            .filter(|meta| meta.path().is_ident("derive"))
+            .flat_map(|meta| flat(meta.to_token_stream()))
+            .collect();
+        let has = |names: &[&str]| derives.iter().any(|one| names.contains(&one.as_str()));
+        let (is_read, is_named) = (has(READ), has(NAMED));
+        let checked = |field: &str| {
+            let name = format!("{}.{field}", self.name);
+            let mut all = source.types.iter();
+            all.find(|ty| {
+                matches!(ty.definition, Definition::Checked(..))
+                    && ty.name == name
+                    && ty.path == self.path
+            })
+        };
+        let named = item.fields.iter().filter_map(|field| {
+            let ident = field.ident.as_ref()?;
+            let (name, is_unread) = column_name(&field.attrs, ident)?;
+            Some(Field {
+                native: Native {
+                    is_column: is_named && !is_computed(&field.attrs),
+                    ..match is_read && !is_unread && !is_converted(&field.attrs) {
+                        true => source.native(&field.ty),
+                        false => Native::default(),
+                    }
+                },
+                column: name,
+                name: format!("{}.{}", self.name, ident),
+                place: place(&self.path, ident.span()),
+                held: if is_unread {
+                    Held::Unclear("the database gets another type than the one of this field")
+                } else {
+                    let is_checked = !found(&field.attrs, ("validate", "")).is_empty();
+                    let rule = || checked(&ident.to_string()).map(Held::Type);
+                    match source.held_by(&field.ty, self) {
+                        Held::Plain if is_checked => rule().unwrap_or(Held::Plain),
+                        held => held,
+                    }
+                },
+                is_certain,
+                names_table: false,
+            })
+        });
+        named.collect()
+    }
+}
+
+impl Crate {
+    /// The fields that hold a column of a table. If Diesel names the table of some, only those.
+    pub fn fields(&self, table: &str, column: &str) -> Vec<Field<'_>> {
+        // Asked for each column of the table, and slow for a large project.
+        let mut known = self.rows.borrow_mut();
+        let rows = known
+            .entry((table.to_owned(), self.types.len()))
+            .or_insert_with(|| {
+                let all = self.types.iter().enumerate();
+                let own = all.filter(|(_, ty)| ty.is_row_of(table));
+                own.map(|(at, _)| at).collect()
+            })
+            .clone();
+        drop(known);
+        let types = rows.iter().filter_map(|at| self.types.get(*at));
+        let all: Vec<_> = types.flat_map(|ty| ty.fields(self, column)).collect();
+        let has_certain = all.iter().any(|field| field.is_certain);
+        all.into_iter()
+            .filter(|field| field.is_certain || !has_certain)
+            .collect()
+    }
+
+    /// The fields that the code calls columns, with the table that it names.
+    pub fn columns(&self) -> Vec<(String, Field<'_>)> {
+        let of = |ty: &RustType| match &ty.definition {
+            Definition::Row {
+                table: Some(table),
+                columns,
+            } => {
+                let columns = columns.iter().filter(|one| one.native.is_column);
+                let fields = columns.map(|one| Field {
+                    name: one.field.clone(),
+                    place: one.place.clone(),
+                    held: Held::Plain,
+                    column: one.name.clone(),
+                    native: one.native.clone(),
+                    is_certain: true,
+                    names_table: true,
+                });
+                fields.map(|field| (table.clone(), field)).collect()
+            }
+            Definition::Struct(item) => match ty.table() {
+                Some(table) => {
+                    let fields = ty.struct_fields(self, item, true).into_iter();
+                    let fields = fields.filter(|field| field.native.is_column);
+                    fields.map(|field| (table.clone(), field)).collect()
+                }
+                None => Vec::new(),
+            },
+            _ => Vec::new(),
+        };
+        self.types.iter().flat_map(of).collect()
+    }
+
+    /// What a field holds that a query fills.
+    fn native(&self, ty: &Type) -> Native {
+        let inner = without_option(ty);
+        let is_option = !std::ptr::eq(inner, ty) && !matches!(ty, Type::Reference(_));
+        let name = inner.to_token_stream().to_string().replace(' ', "");
+        let last = name.rsplit("::").next().unwrap_or(&name);
+        let basic = match last {
+            "String" => Some(Basic::Text),
+            "bool" => Some(Basic::Bool),
+            "Vec<u8>" => Some(Basic::Bytes),
+            _ => integer(last).map(Basic::Whole),
+        };
+        // An alias can be an `Option` too.
+        let known = [
+            "Uuid",
+            "DateTime<Utc>",
+            "NaiveDateTime",
+            "NaiveDate",
+            "OffsetDateTime",
+        ];
+        let is_known = basic.is_some()
+            || known.contains(&last)
+            || self.types.iter().any(|one| one.name == last);
+        Native {
+            takes_null: match is_option {
+                true => Some(true),
+                false => is_known.then_some(false),
+            },
+            basic,
+            is_column: true,
+        }
+    }
+
+    /// The type of a field in another language.
+    fn held_in<'a>(&'a self, holds: &Holds, owner: &RustType) -> Held<'a> {
+        let (name, package) = match holds {
+            Holds::Named { name, package } => (name.as_str(), package.as_deref()),
+            Holds::Plain | Holds::Basic(_) => return Held::Plain,
+            Holds::Bool => return Held::Bool,
+            Holds::Unclear(why) => return Held::Unclear(why),
+        };
+        // A folder is a package, and most have its name.
+        let is_near = |ty: &RustType| match (self.language, package) {
+            (Language::Go, Some(package)) => {
+                let folder = ty.path.parent().and_then(Path::file_name);
+                folder.is_some_and(|folder| folder == package)
+            }
+            (Language::TypeScript, Some(PRISMA)) => is_prisma(&ty.path),
+            (Language::Go, None) => ty.path.parent() == owner.path.parent(),
+            (Language::Java | Language::Kotlin, Some(path)) => *ty.path == *Path::new(path),
+            _ => ty.path == owner.path,
+        };
+        let find = |name: &str| {
+            let all: Vec<_> = self.types.iter().filter(|ty| ty.name == name).collect();
+            let near: Vec<_> = all.iter().copied().filter(|ty| is_near(ty)).collect();
+            match (&all[..], &near[..]) {
+                (_, [only]) => Some(*only),
+                // A type of another package only counts if its folder has the name of the package.
+                ([only], _) if package.is_none() || self.language != Language::Go => Some(*only),
+                _ => None,
+            }
+        };
+        // sqlc writes a struct `NullStatus` for a `Status` that can be missing.
+        let wrapped = || find(name.strip_prefix("Null")?).filter(|ty| !ty.is_row());
+        match find(name) {
+            Some(ty) if !ty.is_row() => self.stored(ty),
+            _ => wrapped().map_or(
+                Held::Unclear("no single type of this name is in these files"),
+                |ty| self.stored(ty),
+            ),
+        }
+    }
+
+    /// The type of a field, without `Option`.
+    ///
+    /// shortcut: a type of another crate with the name of one in these files is taken for it. Read
+    /// the `use` lines if that ever happens.
+    fn held_by<'a>(&'a self, ty: &Type, owner: &RustType) -> Held<'a> {
+        let unknown = Held::Unclear("no single type of this name is in these files");
+        let ty = without_option(ty);
+        if let Type::Path(path) = ty
+            && let Some(last) = path.path.segments.last()
+            && last.arguments.is_none()
+        {
+            if last.ident == "bool" {
+                return Held::Bool;
+            }
+            let types = self.types.iter().filter(|ty| last.ident == ty.name);
+            let all: Vec<_> = types.collect();
+            // A path such as `other::Status` can lead out of the file.
+            let is_near = |ty: &&RustType| path.path.segments.len() == 1 && ty.path == owner.path;
+            let near: Vec<_> = all.iter().copied().filter(is_near).collect();
+            match (&all[..], &near[..]) {
+                ([only], _) | (_, [only]) => return self.stored(only),
+                ([], _) => {}
+                _ => return unknown,
+            }
+        }
+        match self.held(ty, &owner.name, &owner.path, &[]) {
+            Ok(Some(_)) => Held::Plain,
+            _ => unknown,
+        }
+    }
+
+    /// The type of this name, if there is only one and it can be compared. If not, why.
+    pub fn named(&self, name: &str) -> Result<&RustType, String> {
+        let mut types = self.types.iter().filter(|ty| ty.name == name);
+        let (Some(only), None) = (types.next(), types.next()) else {
+            return Err(format!("no single type `{name}` is in these files"));
+        };
+        match self.stored(only) {
+            Held::Unclear(_) => Err(format!("{name} writes its texts with code of its own")),
+            Held::Type(_) | Held::Plain | Held::Bool => Ok(only),
+        }
+    }
+
+    /// An enum can write its texts by hand, and not those that its attributes name.
+    fn stored<'a>(&'a self, ty: &'a RustType) -> Held<'a> {
+        let writes = |name: &str| {
+            let key = (ty.name.clone(), name.to_owned());
+            let functions = self.functions.get(&key).into_iter().flatten();
+            let mut words = functions.map(|function| flat(function.block.to_token_stream()));
+            words.any(|words| !words.iter().any(|word| word == "as_str"))
+        };
+        let by_hand = ["ToSql::to_sql", "Encode::encode", "Encode::encode_by_ref"];
+        // `diesel(sql_type = Text)` names no texts, only `DbEnum` does.
+        let is_unnamed = |item: &ItemEnum| {
+            let attributes = metas(&item.attrs).into_iter();
+            let words: Vec<_> = attributes
+                .flat_map(|meta| flat(meta.to_token_stream()))
+                .collect();
+            let has = |wanted: &str| words.iter().any(|word| word == wanted);
+            has("sql_type") && !has("DbEnum")
+        };
+        match &ty.definition {
+            Definition::Enum(item) if is_unnamed(item) || by_hand.into_iter().any(writes) => {
+                Held::Unclear("the type of this field writes its texts with code of its own")
+            }
+            Definition::Free(_) => Held::Plain,
+            Definition::ByHand => {
+                Held::Unclear("the type of this field writes its values with code of its own")
+            }
+            _ => Held::Type(ty),
+        }
+    }
+}
