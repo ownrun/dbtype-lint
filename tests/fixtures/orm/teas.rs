@@ -10,6 +10,7 @@ pub struct Model {
     pub size: Size,
     pub login: Login,
     pub role: Role,
+    pub taste: Taste,
 }
 
 /// The names of `strum` are for people.
@@ -74,4 +75,27 @@ pub enum Login {
 pub enum Role {
     admin,
     user,
+}
+
+/// The code writes it to another database by hand.
+#[derive(EnumIter, DeriveActiveEnum)]
+#[sea_orm(rs_type = "String", db_type = "Text", rename_all = "UPPERCASE")]
+pub enum Taste {
+    Sweet,
+    Bitter,
+}
+
+impl Taste {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Sweet => "sweet",
+            Self::Bitter => "bitter",
+        }
+    }
+}
+
+impl rusqlite::ToSql for Taste {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
+        Ok(self.as_str().into())
+    }
 }

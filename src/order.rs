@@ -27,8 +27,16 @@ pub struct Version {
 /// What a database with this schema refuses from this code, by the column and the part of the code.
 fn refused(schema: &Schema, version: &Version, lines: &[KnownLine]) -> BTreeMap<String, String> {
     let source = &version.source;
+    // Nobody can tell if the own schema of the code refuses the same.
+    let is_unsure = |name: &str| {
+        let own = version.schema.items.get(name);
+        own.is_some_and(|item| item.doubt.is_some())
+    };
     let mut found = BTreeMap::new();
     for (name, item) in &schema.items {
+        if is_unsure(name) {
+            continue;
+        }
         for ty in held(schema, source, lines, (name, item)) {
             // Only what is certain.
             let Ok(values) = schema.values(item) else {
@@ -66,7 +74,8 @@ fn refused(schema: &Schema, version: &Version, lines: &[KnownLine]) -> BTreeMap<
         true,
         &mut Vec::new(),
     );
-    found.extend(written.into_iter().map(|(_, finding)| {
+    let written = written.into_iter().filter(|(name, _)| !is_unsure(name));
+    found.extend(written.map(|(_, finding)| {
         let place = finding.places.first().map(|(place, _)| place);
         let place = place.map(|place| format!(" ({}:{})", place.path.display(), place.line));
         let text = format!("{}{}", finding.title, place.unwrap_or_default());

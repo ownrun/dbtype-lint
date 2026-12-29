@@ -85,8 +85,14 @@ pub fn check(
             .collect()
     })?;
     // Nothing in a file that takes a migration back is checked, so its comments hide nothing.
+    let is_below = |path: &Path, folders: &[PathBuf]| {
+        let plain = |path: &Path| path.strip_prefix(".").unwrap_or(path).to_owned();
+        let mut folders = folders.iter().map(|folder| plain(folder));
+        folders.any(|folder| plain(path).starts_with(folder))
+    };
     let is_down = |path: &Path| {
-        migrations.iter().any(|folder| path.starts_with(folder))
+        is_below(path, migrations)
+            && !is_below(path, sql)
             && sql::migrations::is_down(path, |other| sources.contains_key(other))
     };
     let undone: Vec<_> = sources

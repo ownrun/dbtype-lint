@@ -7,6 +7,7 @@ pub struct User {
     pub small: i32,
     pub mood: Mood,
     pub status: Status,
+    pub level: Level,
 }
 
 #[derive(sqlx::Type)]
@@ -33,4 +34,17 @@ pub struct Note {
 pub struct Job {
     pub id: i32,
     pub size: i32,
+}
+
+#[derive(sqlx::FromRow)]
+pub struct Team {
+    pub id: i32,
+    pub size: i32,
+}
+
+#[derive(sqlx::Type)]
+#[sqlx(rename_all = "lowercase")]
+pub enum Level {
+    Low,
+    High,
 }

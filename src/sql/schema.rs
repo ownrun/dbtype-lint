@@ -173,28 +173,57 @@ impl Schema {
     }
 
     /// The files say how the tables are now, and nobody knows their order. So a type that changes
-    /// later is not followed, but the first one says nothing anymore. A rule still counts.
+    /// later is not followed, but the first one says nothing anymore.
     pub fn doubt_retyped(&mut self) {
         for (table, column, data_type, place) in std::mem::take(&mut self.retyped) {
             let (table, column) = (key(&table), column.value.to_lowercase());
-            let new = self.database.value_type(&data_type);
-            let plain = |name: &str| name.strip_prefix("public.").unwrap_or(name).to_owned();
-            // `users` can be a table of any schema.
-            let is_same = |own: &str| plain(own) == plain(&table) || last(own) == table;
-            for (name, item) in &mut self.items {
-                let is_own = name
-                    .rsplit_once('.')
-                    .is_some_and(|(own, name)| name == column && is_same(own));
-                let is_plain = !item.is_type
-                    && !item.has_rule()
-                    && matches!(item.data_type, ValueType::Known(_));
-                if is_own && is_plain && (&item.data_type, item.is_array) != (&new.0, new.1) {
+            let table = table.strip_prefix("public.").unwrap_or(&table);
+            // A name without a schema can be a table of any schema.
+            let is_same = |own: &str| {
+                let own = own.strip_prefix("public.").unwrap_or(own);
+                own == table || last(own) == table || last(table) == own
+            };
+            let is_own = |name: &&String| {
+                let parts = name.rsplit_once('.');
+                parts.is_some_and(|(own, name)| name == column && is_same(own))
+            };
+            let names: Vec<_> = self.items.keys().filter(is_own).cloned().collect();
+            for name in names {
+                let Some(mut item) = self.items.remove(&name) else {
+                    continue;
+                };
+                if self.is_other_type(&mut item, &data_type) {
                     let what = "a later statement gives this column another type".to_owned();
                     let place = place.clone();
                     item.doubt = Some(Unreadable { what, place });
                 }
+                self.items.insert(name, item);
             }
         }
+    }
+
+    /// Whether the column holds other values with this type. A `CHECK` can make both the same.
+    fn is_other_type(&self, item: &mut Item, data_type: &DataType) -> bool {
+        if item.is_type || !matches!(item.data_type, ValueType::Known(_)) {
+            return false;
+        }
+        let (mut other, mut is_array) = self.database.value_type(data_type);
+        if item.data_type == other && item.is_array == is_array {
+            return false;
+        }
+        if item.checks.is_empty() {
+            return true;
+        }
+        let first = self.values(item);
+        let mut swap = |item: &mut Item| {
+            std::mem::swap(&mut item.data_type, &mut other);
+            std::mem::swap(&mut item.is_array, &mut is_array);
+        };
+        swap(item);
+        let later = self.values(item);
+        swap(item);
+        !matches!((first, later), (Ok(first), Ok(later))
+            if first.beyond_missing(&later).is_none() && later.beyond_missing(&first).is_none())
     }
 
     fn create_table(&mut self, file: &File<'_>, table: &CreateTable) {

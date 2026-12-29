@@ -591,6 +591,8 @@ fn titles(arguments: &[&str]) -> anyhow::Result<Vec<String>> {
         .args(arguments)
         .arg("--verbose")
         .output()?;
+    let error = String::from_utf8(output.stderr)?;
+    anyhow::ensure!(error.is_empty(), "{error}");
     let text = String::from_utf8(output.stdout)?;
     let kinds = [
         "match: ",
@@ -614,9 +616,16 @@ fn a_file_is_only_undone_if_it_is_one_of_a_pair() -> anyhow::Result<()> {
     let expected = ["differ: users.size holds numbers that do not fit into User.size"];
     assert_eq!(found, expected);
     // Files for `--sql` are all read, so their comments count.
-    let one = "undo/index_down.sql";
-    let found = titles(&["--sql", one, "undo/index_up.sql", "--rust", "undo/src"])?;
-    assert!(found.is_empty(), "{found:?}");
+    let one = ["--sql", "undo/index_down.sql", "--rust", "undo/src"];
+    for more in [
+        ["--sql", "undo/index_up.sql"],
+        ["--migrations", "undo/more"],
+    ] {
+        let found = titles(&[&one[..], &more[..]].concat())?;
+        assert!(found.is_empty(), "{found:?}");
+    }
+    let found = titles(&[&one[..], &["--migrations", "undo"]].concat())?;
+    assert!(!found.iter().any(|one| one.contains("NULL")), "{found:?}");
     Ok(())
 }
 
@@ -627,6 +636,7 @@ fn enums_of_sea_orm_have_the_texts_that_it_stores() -> anyhow::Result<()> {
         "match: teas.login and Login",
         "match: teas.shade and Shade",
         "match: teas.sort and Sort",
+        "match: teas.taste and Taste",
         "differ: teas.size and Size accept different values",
         "not checked: cannot compare teas.level: SQL holds a number, Rust holds a text",
         "not checked: cannot compare teas.role: cannot read the rule of Role",
@@ -644,11 +654,15 @@ fn the_first_type_of_a_column_says_nothing_if_a_later_one_is_different() -> anyh
         "match: mood and Mood",
         "match: public.users.status and Status",
         "differ: public.users.same holds numbers that do not fit into User.same",
+        "not checked: cannot compare public.users.level: cannot read its rule",
     ];
     let code = ["--rust", "retyped/src"];
     let found = titles(&[&["--sql", "retyped/sql"], &code[..]].concat())?;
     assert_eq!(found, expected);
-    let expected = ["differ: users.id holds numbers that do not fit into User.id"];
+    let expected = [
+        "differ: users.id holds numbers that do not fit into User.id",
+        "not checked: cannot compare users.level: cannot read its rule",
+    ];
     let mysql = ["--database", "mysql", "--sql", "retyped/mysql.sql"];
     assert_eq!(titles(&[&mysql[..], &code[..]].concat())?, expected);
     Ok(())

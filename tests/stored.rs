@@ -121,6 +121,41 @@ fn git(folder: &Path, arguments: &[&str]) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The first type of `status` says nothing in the new version, so it says nothing about the order.
+#[test]
+fn a_later_type_in_a_dump_needs_no_order() -> anyhow::Result<()> {
+    let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("retyped");
+    if folder.exists() {
+        std::fs::remove_dir_all(&folder)?;
+    }
+    std::fs::create_dir_all(&folder)?;
+    let table = "CREATE TABLE orders (id bigint PRIMARY KEY, status varchar(3) NOT NULL);";
+    let code = |more: &str| {
+        format!(
+            "#[derive(sqlx::FromRow)] pub struct Order {{ pub id: i64, pub status: Status }}
+            #[derive(sqlx::Type)] pub enum Status {{ New {more} }}"
+        )
+    };
+    std::fs::write(folder.join("db.sql"), table)?;
+    std::fs::write(folder.join("code.rs"), code(""))?;
+    git(&folder, &["init", "--quiet"])?;
+    git(&folder, &["add", "."])?;
+    git(&folder, &["commit", "--quiet", "--message", "old"])?;
+    let run = || {
+        lint(
+            &folder,
+            &["--since", "HEAD", "--sql", "db.sql", "--rust", "code.rs"],
+        )
+    };
+
+    std::fs::write(folder.join("code.rs"), code(", Paid"))?;
+    let later = "ALTER TABLE orders ALTER COLUMN status TYPE varchar(2);";
+    std::fs::write(folder.join("db.sql"), format!("{table}\n{later}"))?;
+    let (text, _) = run()?;
+    assert!(!text.contains("order:"), "{text}");
+    Ok(())
+}
+
 #[test]
 fn a_change_has_an_order() -> anyhow::Result<()> {
     let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("order");

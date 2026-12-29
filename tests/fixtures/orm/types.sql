@@ -7,5 +7,6 @@ CREATE TABLE teas (
     -- The rule and the code are not the same here.
     size text NOT NULL CHECK (size IN ('small', 'large')),
     login text NOT NULL CHECK (login IN ('o_auth', 'password')),
-    role text NOT NULL CHECK (role IN ('Admin', 'User'))
+    role text NOT NULL CHECK (role IN ('Admin', 'User')),
+    taste text NOT NULL CHECK (taste IN ('sweet', 'bitter'))
 );

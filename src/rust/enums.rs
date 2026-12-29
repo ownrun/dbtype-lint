@@ -248,6 +248,7 @@ pub(super) fn enum_rule(
     item: &ItemEnum,
     texts: Option<&BTreeMap<String, String>>,
     display: Option<&BTreeMap<String, String>>,
+    is_by_hand: bool,
 ) -> Result<Rule, Unreadable> {
     let refuse = |(span, what): (Span, String)| Unreadable {
         what,
@@ -261,6 +262,8 @@ pub(super) fn enum_rule(
         NAMINGS
             .iter()
             .filter(|naming| naming.derive.is_some() == is_database && naming.is_used(item))
+            // The own code can be for another database than SeaORM.
+            .filter(|naming| !(is_by_hand && naming.library == "sea_orm"))
             .filter_map(|naming| match naming.words(item) {
                 // It stores numbers, or a name is not clear. Then the others count.
                 Err(_) if naming.library == "sea_orm" => None,

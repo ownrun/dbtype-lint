@@ -15,6 +15,8 @@ use crate::plain;
 use crate::stored::{Basic, Native};
 use crate::typescript::prisma::{PRISMA, is_prisma};
 
+const BY_HAND: [&str; 3] = ["ToSql::to_sql", "Encode::encode", "Encode::encode_by_ref"];
+
 impl RustType {
     /// The fields that hold the column of its table. Several only if the code is wrong.
     fn fields<'a>(&'a self, source: &'a Crate, column: &str) -> Vec<Field<'a>> {
@@ -276,6 +278,15 @@ impl Crate {
         }
     }
 
+    /// Whether code of the project gives the database the values of this type.
+    pub(super) fn is_written_by_hand(&self, ty: &RustType) -> bool {
+        let mut names = BY_HAND.into_iter();
+        names.any(|name| {
+            self.functions
+                .contains_key(&(ty.name.clone(), name.to_owned()))
+        })
+    }
+
     /// An enum can write its texts by hand, and not those that its attributes name.
     fn stored<'a>(&'a self, ty: &'a RustType) -> Held<'a> {
         let writes = |name: &str| {
@@ -284,7 +295,6 @@ impl Crate {
             let mut words = functions.map(|function| flat(function.block.to_token_stream()));
             words.any(|words| !words.iter().any(|word| word == "as_str"))
         };
-        let by_hand = ["ToSql::to_sql", "Encode::encode", "Encode::encode_by_ref"];
         // `diesel(sql_type = Text)` names no texts, only `DbEnum` does.
         let is_unnamed = |item: &ItemEnum| {
             let attributes = metas(&item.attrs).into_iter();
@@ -295,7 +305,7 @@ impl Crate {
             has("sql_type") && !has("DbEnum")
         };
         match &ty.definition {
-            Definition::Enum(item) if is_unnamed(item) || by_hand.into_iter().any(writes) => {
+            Definition::Enum(item) if is_unnamed(item) || BY_HAND.into_iter().any(writes) => {
                 Held::Unclear("the type of this field writes its texts with code of its own")
             }
             Definition::Free(_) => Held::Plain,
