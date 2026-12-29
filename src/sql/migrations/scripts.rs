@@ -294,7 +294,13 @@ impl Migrations {
             let why = "a script makes the statement";
             let found = match dynamic_change(&texts.join(" ")) {
                 Some(Keyword::ALTER) => {
-                    self.doubt_words(body, why, here);
+                    let is_named = self.doubt_words(body, why, here);
+                    let mut words = texts.iter().flat_map(|text| text.split_whitespace());
+                    // A loop over the tables in the catalog names none of them.
+                    if !is_named && words.any(|word| word.eq_ignore_ascii_case("add")) {
+                        let tables = self.tables.values_mut();
+                        tables.for_each(|table| table.is_unsure = true);
+                    }
                     true
                 }
                 found => found.is_some(),

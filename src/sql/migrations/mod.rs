@@ -39,6 +39,8 @@ pub struct Migrations {
     triggered: BTreeSet<String>,
     uniques: Uniques,
     dropped: Dropped,
+    /// A function can add columns to all tables.
+    adds_everywhere: bool,
 }
 
 /// Whether the file takes a migration back. `has` tells whether there is a file with that name.
@@ -215,7 +217,14 @@ impl Migrations {
                 if words.contains(&Keyword::FUNCTION) || words.contains(&Keyword::PROCEDURE) =>
             {
                 let texts: Vec<_> = bodies.map(|(body, ..)| body).collect();
-                if dynamic_change(&texts.join(" ")).is_some() {
+                let text = texts.join(" ");
+                if let Some(change) = dynamic_change(&text) {
+                    let text = text.to_lowercase();
+                    let mut catalogs = ["information_schema", "pg_tables", "pg_class"].iter();
+                    // It can run for every table, also for those that come later.
+                    self.adds_everywhere |= change == Keyword::ALTER
+                        && text.split_whitespace().any(|word| word == "add")
+                        && catalogs.any(|name| text.contains(name));
                     let what = "a function that can change tables or types".to_owned();
                     self.left_out.push((what, here));
                 }
@@ -310,7 +319,7 @@ impl Migrations {
             schema.items.insert(name, item);
         });
         self.tables.into_iter().for_each(|(name, table)| {
-            let has_all = !table.has_others && !table.is_unsure;
+            let has_all = !table.has_others && !table.is_unsure && !self.adds_everywhere;
             schema.tables.insert(name.clone(), has_all);
             let conditions = table.indexes.iter();
             let conditions = conditions

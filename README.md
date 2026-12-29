@@ -165,7 +165,8 @@ differ: users.status and Status accept different values
 - **Structs in the struct** count too, with `sqlx(flatten)` or `diesel(embed)`: a column without a field in `User`
   can be in the struct that it embeds. Go and TypeScript work in the same way, with embedded structs and `extends`.
   The table must have all columns of the inner struct, as a query with a `JOIN` often fills others. That does not
-  matter if the code names the table, GORM, Bun or TypeORM writes the fields, and most of them are there.
+  matter for the base of a TypeORM entity. In Go it does not matter if GORM or Bun writes the fields, only one struct
+  is for the table, and at least half of the columns are there.
 
 The column is `not checked`, with the reason, if it is unclear what to compare:
 

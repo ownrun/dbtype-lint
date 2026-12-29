@@ -7,6 +7,7 @@ type Ticket struct {
 	Tracked
 	Joined
 	Author Author `bun:"embed:author_"`
+	Totals `gorm:"->"`
 }
 
 func (Ticket) TableName() string { return "tickets" }
@@ -35,6 +36,12 @@ type Noted struct {
 type Author struct {
 	ID   int64  `bun:"id"`
 	Name string `bun:"name"`
+}
+
+// GORM only reads all of it.
+type Totals struct {
+	Status  Status `gorm:"column:status"`
+	Counted int64  `gorm:"column:total"`
 }
 
 // With `db`, a `JOIN` can fill it.

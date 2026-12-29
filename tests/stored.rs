@@ -682,6 +682,28 @@ fn a_large_limit_is_no_problem() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A script can add the column to all tables, also if it names none of them.
+#[test]
+fn a_loop_over_all_tables_can_add_the_column() -> anyhow::Result<()> {
+    let folder = PathBuf::from(FIXTURES).with_file_name("embedded/loop");
+    for steps in ["steps", "function.sql"] {
+        let arguments = ["--migrations", steps, "--typescript", "typescript"];
+        let (text, _) = lint(&folder, &arguments)?;
+        assert!(found(&text).is_empty(), "{text}");
+    }
+    // Without that script, the column is missing.
+    let first = [
+        "--migrations",
+        "steps/1_tables.sql",
+        "--typescript",
+        "typescript",
+    ];
+    let (text, _) = lint(&folder, &first)?;
+    let gone = "differ: the table orders has no column for Audited.editor";
+    assert_eq!(found(&text), [gone], "{text}");
+    Ok(())
+}
+
 /// `Order` has `status` from `Audit`, which it embeds or extends.
 #[test]
 fn fields_of_embedded_structs_and_bases_count() -> anyhow::Result<()> {

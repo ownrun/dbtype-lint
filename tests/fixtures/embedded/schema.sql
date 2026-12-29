@@ -59,3 +59,10 @@ CREATE TABLE tickets (
   size text NOT NULL CHECK (size IN ('big', 'small')),
   author_id bigint NOT NULL
 );
+-- `VisitItem` for the result of a query is the only struct that names this table.
+CREATE TABLE visits (
+  id bigint PRIMARY KEY,
+  state text NOT NULL CHECK (state IN ('a', 'b')),
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL
+);

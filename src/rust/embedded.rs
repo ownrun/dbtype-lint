@@ -178,9 +178,15 @@ impl Crate {
                     is_go && one.is_explicit && one.native.is_written && !one.native.is_column
                 };
                 let columns = columns.iter().filter(|one| !self.is_hidden(&one.field));
-                let (present, missing): (Vec<_>, Vec<_>) = columns
-                    .filter(|one| !is_computed(one))
-                    .partition(|one| has(&one.name));
+                let (computed, columns): (Vec<_>, Vec<_>) =
+                    columns.partition(|one| is_computed(one));
+                // What a query computes is in no table. If the table has some of it, a `JOIN` fills it.
+                let mut fitting = computed.iter().filter(|one| has(&one.name));
+                if fitting.next().is_some() && !computed.iter().all(|one| has(&one.name)) {
+                    return false;
+                }
+                let (present, missing): (Vec<_>, Vec<_>) =
+                    columns.into_iter().partition(|one| has(&one.name));
                 if missing.is_empty() {
                     return true;
                 }
@@ -190,13 +196,9 @@ impl Crate {
                 }
                 // Structs of Go for the result of a query can name a table too. The key of the
                 // other table says nothing, as this one often has it: `author_id`.
-                let named = self.rows_of(table).filter(|ty| ty.named_table().is_some());
-                let mut fitting = present.iter().map(|one| plain(&one.name));
-                let fitting = fitting
-                    .by_ref()
-                    .filter(|name| !name.ends_with("id"))
-                    .count();
-                !is_go || named.count() < 2 && fitting >= missing.len()
+                let names = present.iter().map(|one| plain(&one.name));
+                let fitting = names.filter(|name| !name.ends_with("id")).count();
+                !is_go || self.rows_of(table).count() < 2 && fitting >= missing.len()
             }
             Definition::Struct(item) => {
                 let mut columns = item.fields.iter().filter_map(|field| {
@@ -312,10 +314,10 @@ impl Crate {
                     }
                 }
             }
+            let all: Vec<_> = next.iter().map(|(ty, _)| *ty).collect();
+            // The structs in one that a `JOIN` fills are for the other table too.
+            next.retain(|(inner, prefix)| self.is_part_of((inner, ty), table, prefix));
             for (inner, prefix) in &next {
-                if !self.is_part_of((inner, ty), table, prefix) {
-                    continue;
-                }
                 let mut fields = inner.row_columns(prefix);
                 fields.retain(|one| {
                     let is_covered = nearer.iter().any(|ty| ty.covers(&one.name));
@@ -323,7 +325,7 @@ impl Crate {
                 });
                 found.extend(fields);
             }
-            nearer.extend(next.iter().map(|(ty, _)| *ty));
+            nearer.extend(all);
             level = next;
         }
         found

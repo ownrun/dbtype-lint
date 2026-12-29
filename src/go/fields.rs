@@ -207,6 +207,11 @@ fn embedded(
         Some((package, name)) => (Some(import_of(imports, package).to_owned()), name),
         None => (None, text),
     };
+    // GORM gives `->` to all fields inside, so the linter does not follow it.
+    let package = match is_only_read(tag) {
+        true => Some(String::new()),
+        false => package,
+    };
     Some(Embed {
         name: name.to_owned(),
         package,
