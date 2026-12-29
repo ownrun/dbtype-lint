@@ -118,52 +118,58 @@ pub(super) fn shape_of(file: File<'_>, node: Node<'_>) -> Shape {
             Shape::TypeOf(name.to_owned())
         }
         "index_type_query" => Shape::Keys(Box::new(first())),
-        "lookup_type" => match &inner[..] {
-            [of, index] => {
-                let of = shape_of(file, *of);
-                let index_text = file.text(*index);
-                match (&of, shape_of(file, *index)) {
-                    _ if index_text == "number" => Shape::Elements(Box::new(of)),
-                    (Shape::Elements(list), Shape::Literal(Literal::Text(key))) => match &**list {
-                        Shape::TypeOf(list) => Shape::Each(list.clone(), key),
-                        _ => Shape::Unknown,
-                    },
-                    (Shape::Name(owner), Shape::Literal(Literal::Text(name))) => {
-                        Shape::Field(owner.clone(), name)
-                    }
-                    (Shape::TypeOf(one), Shape::Keys(keys)) => match &*keys {
-                        Shape::TypeOf(other) if one == other => Shape::Members(Box::new(of)),
-                        _ => Shape::Unknown,
-                    },
+        "lookup_type" => looked_up(file, &inner),
+        "generic_type" => generic(file, node),
+        _ => Shape::Unknown,
+    }
+}
+
+/// `X[number]`, `X['key']` or `X[keyof X]`
+fn looked_up(file: File<'_>, inner: &[Node<'_>]) -> Shape {
+    match inner {
+        [of, index] => {
+            let of = shape_of(file, *of);
+            let index_text = file.text(*index);
+            match (&of, shape_of(file, *index)) {
+                _ if index_text == "number" => Shape::Elements(Box::new(of)),
+                (Shape::Elements(list), Shape::Literal(Literal::Text(key))) => match &**list {
+                    Shape::TypeOf(list) => Shape::Each(list.clone(), key),
                     _ => Shape::Unknown,
+                },
+                (Shape::Name(owner), Shape::Literal(Literal::Text(name))) => {
+                    Shape::Field(owner.clone(), name)
                 }
-            }
-            _ => Shape::Unknown,
-        },
-        "generic_type" => {
-            let name = part(node, "name").map_or("", |name| file.text(name));
-            let arguments = part(node, "type_arguments").map(children);
-            let arguments = arguments.unwrap_or_default();
-            let shape = |at: usize| {
-                let node = arguments.get(at);
-                node.map_or(Shape::Unknown, |node| shape_of(file, *node))
-            };
-            match name {
-                // Kysely: the type of what is read, added and changed.
-                "Generated" | "ColumnType" | "GeneratedAlways" | "Readonly" | "NonNullable" => {
-                    shape(0)
-                }
-                "Brand" | "Branded" | "Opaque" | "Tagged" => shape(0),
-                "Exclude" | "Extract" => {
-                    Shape::Without(Box::new(shape(0)), Box::new(shape(1)), name == "Extract")
-                }
-                "z.infer" | "z.output" | "z.TypeOf" | "v.InferOutput" => match shape(0) {
-                    Shape::TypeOf(name) => Shape::Inferred(name),
+                (Shape::TypeOf(one), Shape::Keys(keys)) => match &*keys {
+                    Shape::TypeOf(other) if one == other => Shape::Members(Box::new(of)),
                     _ => Shape::Unknown,
                 },
                 _ => Shape::Unknown,
             }
         }
+        _ => Shape::Unknown,
+    }
+}
+
+/// `Exclude<X, Y>`, `z.infer<typeof X>` and others.
+fn generic(file: File<'_>, node: Node<'_>) -> Shape {
+    let name = part(node, "name").map_or("", |name| file.text(name));
+    let arguments = part(node, "type_arguments").map(children);
+    let arguments = arguments.unwrap_or_default();
+    let shape = |at: usize| {
+        let node = arguments.get(at);
+        node.map_or(Shape::Unknown, |node| shape_of(file, *node))
+    };
+    match name {
+        // Kysely: the type of what is read, added and changed.
+        "Generated" | "ColumnType" | "GeneratedAlways" | "Readonly" | "NonNullable" => shape(0),
+        "Brand" | "Branded" | "Opaque" | "Tagged" => shape(0),
+        "Exclude" | "Extract" => {
+            Shape::Without(Box::new(shape(0)), Box::new(shape(1)), name == "Extract")
+        }
+        "z.infer" | "z.output" | "z.TypeOf" | "v.InferOutput" => match shape(0) {
+            Shape::TypeOf(name) => Shape::Inferred(name),
+            _ => Shape::Unknown,
+        },
         _ => Shape::Unknown,
     }
 }

@@ -32,41 +32,10 @@ impl<'a> TypeScript<'a> {
             Shape::Plain(values) => Found::Plain(values.clone()),
             Shape::Bool => Found::Bool,
             Shape::Unknown => Found::Unknown,
-            Shape::Union(parts) => {
-                let mut all = BTreeSet::new();
-                let mut kinds = Vec::new();
-                for part in parts {
-                    match next(part) {
-                        Found::Values(values) => all.extend(values),
-                        Found::Nothing => {}
-                        kind => kinds.push(kind),
-                    }
-                }
-                match (&kinds[..], all.is_empty()) {
-                    ([], false) => Found::Values(all),
-                    ([], true) => Found::Nothing,
-                    // `'new' | string` takes any text.
-                    ([one], _) => one.clone(),
-                    _ => Found::Unknown,
-                }
-            }
+            Shape::Union(parts) => self.union(parts, path, depth),
             Shape::Name(name) => match Self::one(&self.types, name, path) {
                 Some((path, shape)) => self.resolve(shape, path, depth + 1),
-                None => {
-                    // `Status` or, for one member, `Status.New`
-                    let (name, member) = match name.split_once('.') {
-                        Some((name, member)) => (name, Some(member)),
-                        None => (name.as_str(), None),
-                    };
-                    let Some((path, members)) = Self::one(&self.enums, name, path) else {
-                        return Found::Unknown;
-                    };
-                    let members = members
-                        .iter()
-                        .filter(|(own, _)| member.is_none_or(|member| own == member))
-                        .map(|(_, value)| self.literal(value, path, depth + 1));
-                    listed(members.collect())
-                }
+                None => listed(self.members_of(name, path, depth)),
             },
             Shape::TypeOf(name) => match Self::one(&self.constants, name, path) {
                 Some((path, constant)) if constant.is_exact => {
@@ -75,25 +44,7 @@ impl<'a> TypeScript<'a> {
                 }
                 _ => Found::Unknown,
             },
-            Shape::Template(parts) => {
-                let mut all = vec![String::new()];
-                for part in parts {
-                    let Found::Values(values) = next(part) else {
-                        return Found::Unknown;
-                    };
-                    let longer = all.iter().flat_map(|start| {
-                        values.iter().map(move |value| match value {
-                            Literal::Text(text) => format!("{start}{text}"),
-                            Literal::Number(number) => format!("{start}{number}"),
-                        })
-                    });
-                    all = longer.take(MOST_TEXTS + 1).collect();
-                }
-                if all.len() > MOST_TEXTS {
-                    return Found::Unknown;
-                }
-                Found::Values(all.into_iter().map(Literal::Text).collect())
-            }
+            Shape::Template(parts) => listed(self.template(parts, path, depth)),
             Shape::Each(name, key) => match Self::one(&self.constants, name, path) {
                 Some((path, constant)) if constant.is_fixed => {
                     let Value::List(items) = &constant.value else {
@@ -107,18 +58,9 @@ impl<'a> TypeScript<'a> {
                 }
                 _ => Found::Unknown,
             },
-            Shape::Field(owner, name) => {
-                let rows = || self.rows.iter().filter(|row| row.name == *owner);
-                let near = rows().find(|row| row.place.path == *path);
-                let row = near.or_else(|| rows().next().filter(|_| rows().count() == 1));
-                let field = format!("{owner}.{name}");
-                let found = row.and_then(|row| {
-                    let mut columns = row.columns.iter();
-                    let (_, shape) = columns.find(|(column, _)| column.field == field)?;
-                    Some(self.resolve(shape, &row.place.path, depth + 1))
-                });
-                found.unwrap_or(Found::Unknown)
-            }
+            Shape::Field(owner, name) => self
+                .field_of(owner, name, path, depth)
+                .unwrap_or(Found::Unknown),
             Shape::Without(all, other, keeps) => match (next(all), next(other)) {
                 (Found::Values(mut all), Found::Values(other)) => {
                     all.retain(|one| other.contains(one) == *keeps);
@@ -131,23 +73,7 @@ impl<'a> TypeScript<'a> {
                 _ => Found::Unknown,
             },
             Shape::Keys(inner) => match &**inner {
-                Shape::TypeOf(name) => {
-                    let keys = match Self::one(&self.constants, name, path) {
-                        Some((_, constant)) => object(&constant.value).map(|pairs| {
-                            pairs
-                                .iter()
-                                .map(|(key, _)| Literal::Text(key.clone()))
-                                .collect()
-                        }),
-                        None => Self::one(&self.enums, name, path).map(|(_, members)| {
-                            members
-                                .iter()
-                                .map(|(key, _)| Literal::Text(key.clone()))
-                                .collect()
-                        }),
-                    };
-                    listed(keys)
-                }
+                Shape::TypeOf(name) => listed(self.keys_of(name, path)),
                 _ => Found::Unknown,
             },
             Shape::Members(inner) => match &**inner {
@@ -174,6 +100,89 @@ impl<'a> TypeScript<'a> {
                     .map_or(Found::Unknown, |(base, _)| Found::Plain(base)),
                 _ => Found::Unknown,
             },
+        }
+    }
+
+    fn union(&self, parts: &[Shape], path: &FilePath, depth: u8) -> Found {
+        let mut all = BTreeSet::new();
+        let mut kinds = Vec::new();
+        for part in parts {
+            match self.resolve(part, path, depth + 1) {
+                Found::Values(values) => all.extend(values),
+                Found::Nothing => {}
+                kind => kinds.push(kind),
+            }
+        }
+        match (&kinds[..], all.is_empty()) {
+            ([], false) => Found::Values(all),
+            ([], true) => Found::Nothing,
+            // `'new' | string` takes any text.
+            ([one], _) => one.clone(),
+            _ => Found::Unknown,
+        }
+    }
+
+    /// The values of an enum: `Status` or, for one member, `Status.New`
+    fn members_of(&self, name: &str, path: &FilePath, depth: u8) -> Option<BTreeSet<Literal>> {
+        let (name, member) = match name.split_once('.') {
+            Some((name, member)) => (name, Some(member)),
+            None => (name, None),
+        };
+        let (path, members) = Self::one(&self.enums, name, path)?;
+        let members = members
+            .iter()
+            .filter(|(own, _)| member.is_none_or(|member| own == member))
+            .map(|(_, value)| self.literal(value, path, depth + 1));
+        members.collect()
+    }
+
+    /// Every text of `${Scope}:read`.
+    fn template(&self, parts: &[Shape], path: &FilePath, depth: u8) -> Option<BTreeSet<Literal>> {
+        let mut all = vec![String::new()];
+        for part in parts {
+            let Found::Values(values) = self.resolve(part, path, depth + 1) else {
+                return None;
+            };
+            let longer = all.iter().flat_map(|start| {
+                values.iter().map(move |value| match value {
+                    Literal::Text(text) => format!("{start}{text}"),
+                    Literal::Number(number) => format!("{start}{number}"),
+                })
+            });
+            all = longer.take(MOST_TEXTS + 1).collect();
+        }
+        if all.len() > MOST_TEXTS {
+            return None;
+        }
+        Some(all.into_iter().map(Literal::Text).collect())
+    }
+
+    /// `Order['status']`
+    fn field_of(&self, owner: &str, name: &str, path: &FilePath, depth: u8) -> Option<Found> {
+        let rows = || self.rows.iter().filter(|row| row.name == *owner);
+        let near = rows().find(|row| row.place.path == *path);
+        let row = near.or_else(|| rows().next().filter(|_| rows().count() == 1))?;
+        let field = format!("{owner}.{name}");
+        let mut columns = row.columns.iter();
+        let (_, shape) = columns.find(|(column, _)| column.field == field)?;
+        Some(self.resolve(shape, &row.place.path, depth + 1))
+    }
+
+    /// `keyof typeof X`
+    fn keys_of(&self, name: &str, path: &FilePath) -> Option<BTreeSet<Literal>> {
+        match Self::one(&self.constants, name, path) {
+            Some((_, constant)) => object(&constant.value).map(|pairs| {
+                pairs
+                    .iter()
+                    .map(|(key, _)| Literal::Text(key.clone()))
+                    .collect()
+            }),
+            None => Self::one(&self.enums, name, path).map(|(_, members)| {
+                members
+                    .iter()
+                    .map(|(key, _)| Literal::Text(key.clone()))
+                    .collect()
+            }),
         }
     }
 
