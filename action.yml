@@ -32,22 +32,34 @@ runs:
   steps:
     - id: version
       shell: bash
-      # A binary only runs on the system that built it, or on a newer one.
+      # A release has binaries for Linux and macOS. Another source, such as that of main, or another
+      # system builds its own. That one only runs on the system that built it, or on a newer one.
       run: |
         cd "$GITHUB_ACTION_PATH"
-        hash=$(find Cargo.toml Cargo.lock src -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -d ' ' -f 1)
+        hash=$(.github/source-hash.sh)
+        version=$(awk -F'"' '/^version = / { print $2 }' Cargo.toml)
+        release=https://github.com/ownrun/dbtype-lint/releases/download/v$version
+        bin=~/.dbtype-lint/bin
+        mkdir -p "$bin"
+        if [ "$(curl -fsL --connect-timeout 10 --max-time 60 "$release/source.sha256")" = "$hash" ] &&
+          curl -fsL --connect-timeout 10 --max-time 60 "$release/dbtype-lint-$(uname -s)-$(uname -m).tar.gz" | tar -xz -C "$bin" dbtype-lint &&
+          "$bin/dbtype-lint" --version
+        then
+          echo "downloaded=true" >> "$GITHUB_OUTPUT"
+        fi
         echo "key=dbtype-lint-$RUNNER_OS-$RUNNER_ARCH-$ImageOS-$hash" >> "$GITHUB_OUTPUT"
     - id: cache
+      if: steps.version.outputs.downloaded != 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.dbtype-lint
         key: ${{ steps.version.outputs.key }}
-    - if: steps.cache.outputs.cache-hit != 'true'
+    - if: steps.version.outputs.downloaded != 'true' && steps.cache.outputs.cache-hit != 'true'
       shell: bash
       # Cargo would use the settings and toolchain of the project in its folder.
       run: |
         cd "$GITHUB_ACTION_PATH"
-        cargo install --locked --path . --root ~/.dbtype-lint
+        cargo install --locked --force --path . --root ~/.dbtype-lint
     - shell: bash
       env:
         SQL: ${{ inputs.sql }}

@@ -42,8 +42,9 @@ To try it, run [this example](../examples/demo-columns).
 
 ## Use it
 
+[Get the program](../README.md#use), then run it:
+
 ```sh
-cargo install --locked --git https://github.com/ownrun/dbtype-lint
 dbtype-lint --migrations migrations --rust src
 ```
 

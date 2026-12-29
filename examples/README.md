@@ -1,9 +1,8 @@
 # Examples
 
-Each folder has a `run.sh`. It runs the installed linter and builds nothing:
+Each folder has a `run.sh`. It needs [the program](../README.md#use) in your `PATH`, and builds nothing:
 
 ```sh
-cargo install --locked --git https://github.com/ownrun/dbtype-lint
 examples/demo-columns/run.sh
 ```
 

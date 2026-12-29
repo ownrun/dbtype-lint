@@ -11,6 +11,8 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    outputs:
+      is_new: ${{ steps.version.outputs.is_new }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,6 +35,15 @@ jobs:
           sql: tests/fixtures/known/types.sql
           rust: tests/fixtures/known
           known: tests/fixtures/known/all.txt
+      - name: Look for a release of this version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # Unlike `gh release view`, this does not find a draft, which an upload that broke off can leave.
+        run: |
+          version=$(awk -F'"' '/^version = / { print $2 }' Cargo.toml)
+          gh api --silent "repos/$GITHUB_REPOSITORY/releases/tags/v$version" ||
+            echo "is_new=true" >> "$GITHUB_OUTPUT"
 
   # Downloads public projects, so a release does not wait for it.
   projects:
@@ -54,10 +65,58 @@ jobs:
           export -f check
           ls examples/*/result.txt | cut -d / -f 2 | xargs -P 6 -I {} bash -c 'check {}'
 
+  # The pull request with a new version builds them too, so a release does not find out that it cannot.
+  binaries:
+    if: needs.test.outputs.is_new == 'true'
+    needs: test
+    strategy:
+      matrix:
+        include:
+          - { runner: ubuntu-latest, target: x86_64-unknown-linux-musl, system: Linux-x86_64 }
+          - { runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, system: Linux-aarch64 }
+          - { runner: macos-latest, target: aarch64-apple-darwin, system: Darwin-arm64 }
+          - { runner: macos-latest, target: x86_64-apple-darwin, system: Darwin-x86_64 }
+    runs-on: ${{ matrix.runner }}
+    env:
+      TARGET: ${{ matrix.target }}
+      # The names of `uname -s` and `uname -m`, so one command finds the right file.
+      SYSTEM: ${{ matrix.system }}
+      CARGO_PROFILE_RELEASE_STRIP: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.target }}
+      - name: Build
+        run: |
+          case "$TARGET" in *-musl) sudo apt-get install --yes --quiet musl-tools ;; esac
+          rustup target add "$TARGET"
+          cargo build --locked --release --target "$TARGET"
+      - name: Test
+        run: |
+          export PATH="$PWD/target/$TARGET/release:$PATH"
+          for demo in types go typescript java; do
+            (examples/demo-$demo/run.sh || true) | diff "examples/demo-$demo/output.txt" -
+          done
+      - name: Pack
+        run: |
+          mkdir dist
+          cp LICENSE "target/$TARGET/release/dbtype-lint" dist
+          .github/licenses.sh "$TARGET" > dist/THIRD-PARTY.txt
+          tar -czf "dbtype-lint-$SYSTEM.tar.gz" -C dist dbtype-lint LICENSE THIRD-PARTY.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dbtype-lint-${{ matrix.system }}
+          path: dbtype-lint-${{ matrix.system }}.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
   # A new version in Cargo.toml becomes a release as soon as it is on main and the tests pass.
   release:
     if: github.event_name == 'push'
-    needs: test
+    needs: [test, binaries]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -65,10 +124,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
       - name: Release a new version
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           version=$(awk -F'"' '/^version = / { print $2 }' Cargo.toml)
-          gh release view "v$version" ||
-            gh release create "v$version" --target "$GITHUB_SHA" --generate-notes --title "dbtype-lint $version"
+          .github/source-hash.sh > dist/source.sha256
+          gh release create "v$version" dist/* --target "$GITHUB_SHA" --generate-notes --title "dbtype-lint $version"
