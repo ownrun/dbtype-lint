@@ -11,6 +11,8 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    outputs:
+      is_new: ${{ steps.version.outputs.is_new }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,6 +35,15 @@ jobs:
           sql: tests/fixtures/known/types.sql
           rust: tests/fixtures/known
           known: tests/fixtures/known/all.txt
+      - name: Look for a release of this version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # Unlike `gh release view`, this does not find a draft, which an upload that broke off can leave.
+        run: |
+          version=$(awk -F'"' '/^version = / { print $2 }' Cargo.toml)
+          gh api --silent "repos/$GITHUB_REPOSITORY/releases/tags/v$version" ||
+            echo "is_new=true" >> "$GITHUB_OUTPUT"
 
   # Downloads public projects, so a release does not wait for it.
   projects:
@@ -54,8 +65,10 @@ jobs:
           export -f check
           ls examples/*/result.txt | cut -d / -f 2 | xargs -P 6 -I {} bash -c 'check {}'
 
-  # Pull requests build them too, so a release does not find out that they cannot be built.
+  # The pull request with a new version builds them too, so a release does not find out that it cannot.
   binaries:
+    if: needs.test.outputs.is_new == 'true'
+    needs: test
     strategy:
       matrix:
         include:
@@ -86,17 +99,6 @@ jobs:
           export PATH="$PWD/target/$TARGET/release:$PATH"
           for demo in types go typescript java; do
             (examples/demo-$demo/run.sh || true) | diff "examples/demo-$demo/output.txt" -
-          done
-      - name: Temporary, compare the speed
-        if: matrix.runner == 'ubuntu-latest'
-        run: |
-          cargo build --locked --release
-          for project in windmill thingsboard lemmy; do
-            (PATH="$PWD/target/release:$PATH" "examples/$project/run.sh" || true) > /dev/null
-            for one in release "$TARGET/release" release "$TARGET/release"; do
-              echo "$project $one"
-              time (PATH="$PWD/target/$one:$PATH" "examples/$project/run.sh" || true) > /dev/null
-            done
           done
       - name: Pack
         run: |
@@ -132,6 +134,4 @@ jobs:
         run: |
           version=$(awk -F'"' '/^version = / { print $2 }' Cargo.toml)
           .github/source-hash.sh > dist/source.sha256
-          # Unlike `gh release view`, this does not find a draft, which an upload that broke off can leave.
-          gh api --silent "repos/$GITHUB_REPOSITORY/releases/tags/v$version" ||
-            gh release create "v$version" dist/* --target "$GITHUB_SHA" --generate-notes --title "dbtype-lint $version"
+          gh release create "v$version" dist/* --target "$GITHUB_SHA" --generate-notes --title "dbtype-lint $version"
