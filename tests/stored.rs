@@ -241,7 +241,10 @@ fn sql_that_the_database_always_refuses_is_found() -> anyhow::Result<()> {
     let (text, _) = lint(&inside, &["--migrations", ".", "--go", "../go"])?;
     assert_eq!(found(&text), expected, "{text}");
     // Flyway runs this class before the migration that drops the table.
+    let owner = ["differ: this SQL names `tags.id`, but reads nothing called tags"];
     let (text, _) = lint(&folder, &["--migrations", "migrations", "--java", "java"])?;
-    assert_eq!(found(&text), Vec::<&str>::new(), "{text}");
+    assert_eq!(found(&text), owner, "{text}");
+    let (text, _) = lint(&folder, &["--migrations", "migrations", "--rust", "rust"])?;
+    assert_eq!(found(&text), owner, "{text}");
     Ok(())
 }

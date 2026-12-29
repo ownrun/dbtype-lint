@@ -1,4 +1,10 @@
 differ: `ON CONFLICT ON CONSTRAINT lines_price`, but lines has no such key
+differ: no database can read this SQL: `)` comes right after `,`
+differ: no database can read this SQL: `AND` comes right after `AND`
+differ: no database can read this SQL: `FROM` comes right after `,`
+differ: no database can read this SQL: `ON` comes right after `JOIN`
+differ: this SQL names `users.name`, but calls the table u
+differ: this SQL names `users.name`, but reads nothing called users
 differ: this SQL writes NULL to lines.price, which refuses it
 differ: this SQL writes lines.twice, which only the database can fill
 differ: this SQL writes lines.id, which only the database can fill

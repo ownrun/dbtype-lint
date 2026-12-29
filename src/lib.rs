@@ -3,6 +3,7 @@
 //! Reads only source files, both as syntax trees.
 
 pub mod amount;
+mod broken;
 pub mod bytes;
 mod checks;
 pub mod code;

@@ -7,17 +7,18 @@ use std::ops::ControlFlow;
 use std::path::Path;
 use std::sync::Arc;
 
-use proc_macro2::{TokenStream, TokenTree};
+use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use quote::ToTokens as _;
 use sqlparser::ast::{
     Assignment, AssignmentTarget, BinaryOperator, ConflictTarget, Expr, Ident, InTarget, Insert,
     ObjectName, OnConflictAction, OnInsert, Query, Select, SelectItem, SetExpr, Spanned as _,
     Statement, TableFactor, TableObject, Value, Visit as _, Visitor,
 };
-use sqlparser::tokenizer::{Location, Span, Token};
+use sqlparser::tokenizer::{Location, Span, Token, TokenWithSpan};
 use tree_sitter::Node;
 
 use crate::Values;
+use crate::broken::broken;
 use crate::code::{File, Language, children, unescaped};
 use crate::database::Database;
 use crate::java;
@@ -33,6 +34,8 @@ struct Text {
     is_exact: bool,
     /// The code adds more to it.
     is_part: bool,
+    /// The code gives it to `query(...)` or the like as it is.
+    is_run: bool,
 }
 
 /// The tables that a statement names.
@@ -52,6 +55,12 @@ struct Scope {
     writes: usize,
     /// Tables that `WITH` makes.
     with: BTreeSet<String>,
+    /// The names before a column, as in `orders.total`.
+    owners: Vec<(Ident, Ident)>,
+    /// Names that such an owner can have, besides those in `tables`.
+    sources: BTreeSet<String>,
+    /// A source whose name is not known.
+    is_odd: bool,
     /// All tables, also those in subqueries.
     relations: BTreeMap<String, Span>,
     /// Names that `SELECT` gives, as in `count(*) AS total`.
@@ -80,6 +89,21 @@ impl Scope {
 
 impl Visitor for Scope {
     type Break = ();
+
+    fn pre_visit_statement(&mut self, statement: &Statement) -> ControlFlow<()> {
+        // Also an `INSERT` in `WITH`.
+        if let Statement::Insert(insert) = statement {
+            let own = insert.table_alias.iter().map(|one| one.alias.to_string());
+            let row = insert.insert_alias.iter();
+            let row = row.map(|one| one.row_alias.to_string());
+            let names = own.chain(row).map(|name| name.to_lowercase());
+            self.sources.extend(names);
+            if let TableObject::TableName(name) = &insert.table {
+                self.sources.insert(last(&known(name)).to_owned());
+            }
+        }
+        ControlFlow::Continue(())
+    }
 
     fn pre_visit_query(&mut self, query: &Query) -> ControlFlow<()> {
         self.has_others |= query.with.is_some();
@@ -111,14 +135,36 @@ impl Visitor for Scope {
                 args: None,
                 ..
             } => self.add(name, alias.as_ref().map(|alias| alias.name.value.as_str())),
-            _ => self.has_others = true,
+            TableFactor::Table { name, alias, .. } => {
+                self.has_others = true;
+                let own = alias.as_ref().map(|alias| alias.name.value.to_lowercase());
+                self.sources
+                    .insert(own.unwrap_or_else(|| last(&known(name)).to_owned()));
+            }
+            TableFactor::Derived { alias, .. } => {
+                self.has_others = true;
+                let own = alias.iter().map(|alias| alias.name.value.to_lowercase());
+                self.sources.extend(own);
+            }
+            TableFactor::NestedJoin { alias: None, .. } => self.has_others = true,
+            _ => {
+                self.has_others = true;
+                self.is_odd = true;
+            }
         }
         ControlFlow::Continue(())
     }
 
     fn pre_visit_expr(&mut self, expr: &Expr) -> ControlFlow<()> {
         match expr {
-            Expr::Identifier(_) | Expr::CompoundIdentifier(_) => self.named.push(expr.clone()),
+            Expr::Identifier(_) | Expr::CompoundIdentifier(_) => {
+                self.named.push(expr.clone());
+                if let Expr::CompoundIdentifier(parts) = expr
+                    && let [owner, column] = &parts[..]
+                {
+                    self.owners.push((owner.clone(), column.clone()));
+                }
+            }
             Expr::BinaryOp {
                 left,
                 op: BinaryOperator::Eq | BinaryOperator::NotEq,
@@ -553,6 +599,74 @@ fn refused(
     found.collect()
 }
 
+/// `orders.total` in a query that does not read `orders`, or that calls it something else.
+fn unnamed_owner(
+    known: &Known<'_>,
+    scope: &Scope,
+    place: impl Fn(Span) -> Place,
+) -> Option<(String, Finding)> {
+    /// The rows of triggers and of `ON CONFLICT`.
+    const ROWS: &[&str] = &["excluded", "new", "old", "inserted", "deleted"];
+    if scope.is_odd || scope.relations.is_empty() {
+        return None;
+    }
+    let (owner, column) = scope.owners.iter().find(|(owner, _)| {
+        let name = owner.value.to_lowercase();
+        let is_name = name.starts_with(|c: char| c.is_alphabetic() || c == '_');
+        is_name
+            && !ROWS.contains(&name.as_str())
+            && !scope.tables.contains_key(&name)
+            && !scope.sources.contains(&name)
+    })?;
+    // Without a table of the schema, the text can be in another language.
+    let mut names = scope.relations.keys().map(String::as_str);
+    let own = owner.value.to_lowercase();
+    let is_ours = table_of(known.schema, &own).is_some()
+        || names.any(|name| table_of(known.schema, name).is_some());
+    if !is_ours {
+        return None;
+    }
+    let mut tables = scope.tables.iter();
+    let renamed = tables.find(|(_, all)| all.iter().any(|name| last(name) == own));
+    let why = match renamed {
+        Some((alias, _)) => format!("calls the table {alias}"),
+        None => format!("reads nothing called {own}"),
+    };
+    let finding = Finding {
+        kind: Kind::Differ,
+        title: format!("this SQL names `{owner}.{column}`, but {why}"),
+        places: vec![(place(owner.span), "this always fails".to_owned())],
+        notes: Vec::new(),
+    };
+    Some((format!("{own}.{}", column.value.to_lowercase()), finding))
+}
+
+/// `JOIN ON orders`, in a text that names a table of the schema.
+fn unreadable(
+    known: &Known<'_>,
+    tokens: &[TokenWithSpan],
+    place: impl Fn(Span) -> Place,
+) -> Option<(String, Finding)> {
+    let words = tokens.iter().filter_map(|one| match &one.token {
+        Token::Word(word) => Some(word.value.to_lowercase()),
+        _ => None,
+    });
+    let table = words
+        .into_iter()
+        .find_map(|word| table_of(known.schema, &word))?;
+    let (first, second) = broken(known.schema.database, tokens)?;
+    let finding = Finding {
+        kind: Kind::Differ,
+        title: format!(
+            "no database can read this SQL: `{}` comes right after `{}`",
+            second.token, first.token
+        ),
+        places: vec![(place(second.span), "this always fails".to_owned())],
+        notes: Vec::new(),
+    };
+    Some((table.clone(), finding))
+}
+
 /// Tables that a migration dropped or renamed.
 fn dropped(
     known: &Known<'_>,
@@ -872,23 +986,36 @@ fn in_text(known: &Known<'_>, text: &Text, only_writes: bool) -> Vec<(String, Fi
         };
         place(&start.path, Span::new(first(span.start), first(span.end)))
     };
+    let is_whole = !text.is_part && !is_for_another(schema.database, &text.start.path);
+    // Only the running code knows what stands in place of `{{ .Table }}`.
+    let is_filled = text.sql.contains('{');
     let statements = tokens.split(|token| token.token == Token::SemiColon);
-    let statements = statements.filter_map(|tokens| schema.database.parse(tokens).ok());
     statements
-        .flat_map(|statement| {
+        .flat_map(|tokens| {
+            let is_checked = is_whole && !is_filled && !only_writes;
+            // The parser takes some of these words as names, so this comes first.
+            if let Some(found) = is_checked.then(|| unreadable(known, tokens, at)).flatten() {
+                return vec![found];
+            }
+            let Ok(statement) = schema.database.parse(tokens) else {
+                return Vec::new();
+            };
             let mut scope = scope(&statement);
             if only_writes {
                 scope.used.truncate(scope.written);
                 scope.nulls.clear();
             }
             let mut found = wrong(schema, &scope, at);
-            if !text.is_part && !is_for_another(schema.database, &text.start.path) {
+            if is_whole {
                 let named = match only_writes {
                     true => scope.writes,
                     false => scope.named.len(),
                 };
                 found.extend(gone(known, &scope, &text.sql, named, at));
                 found.extend(dropped(known, &scope, at));
+                if text.is_run && !is_filled && !only_writes {
+                    found.extend(unnamed_owner(known, &scope, at));
+                }
                 found.extend(refused(known, &scope, &statement, at));
                 if let Statement::Insert(insert) = &statement {
                     found.extend(left_out(known, insert, at));
@@ -909,7 +1036,7 @@ fn texts(language: Language, file: File<'_>) -> Vec<Text> {
             if let Ok(source) = syn::parse_file(file.text) {
                 let items = without_tests(source.items);
                 let tokens = items.iter().map(quote::ToTokens::to_token_stream);
-                rust_texts(tokens.collect(), file.path, &mut found);
+                rust_texts(tokens.collect(), file.path, false, &mut found);
             }
         }
         _ => {
@@ -950,10 +1077,30 @@ fn without_tests(items: Vec<syn::Item>) -> Vec<syn::Item> {
     kept.collect()
 }
 
-fn rust_texts(tokens: TokenStream, path: &Arc<Path>, found: &mut Vec<Text>) {
+/// `query_as`, `fetchOne` and other names of functions that run SQL.
+fn is_runner(name: &str) -> bool {
+    let name = name.to_lowercase();
+    let words = ["query", "exec", "select", "get", "prepare", "fetch"];
+    words.iter().any(|word| name.contains(word)) && !name.contains("builder")
+}
+
+/// `is_run` says whether the tokens are what `query!(...)` gets.
+fn rust_texts(tokens: TokenStream, path: &Arc<Path>, is_run: bool, found: &mut Vec<Text>) {
+    // Something like `"SELECT ..." + $rest`, in a macro.
+    let is_sum = |token: &TokenTree| matches!(token, TokenTree::Punct(one) if one.as_char() == '+');
+    let is_run = is_run && !tokens.clone().into_iter().any(|token| is_sum(&token));
+    let mut name = String::new();
     for token in tokens {
         match token {
-            TokenTree::Group(group) => rust_texts(group.stream(), path, found),
+            TokenTree::Ident(ident) => name = ident.to_string(),
+            // The dot in `query(...).bind(...)`, or the comma after an argument.
+            TokenTree::Punct(one) if matches!(one.as_char(), '.' | ',' | ';') => name.clear(),
+            TokenTree::Group(group) => {
+                let is_call = group.delimiter() == Delimiter::Parenthesis;
+                let is_run = is_call && is_runner(&name);
+                rust_texts(group.stream(), path, is_run, found);
+                name.clear();
+            }
             TokenTree::Literal(literal) => {
                 let raw = literal.to_string();
                 if let Ok(text) = syn::parse_str::<syn::LitStr>(&raw) {
@@ -970,10 +1117,11 @@ fn rust_texts(tokens: TokenStream, path: &Arc<Path>, found: &mut Vec<Text>) {
                         start,
                         is_exact: raw.starts_with('r') || !raw.contains('\\'),
                         is_part: false,
+                        is_run,
                     });
                 }
             }
-            TokenTree::Ident(_) | TokenTree::Punct(_) => {}
+            TokenTree::Punct(_) => {}
         }
     }
 }
@@ -1011,6 +1159,72 @@ fn is_part(node: Node<'_>) -> bool {
         ];
         kinds.contains(&parent.kind())
     })
+}
+
+/// The name of the function that gets this, if it is an argument.
+fn called<'a>(file: File<'a>, node: Node<'_>) -> Option<&'a str> {
+    let mut list = node.parent()?;
+    if list.kind() == "value_argument" {
+        list = list.parent()?;
+    }
+    if !["argument_list", "arguments", "value_arguments"].contains(&list.kind()) {
+        return None;
+    }
+    let before = file
+        .text
+        .get(list.parent()?.start_byte()..list.start_byte())?;
+    // `queryForObject<User>` in TypeScript.
+    let name = before.split('<').next().unwrap_or(before).trim_end();
+    name.rsplit(['.', ' ']).next()
+}
+
+/// Whether the code runs the text as it is: `db.Query("...")`, `@SqlQuery("...")`, or a variable
+/// that is only used in this way.
+fn is_run(file: File<'_>, node: Node<'_>) -> bool {
+    if let Some(name) = called(file, node) {
+        return is_runner(name);
+    }
+    let mut above = node;
+    while let Some(parent) = above.parent() {
+        let (kind, name) = (parent.kind(), parent.child_by_field_name("name"));
+        if kind == "annotation" {
+            return name.is_some_and(|name| is_runner(file.text(name)));
+        }
+        let left = parent.child_by_field_name("left");
+        let name = match kind {
+            "expression_list" | "annotation_argument_list" | "element_value_pair" => None,
+            "short_var_declaration" => left,
+            "const_spec" | "var_spec" | "variable_declarator" => name,
+            _ => return false,
+        };
+        if let Some(name) = name {
+            return is_only_run(file, name);
+        }
+        above = parent;
+    }
+    false
+}
+
+/// Whether every use of the variable gives it to a function that runs it.
+fn is_only_run(file: File<'_>, name: Node<'_>) -> bool {
+    let mut block = name;
+    while let Some(parent) = block.parent() {
+        block = parent;
+        if ["block", "statement_block"].contains(&block.kind()) {
+            break;
+        }
+    }
+    let (text, declared) = (file.text(name), name.byte_range());
+    let mut uses = Vec::new();
+    let mut open = vec![block];
+    while let Some(node) = open.pop() {
+        let is_name = node.kind().ends_with("identifier") && file.text(node) == text;
+        if is_name && !declared.contains(&node.start_byte()) {
+            uses.push(called(file, node).is_some_and(is_runner));
+        }
+        open.extend(children(node));
+    }
+    !uses.is_empty() && uses.iter().all(|is_run| *is_run)
 }
 
 fn tree_texts(file: File<'_>, node: Node<'_>, found: &mut Vec<Text>) {
@@ -1053,6 +1267,7 @@ fn tree_texts(file: File<'_>, node: Node<'_>, found: &mut Vec<Text>) {
                 sql,
                 start,
                 is_exact: is_raw || !inner.contains('\\'),
+                is_run: is_run(file, node),
                 is_part: is_part(node)
                     || ["%s", "%d", "%v", "%q"]
                         .iter()
