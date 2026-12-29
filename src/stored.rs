@@ -1,13 +1,14 @@
 //! Compare every column with its field, also without a rule: whether both can hold NULL, whether every
 //! number fits, and whether the column is there at all.
 
+use crate::Values;
 use crate::code::Language;
+use crate::compare::{label, plain};
 use crate::report::{Finding, Kind, Place};
 use crate::rust::{Crate, Field};
 use crate::sql::database::Database;
 use crate::sql::{Item, Schema};
 use crate::values::amount::Amounts;
-use crate::{Values, label, plain};
 
 /// What the language itself holds in a field.
 #[derive(Debug, Clone)]
