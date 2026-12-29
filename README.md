@@ -209,6 +209,9 @@ These checks need no rule and no type with a name. They are about fields that ma
 | `ON DELETE SET NULL can never empty orders.owner_id` | the column is `NOT NULL` |
 | ``the table orders has no column `totl`, which this SQL names`` | `SELECT id FROM orders WHERE totl > 5` |
 | `an INSERT leaves out orders.total, which needs a value` | the column is `NOT NULL` and has no default |
+| `an INSERT into orders names 3 columns and has 2 values` | `INSERT INTO orders (id, code, total) VALUES ($1, $2)` |
+| `` `ON CONFLICT (code)` needs a unique index of orders on these columns`` | no key or unique index has exactly these columns |
+| `this SQL compares orders.note with NULL, which is never true` | `WHERE note = NULL` in place of `IS NULL` |
 
 - **NULL** is only checked where reading it fails or breaks the type: structs with `FromRow`, `Queryable`
   or `DeriveEntityModel`, Go fields with a `db` tag, TypeScript types, and
@@ -220,9 +223,11 @@ These checks need no rule and no type with a name. They are about fields that ma
 - **Values in SQL** are looked for in the texts of the code, in partial indexes, and in rules over several
   columns. A query that is put together from parts, or whose columns are not clear, is skipped. So are
   tests, and code in a folder of migrations.
-- **SQL that always fails:** a query that names a column its table does not have, and an `INSERT` without a
-  column that needs a value. The linter is silent if a trigger can fill the column, if the code creates or
-  changes the table itself, or if the query has several unknown names, as it is then for another database.
+- **SQL that always fails:** a query that names a column its table does not have, an `INSERT` without a
+  column that needs a value or with the wrong number of values, and `ON CONFLICT` without its unique index.
+  The linter is silent if a trigger can fill the column, if the code creates or changes the table itself, or
+  if the query has several unknown names, as it is then for another database. It is also silent about
+  `ON CONFLICT` if a block such as `DO $$ ... $$` changes a key of the table.
 - **SQLite** keeps any value in any column, so sizes and kinds are not checked there.
 
 ## The order of a change
