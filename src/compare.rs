@@ -3,7 +3,9 @@
 use crate::known::KnownLine;
 use crate::report::{Finding, Kind, Place, Unreadable};
 use crate::rust::{Field, Held};
+use crate::stored::is_shared;
 use crate::values::amount::Amounts;
+use crate::values::rule::Rule;
 use crate::{Partly, Values, rust, sql};
 
 /// The name without schema, separators and capitals. `context.space_name` and `SpaceName` are equal.
@@ -189,9 +191,17 @@ impl Pairs {
         let item = schema.items.get(name)?;
         let (table, column) = name.rsplit_once('.')?;
         let fields = source.fields(table, column);
-        let Some(first) = fields.first().filter(|_| item.has_rule()) else {
-            return Some(unnamed);
+        let Some(first) = fields.first() else {
+            // Structs that hold others, or have another name, are not followed.
+            let why = match source.rows_of(table).next() {
+                Some(row) => format!("the linter found no field for it in {}", row.name),
+                None => format!("the linter found no {} type for its table", self.code),
+            };
+            return Some(because(unnamed, &why));
         };
+        if !item.has_rule() {
+            return Some(without_rule(source, &fields, unnamed));
+        }
         let places = || {
             let labels = fields.iter().map(|field| match field.held {
                 Held::Type(ty) => format!("{} holds {}", field.name, ty.name),
@@ -243,6 +253,35 @@ impl Pairs {
             return refuse("its struct could belong to several tables");
         }
         self.compare_held(schema, source, (name, item), ty, places().collect())
+    }
+
+    /// Compare a column that no field leads to a type with the one that has a fitting name. That is
+    /// a guess, so a difference is only a `maybe`, and what cannot be compared says nothing.
+    pub(super) fn guess(&self, schema: &sql::Schema, source: &rust::Crate, name: &str) -> Self {
+        let mut own = Self {
+            code: self.code,
+            ..Self::default()
+        };
+        let guess = || {
+            let item = schema.items.get(name).filter(|item| item.has_rule())?;
+            let (table, column) = name.rsplit_once('.')?;
+            let tables: Vec<_> = schema.tables.keys().map(String::as_str).collect();
+            let ty = source.named_after(&tables, table, column)?;
+            (!is_shared(schema, name)).then_some((item, ty))
+        };
+        let Some((item, ty)) = guess() else {
+            return own;
+        };
+        own.compare_held(schema, source, (name, item), ty, Vec::new());
+        for one in &mut own.findings {
+            one.kind = Kind::Maybe;
+            one.rule = Some("guessed-type");
+            one.notes.push(format!(
+                "only their names fit, so a line `{name} = {}` in the file for `--known` makes it certain",
+                ty.name
+            ));
+        }
+        own
     }
 
     /// Compare a column or an SQL type with the Rust type that its line in the list names.
@@ -357,6 +396,42 @@ fn without_line_end(
         .ascii
         .filter(|ascii| !strict.differences(ascii, code).is_empty());
     reading
+}
+
+/// Say what the code has for a column without a rule.
+fn without_rule(source: &rust::Crate, fields: &[Field<'_>], mut unnamed: Finding) -> Finding {
+    let types = fields.iter().filter_map(|field| match field.held {
+        Held::Type(ty) => Some((field, ty)),
+        _ => None,
+    });
+    if let Some((field, ty)) = types.into_iter().next() {
+        let any = Values::Text(Rule::any());
+        let what = match source.values_beside(ty, &any) {
+            Ok(one) if one.values != any && ty.is_open() => "which names values",
+            Ok(one) if one.values != any => "which has a rule",
+            Ok(one) if one.unread.is_none() => "which takes any text too",
+            _ => "whose rule is not clear",
+        };
+        let label = format!("{} holds {}, {what}", field.name, ty.name);
+        unnamed.places.push((field.place.clone(), label));
+        return unnamed;
+    }
+    let Some(first) = fields.first() else {
+        return unnamed;
+    };
+    let why = match first.held {
+        Held::Unclear(_) => format!("the type of {} is unclear", first.name),
+        _ => format!("the linter found no rule for {}", first.name),
+    };
+    because(unnamed, &why)
+}
+
+/// Say why there is nothing to compare the column with.
+fn because(mut unnamed: Finding, why: &str) -> Finding {
+    if let Some((_, label)) = unnamed.places.first_mut() {
+        *label = format!("{label}, and {why}");
+    }
+    unnamed
 }
 
 pub(super) const fn label(item: &sql::Item) -> &'static str {

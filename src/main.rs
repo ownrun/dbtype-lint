@@ -6,7 +6,7 @@ use std::process::ExitCode;
 use clap::Parser;
 use dbtype_lint::check;
 use dbtype_lint::code::Language;
-use dbtype_lint::queries::ignore::RULES;
+use dbtype_lint::queries::ignore::{MAYBE, RULES};
 use dbtype_lint::report::{Kind, Printer, github_errors};
 use dbtype_lint::sql::database::Database;
 
@@ -111,9 +111,9 @@ fn main() -> anyhow::Result<ExitCode> {
         arguments.since.as_deref(),
     )?;
     report.findings.retain(|one| {
-        // A length is as much about the field as about the column.
+        // These are as much about the code as about the column.
         let count = match one.rule {
-            Some("text-length") => one.places.len(),
+            Some(rule) if MAYBE.contains(&rule) => one.places.len(),
             _ => 1,
         };
         !arguments.ignore.iter().any(|(rule, path)| {

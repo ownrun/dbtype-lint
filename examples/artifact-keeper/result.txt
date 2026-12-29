@@ -27,6 +27,8 @@ match: repository_type and RepositoryType
 match: sync_status and SyncStatus
 match: sync_status and SyncStatus
 match: license_policies.action and PolicyAction
+match: age_gate_reviews.status and AgeGateReviewStatus
+match: migration_items.status and MigrationItemStatus
 left out: backup_schedule_runs: a rule over status, completed_at (code/backend/migrations/185_backup_schedule_runs.sql:23)
 left out: password_expiry_notifications: a rule over sent_at, status, claimed_by, claim_token, claimed_at, claim_expires_at (code/backend/migrations/186_password_expiry_notification_claims.sql:19)
 left out: peer_connections: a rule over source_peer_id, target_peer_id (code/backend/migrations/036_peer_mesh_network.sql:243)
@@ -69,4 +71,4 @@ differ: sync_status and SyncStatus accept different values
 differ: plugin_config.value can be NULL, and PluginConfig.value cannot
 differ: an INSERT leaves out artifact_metadata.format, which needs a value
   = rule: missing-value
-21 match, 0 partly, 6 differ, 0 missing, 454 unnamed, 0 not checked, 23 left out
+23 match, 0 partly, 6 differ, 0 missing, 452 unnamed, 0 not checked, 23 left out

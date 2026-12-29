@@ -59,4 +59,4 @@ of the columns to skip.
 ## When it does not help
 
 - The database has no rule, only a plain `text` column.
-- The mistake is in a query. It only compares types.
+- The code puts a query together from parts. It checks only queries that it can read as a whole.

@@ -6,6 +6,7 @@ match: notificationrule.trigger_type and NotificationTriggerType
 match: project.classifier and Classifier
 match: project.collection_logic and ProjectCollectionLogic
 match: workload_identity_provider.type and WorkloadIdentityProvider$Type
+match: package_metadata_resolution.status and PackageMetadataResolutionStatus
 left out: project: a rule over classifier, collection_logic (code/migration/src/main/resources/org/dependencytrack/migration/V202605022031__init.sql:886)
 left out: project: a rule over collection_logic, collection_tag_id (code/migration/src/main/resources/org/dependencytrack/migration/V202605022031__init.sql:888)
 left out: user: a rule over type, subject_identifier (code/migration/src/main/resources/org/dependencytrack/migration/V202605022031__init.sql:1265)
@@ -20,4 +21,4 @@ differ: severity and VulnerabilityPolicyRating$Severity accept different values
   = example: only SQL accepts "UNASSIGNED"
 not checked: cannot compare component_property.propertytype: the type of its field is unclear
 not checked: cannot compare package_metadata.purl: the type of its field is unclear
-8 match, 0 partly, 1 differ, 0 missing, 245 unnamed, 2 not checked, 9 left out
+9 match, 0 partly, 1 differ, 0 missing, 244 unnamed, 2 not checked, 9 left out

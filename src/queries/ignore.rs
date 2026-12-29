@@ -6,11 +6,12 @@ use std::sync::Arc;
 
 use crate::report::{Finding, Kind, Place};
 
-/// What the checks of SQL in the code are called, and the one of plain lengths.
+/// What the checks of SQL in the code are called, and those that are always a `maybe`.
 pub const RULES: &[&str] = &[
     "broken-sql",
     "conflict-key",
     "dropped-table",
+    "guessed-type",
     "impossible-value",
     "missing-value",
     "null-comparison",
@@ -20,6 +21,9 @@ pub const RULES: &[&str] = &[
     "unread-table",
     "value-count",
 ];
+
+/// These are about a column and a type in the code, and both can have the comment.
+pub const MAYBE: &[&str] = &["guessed-type", "text-length"];
 
 struct Comment<'a> {
     rule: &'a str,
@@ -84,8 +88,8 @@ impl<'a> Ignores<'a> {
 
     /// So that nobody keeps a comment that hides nothing.
     pub fn unused(self) -> impl Iterator<Item = Finding> {
-        // A run with other code or another database can need the comment about a length.
-        let is_unused = |one: &Comment<'_>| !one.is_used.get() && one.rule != "text-length";
+        // A run with other code or another database can need these comments.
+        let is_unused = |one: &Comment<'_>| !one.is_used.get() && !MAYBE.contains(&one.rule);
         let unused = self.0.into_iter().filter(is_unused);
         unused.map(|one| {
             let (title, label, notes) = match one.rule {

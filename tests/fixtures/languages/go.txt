@@ -113,18 +113,30 @@ unnamed: public.orders.label needs a type of its own
   |
 9 |     label varchar(3) NOT NULL,
   |     ^^^^^ this column takes any text
+   --> go/models/order.go:100:2
+    |
+100 | 	Label  Label
+    |  ^^^^^ Order.Label holds Label, which names values
 
 unnamed: public.orders.note needs a type of its own
  --> schema.sql:8:5
   |
 8 |     note varchar(5) NOT NULL,
   |     ^^^^ this column takes any text
+  --> go/models/order.go:99:2
+   |
+99 | 	Note   Note
+   |  ^^^^ Order.Note holds Note, which names values
 
 unnamed: public.people.nick needs a type of its own
   --> schema.sql:26:5
    |
 26 |     nick varchar(20) NOT NULL,
    |     ^^^^ this column takes any text
+  --> go/people/person.go:76:2
+   |
+76 | 	Nick   *Nick        `db:"nick"`
+   |  ^^^^ Person.Nick holds Nick, which has a rule
 
 unnamed: public.user_accounts.plan needs a type of its own
   --> schema.sql:19:5

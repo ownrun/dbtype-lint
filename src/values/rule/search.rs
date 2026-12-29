@@ -180,7 +180,7 @@ type Position = (Vec<Option<Progress>>, Option<String>);
 /// Reads both rules side by side, one character at a time, and keeps each different state once.
 /// Characters that no set tells apart lead to the same state, so one of them stands for all.
 fn shortest(a: &Rule, b: &Rule, wanted: impl Fn(bool, bool) -> bool) -> Option<String> {
-    // Without this, a limit of a million characters takes minutes.
+    // Without this, a limit of a million characters takes seconds.
     if a == b {
         return None;
     }
@@ -213,8 +213,11 @@ fn shortest(a: &Rule, b: &Rule, wanted: impl Fn(bool, bool) -> bool) -> Option<S
         .max()
         .unwrap_or(0);
     let start = cases.iter().map(|case| Some(case.start())).collect();
-    let mut states: BTreeMap<Position, String> =
-        BTreeMap::from([((start, Some(String::new())), String::new())]);
+    // The last character of each text, and where the text before it is. A copy of the whole text in
+    // each state takes minutes for a million characters.
+    let mut texts: Vec<(usize, char)> = Vec::new();
+    let mut states: BTreeMap<Position, Option<usize>> =
+        BTreeMap::from([((start, Some(String::new())), None)]);
     let mut seen: BTreeSet<Position> = BTreeSet::new();
     let mut count = 0;
     while !states.is_empty() {
@@ -227,11 +230,14 @@ fn shortest(a: &Rule, b: &Rule, wanted: impl Fn(bool, bool) -> bool) -> Option<S
             let (in_a, in_b) = answers.split_at(a.0.len());
             wanted(in_a.contains(&true), in_b.contains(&true))
         });
-        if let Some((_, text)) = found {
-            return Some(text.clone());
+        if let Some((_, last)) = found {
+            let before = |(at, _): &(usize, char)| texts.get(*at);
+            let all = std::iter::successors(last.and_then(|at| texts.get(at)), |one| before(one));
+            let text: Vec<_> = all.map(|(_, c)| *c).collect();
+            return Some(text.into_iter().rev().collect());
         }
         let mut next = BTreeMap::new();
-        states.iter().for_each(|((progress, word), text)| {
+        states.iter().for_each(|((progress, word), last)| {
             alphabet.iter().for_each(|c| {
                 let progress: Vec<_> = cases
                     .iter()
@@ -245,8 +251,11 @@ fn shortest(a: &Rule, b: &Rule, wanted: impl Fn(bool, bool) -> bool) -> Option<S
                     .as_ref()
                     .map(|word| format!("{word}{c}"))
                     .filter(|start| words.iter().any(|word| word.starts_with(start)));
-                next.entry((progress, word))
-                    .or_insert_with(|| format!("{text}{c}"));
+                next.entry((progress, word)).or_insert_with(|| {
+                    // Nothing is at the largest place, so the first character has none before it.
+                    texts.push((last.unwrap_or(usize::MAX), *c));
+                    Some(texts.len() - 1)
+                });
             });
         });
         count += 1;
@@ -405,6 +414,10 @@ mod tests {
         let limited = open.and(&Rule::length(0, Some(4096)));
         let text = first_difference(&open, &limited).unwrap_or_default();
         assert_eq!(text.chars().count(), 4097);
+        // This took minutes.
+        let long = Rule::length(0, Some(200_000));
+        let text = beyond(&Rule::any(), &long).unwrap_or_default();
+        assert_eq!(text.chars().count(), 200_001);
         let twice = open
             .and(&Rule::beyond(set("a")))
             .and(&Rule::beyond(set("b")));
