@@ -24,10 +24,10 @@ use std::sync::Arc;
 use anyhow::Context as _;
 use code::Language;
 use compare::{Pairs, plain};
-use known::{accept_known, known_lines, unnamed};
+use known::{KnownLine, accept_known, known_lines, unnamed};
 #[cfg(test)]
 use load::read_code;
-use load::{files, old_version, read};
+use load::{Loaded, files, old_version, read};
 use queries::Coverage;
 use queries::ignore::Ignores;
 use report::{Finding, Kind, Place, Unreadable};
@@ -105,47 +105,11 @@ pub fn check(
     let (links, kept): (Vec<_>, Vec<_>) = lines.into_iter().partition(|line| {
         line.ty.is_some() && (unnamed.contains_key(&line.column) || is_type(&line.column))
     });
-    let mut pairs = Pairs {
-        code: language.name(),
-        ..Pairs::default()
-    };
-    schema
-        .items
-        .iter()
-        .filter(|(name, item)| item.is_type && links.iter().all(|line| line.column != **name))
-        .for_each(|(name, item)| pairs.compare(schema, source, name, item));
-    findings.append(&mut pairs.findings);
-    links
-        .iter()
-        .for_each(|line| pairs.compare_link(schema, source, line));
-    links.iter().for_each(|line| {
-        unnamed.remove(&line.column);
-    });
-    unnamed = unnamed
-        .into_iter()
-        .filter_map(|(name, finding)| {
-            let finding = pairs.compare_column(schema, source, &name, finding)?;
-            Some((name, finding))
-        })
-        .collect();
+    let mut pairs = compare_all(schema, source, &links, &mut unnamed);
     findings.append(&mut pairs.findings);
     let all = unnamed.len();
     let mut others = stored::findings(schema, source);
-    let mut in_schema = queries::in_schema(schema);
-    for (path, text) in &sources {
-        if code.iter().any(|(one, _)| **one == **path) {
-            continue;
-        }
-        let ignores = Ignores::new(&Arc::from(path.as_path()), text);
-        in_schema.retain(|(_, one)| {
-            let place = one.places.first().map(|(place, _)| place);
-            let line = place.filter(|place| *place.path == **path);
-            let line = line.map_or(0, |place| place.line);
-            !one.rule.is_some_and(|rule| ignores.has(rule, [line; 2]))
-        });
-        others.extend(ignores.unused().map(|one| (String::new(), one)));
-    }
-    others.extend(in_schema);
+    others.extend(in_sql(schema, &sources, code));
     let (in_code, coverage) = queries::in_code(schema, language, code, false);
     others.extend(in_code);
     let (listed, kept): (Vec<_>, Vec<_>) = kept
@@ -178,6 +142,63 @@ pub fn check(
         order,
         sources,
     })
+}
+
+/// Compare all types and columns. Those that are compared are not in `unnamed` anymore.
+fn compare_all(
+    schema: &sql::Schema,
+    source: &rust::Crate,
+    links: &[KnownLine],
+    unnamed: &mut BTreeMap<String, Finding>,
+) -> Pairs {
+    let mut pairs = Pairs {
+        code: source.language.name(),
+        ..Pairs::default()
+    };
+    schema
+        .items
+        .iter()
+        .filter(|(name, item)| item.is_type && links.iter().all(|line| line.column != **name))
+        .for_each(|(name, item)| pairs.compare(schema, source, name, item));
+    links
+        .iter()
+        .for_each(|line| pairs.compare_link(schema, source, line));
+    links.iter().for_each(|line| {
+        unnamed.remove(&line.column);
+    });
+    *unnamed = std::mem::take(unnamed)
+        .into_iter()
+        .filter_map(|(name, finding)| {
+            let finding = pairs.compare_column(schema, source, &name, finding)?;
+            Some((name, finding))
+        })
+        .collect();
+    pairs
+}
+
+/// Mistakes in the SQL files alone, without those that a comment there ignores.
+fn in_sql(
+    schema: &sql::Schema,
+    sources: &BTreeMap<PathBuf, String>,
+    code: &[Loaded],
+) -> Vec<(String, Finding)> {
+    let mut found = Vec::new();
+    let mut in_schema = queries::in_schema(schema);
+    for (path, text) in sources {
+        if code.iter().any(|(one, _)| **one == **path) {
+            continue;
+        }
+        let ignores = Ignores::new(&Arc::from(path.as_path()), text);
+        in_schema.retain(|(_, one)| {
+            let place = one.places.first().map(|(place, _)| place);
+            let line = place.filter(|place| *place.path == **path);
+            let line = line.map_or(0, |place| place.line);
+            !one.rule.is_some_and(|rule| ignores.has(rule, [line; 2]))
+        });
+        found.extend(ignores.unused().map(|one| (String::new(), one)));
+    }
+    found.extend(in_schema);
+    found
 }
 
 /// Defaults that break the rule of their column or type. PostgreSQL only fails when a row needs one.
