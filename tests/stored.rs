@@ -248,3 +248,42 @@ fn sql_that_the_database_always_refuses_is_found() -> anyhow::Result<()> {
     assert_eq!(found(&text), owner, "{text}");
     Ok(())
 }
+
+/// A place such as `?`, `{}` or `${id}` is a value only where nothing else can stand.
+#[test]
+fn sql_with_values_and_joined_texts_is_read() -> anyhow::Result<()> {
+    let folder = PathBuf::from(FIXTURES).with_file_name("filled");
+    let cases = [
+        (
+            "go",
+            8,
+            "11 checked, 6 skipped, 1 about tables that are not in the SQL files, 1 not known to the parser, 4 put together from parts",
+        ),
+        (
+            "typescript",
+            3,
+            "4 checked, 3 skipped, 3 put together from parts",
+        ),
+        ("rust", 2, "2 checked, 2 skipped, 2 put together from parts"),
+        ("java", 1, "1 checked, 0 skipped"),
+    ];
+    for (language, count, coverage) in cases {
+        let option = format!("--{language}");
+        let (text, _) = lint(&folder, &["--migrations", "migrations", &option, language])?;
+        let mut names: Vec<_> = found(&text)
+            .iter()
+            .filter_map(|line| line.split('`').nth(1))
+            .filter(|name| *name != "gone")
+            .map(str::to_owned)
+            .collect();
+        names.sort();
+        let expected: Vec<_> = (1..=count).map(|at| format!("a{at}")).collect();
+        assert_eq!(names, expected, "{text}");
+        assert!(text.contains(coverage), "{text}");
+    }
+    // Each piece keeps its place.
+    let (text, _) = lint(&folder, &["--migrations", "migrations", "--go", "go"])?;
+    assert!(text.contains("go/users.go:9:10"), "{text}");
+    assert!(text.contains("users.state can never hold `gone`"), "{text}");
+    Ok(())
+}

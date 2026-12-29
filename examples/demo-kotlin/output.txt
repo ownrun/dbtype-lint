@@ -37,3 +37,4 @@ differ: jobs.status can never hold `finished`
   |     ^^^^^^ the SQL column
 
 0 match, 0 partly, 3 differ, 0 missing, 0 unnamed, 0 not checked, 0 left out
+SQL in the code: 1 checked, 0 skipped

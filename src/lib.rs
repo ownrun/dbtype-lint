@@ -9,6 +9,7 @@ mod checks;
 pub mod code;
 pub mod database;
 mod dropped;
+mod filled;
 pub mod go;
 mod go_checks;
 mod java;
@@ -17,7 +18,7 @@ pub mod migrations;
 mod order;
 pub mod pattern;
 pub mod prisma;
-mod queries;
+pub mod queries;
 pub mod report;
 pub mod rule;
 pub mod rust;
@@ -37,6 +38,7 @@ use bytes::Bytes;
 use code::Language;
 use database::Database;
 use prisma::{Prisma, is_prisma};
+use queries::Coverage;
 use report::{Finding, Kind, Place, Unreadable};
 use rule::Rule;
 use rust::{Field, Held};
@@ -174,6 +176,8 @@ pub struct Report {
     pub known: usize,
     /// Rules that no type can hold, with their places. They are not compared.
     pub left_out: Vec<(String, Place)>,
+    /// The SQL in the code.
+    pub coverage: Coverage,
     /// What has to come first, the migration or the code.
     pub order: Vec<String>,
     pub sources: BTreeMap<PathBuf, String>,
@@ -280,7 +284,8 @@ pub fn check(
     let all = unnamed.len();
     let mut others = stored::findings(schema, source);
     others.extend(queries::in_schema(schema));
-    others.extend(queries::in_code(schema, language, code, false));
+    let (in_code, coverage) = queries::in_code(schema, language, code, false);
+    others.extend(in_code);
     let (listed, kept): (Vec<_>, Vec<_>) = kept
         .into_iter()
         .partition(|line| others.iter().any(|(name, _)| *name == line.column));
@@ -307,6 +312,7 @@ pub fn check(
         findings,
         known,
         left_out: left_out(schema),
+        coverage,
         order,
         sources,
     })
