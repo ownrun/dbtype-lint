@@ -167,6 +167,7 @@ impl<'a> File<'a> {
     pub fn unread(&self, node: Node<'_>, language: Language) -> Finding {
         Finding {
             kind: Kind::NotChecked,
+            rule: None,
             title: format!("cannot read this {} code", language.name()),
             places: vec![(self.place(node), "this is not in the grammar".to_owned())],
             notes: Vec::new(),

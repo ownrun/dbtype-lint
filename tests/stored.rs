@@ -287,3 +287,55 @@ fn sql_with_values_and_joined_texts_is_read() -> anyhow::Result<()> {
     assert!(text.contains("users.state can never hold `gone`"), "{text}");
     Ok(())
 }
+
+#[test]
+fn findings_can_be_ignored_or_only_maybe_wrong() -> anyhow::Result<()> {
+    let folder = PathBuf::from(FIXTURES).with_file_name("ignore");
+    let options = ["--migrations", "migrations", "--go", "go"];
+    let (text, _) = lint(&folder, &options)?;
+    let outdated = |text: &str| {
+        text.lines()
+            .filter(|one| one.starts_with("outdated"))
+            .count()
+    };
+    let differ = |text: &str| -> Vec<String> {
+        let own = found(text).into_iter();
+        let own = own.filter(|line| line.starts_with("differ"));
+        own.map(str::to_owned).collect()
+    };
+    let sure = [
+        "differ: the table users has no column `a4`, which this SQL names",
+        "differ: the table users has no column `a3`, which this SQL names",
+    ];
+    assert_eq!(differ(&text), sure, "{text}");
+    assert!(
+        text.contains("nothing here breaks the rule null-comparison"),
+        "{text}"
+    );
+    assert!(text.contains("this comment names no rule"), "{text}");
+    assert_eq!(outdated(&text), 2, "{text}");
+    assert!(text.contains("  = rule: unknown-column"), "{text}");
+    assert!(
+        text.contains("Maybe wrong: 2, see them with --maybe"),
+        "{text}"
+    );
+    assert!(!text.contains("maybe: "), "{text}");
+
+    let (text, _) = lint(&folder, &[&options[..], &["--maybe"]].concat())?;
+    assert!(
+        text.contains("maybe: the table users has no column `a5`"),
+        "{text}"
+    );
+    assert!(text.contains("maybe: this SQL names `orders.id`"), "{text}");
+
+    for ignored in ["unknown-column", "unknown-column=go/users.go"] {
+        let (text, _) = lint(&folder, &[&options[..], &["--ignore", ignored]].concat())?;
+        assert_eq!(differ(&text), Vec::<String>::new(), "{text}");
+    }
+    let (text, _) = lint(
+        &folder,
+        &[&options[..], &["--ignore", "unknown-column=src"]].concat(),
+    )?;
+    assert_eq!(differ(&text), sure, "{text}");
+    Ok(())
+}

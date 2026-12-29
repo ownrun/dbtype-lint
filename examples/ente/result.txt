@@ -51,10 +51,15 @@ differ: storage_bonus.type and BonusType accept different values
   = value: only SQL has `ANNIVERSARY`
   = example: only SQL accepts "ANNIVERSARY"
 differ: space_messages.kind can never hold `post_like`
+  = rule: impossible-value
 differ: space_messages.kind can never hold `post_like`
+  = rule: impossible-value
 differ: space_messages.kind can never hold `friend_added`
+  = rule: impossible-value
 differ: space_messages.kind can never hold `post_like`
+  = rule: impossible-value
 differ: space_messages.kind can never hold `friend_added`
+  = rule: impossible-value
 missing: the SQL type collection_file_moderation has no Go type
 missing: the SQL type role_enum has no Go type
 missing: the SQL type s3region has no Go type

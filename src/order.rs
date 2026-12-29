@@ -130,6 +130,7 @@ pub fn order(
     let is_stuck = !new_code.is_empty() && !old_code.is_empty();
     let finding = is_stuck.then(|| Finding {
         kind: Kind::Differ,
+        rule: None,
         title: format!("the change since {since} has no safe order, split it"),
         places: Vec::new(),
         notes: all.clone(),

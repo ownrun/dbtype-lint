@@ -22,6 +22,7 @@ use crate::broken::broken;
 use crate::code::{File, Language, children, unescaped};
 use crate::database::Database;
 use crate::filled::filled;
+use crate::ignore::Ignores;
 use crate::java;
 use crate::migrations::{known, last};
 use crate::report::{Finding, Kind, Place};
@@ -440,8 +441,8 @@ fn tables_of<'a>(scope: &'a Scope, sql: &str, expr: &Expr) -> Option<(Vec<&'a St
     (!is_other).then(|| (scope.tables.values().flatten().collect(), column.clone()))
 }
 
-/// A column that is not in its table, so that the statement always fails. With several, or without
-/// one that is there, the statement is for another database that has a table of the same name.
+/// A column that is not in its table, so that the statement always fails. With several, the statement
+/// can be for another database that has a table of the same name. Without one that is there, it is.
 fn gone(
     known: &Known<'_>,
     scope: &Scope,
@@ -473,16 +474,17 @@ fn gone(
         }
     }
     let (name, (at, tables, column)) = missing.pop_first()?;
-    let is_added = || known.is_changed(&name, &[""]);
-    if scope.has_others || !has_known || !missing.is_empty() || at >= named || is_added() {
+    if scope.has_others || !has_known || at >= named {
         return None;
     }
+    let is_sure = missing.is_empty() && !known.is_changed(&name, &[""]);
     let title = match &tables[..] {
         [table] => format!("the table {table} has no column `{name}`, which this SQL names"),
         _ => format!("no table of this SQL has the column `{name}`"),
     };
     let finding = Finding {
-        kind: Kind::Differ,
+        kind: if is_sure { Kind::Differ } else { Kind::Maybe },
+        rule: Some("unknown-column"),
         title,
         places: vec![(place(column.span), "this always fails".to_owned())],
         notes: Vec::new(),
@@ -542,6 +544,7 @@ fn left_out(
     let needed = needed.map(|(name, item)| {
         let finding = Finding {
             kind: Kind::Differ,
+            rule: Some("missing-value"),
             title: format!("an INSERT leaves out {name}, which needs a value"),
             places: vec![
                 (place(name_span(insert)), "this always fails".to_owned()),
@@ -579,6 +582,7 @@ fn unmatched(
             }
             let finding = Finding {
                 kind: Kind::Differ,
+                rule: Some("conflict-key"),
                 title: format!("`ON CONFLICT ON CONSTRAINT {own}`, but {table} has no such key"),
                 places: vec![(place(rule.span()), "this always fails".to_owned())],
                 notes: Vec::new(),
@@ -604,6 +608,7 @@ fn unmatched(
     });
     let finding = Finding {
         kind: Kind::Differ,
+        rule: Some("conflict-key"),
         title: format!("`ON CONFLICT ({list})` needs a unique index of {table} on these columns"),
         places: vec![(place(columns.first()?.span), "this always fails".to_owned())],
         notes: notes.into_iter().collect(),
@@ -650,6 +655,7 @@ fn refused(
         let at = null(value).unwrap_or_else(|| column.span());
         let finding = Finding {
             kind: Kind::Differ,
+            rule: Some("refused-value"),
             title,
             places: vec![
                 (place(at), "this always fails".to_owned()),
@@ -697,6 +703,7 @@ fn unnamed_owner(
     };
     let finding = Finding {
         kind: Kind::Differ,
+        rule: Some("unread-table"),
         title: format!("this SQL names `{owner}.{column}`, but {why}"),
         places: vec![(place(owner.span), "this always fails".to_owned())],
         notes: Vec::new(),
@@ -720,6 +727,7 @@ fn unreadable(
     let (first, second) = broken(known.schema.database, tokens)?;
     let finding = Finding {
         kind: Kind::Differ,
+        rule: Some("broken-sql"),
         title: format!(
             "no database can read this SQL: `{}` comes right after `{}`",
             second.token, first.token
@@ -752,6 +760,7 @@ fn dropped(
         };
         let finding = Finding {
             kind: Kind::Differ,
+            rule: Some("dropped-table"),
             title,
             places: vec![
                 (place(*span), "this always fails".to_owned()),
@@ -784,6 +793,7 @@ fn uneven(
     let row = rows.find(|row| count > 0 && row.len() != count && !is_list(row))?;
     let finding = Finding {
         kind: Kind::Differ,
+        rule: Some("value-count"),
         title: format!(
             "an INSERT into {table} names {count} columns and has {} values",
             row.len()
@@ -879,6 +889,7 @@ fn wrong(schema: &Schema, scope: &Scope, place: impl Fn(Span) -> Place) -> Vec<(
         let item = &schema.items[&name];
         let finding = Finding {
             kind: Kind::Differ,
+            rule: Some("impossible-value"),
             title: format!("{name} can never hold `{text}`"),
             places: vec![
                 (
@@ -901,6 +912,7 @@ fn wrong(schema: &Schema, scope: &Scope, place: impl Fn(Span) -> Place) -> Vec<(
         let hint = |at| (place(at), "write `IS NULL` or `IS NOT NULL`".to_owned());
         let finding = Finding {
             kind: Kind::Differ,
+            rule: Some("null-comparison"),
             title: format!(
                 "this SQL compares {} with NULL, which is never true",
                 names.join(", ")
@@ -953,8 +965,25 @@ pub fn in_code(
         if !VERBS.iter().any(|verb| lower.contains(verb)) {
             continue;
         }
+        let ignores = Ignores::new(path, text);
         for text in texts(language, File { path, text }) {
-            found.extend(in_text(&known, &text, only_writes, &mut coverage));
+            let start = text.pieces.first().map_or(0, |piece| piece.start.line);
+            let mut all = in_text(&known, &text, only_writes, &mut coverage);
+            let unsure = all.iter_mut().filter(|(_, one)| one.kind == Kind::Maybe);
+            for (_, label) in unsure.filter_map(|(_, one)| one.places.first_mut()) {
+                *label = "this can fail".to_owned();
+            }
+            all.retain(|(_, one)| {
+                let line = one.places.first().map_or(start, |(place, _)| place.line);
+                let is_ignored = one
+                    .rule
+                    .is_some_and(|rule| ignores.has(rule, [line, start]));
+                !is_ignored && !(only_writes && one.kind == Kind::Maybe)
+            });
+            found.extend(all);
+        }
+        if !only_writes {
+            found.extend(ignores.unused().map(|one| (String::new(), one)));
         }
     }
     (found, coverage)
@@ -1104,8 +1133,15 @@ fn in_text(
         };
         found.extend(gone(known, &scope, &text.sql, named, at));
         found.extend(dropped(known, &scope, at));
-        if text.is_run && !only_writes {
-            found.extend(unnamed_owner(known, &scope, at));
+        if !only_writes {
+            let owner = unnamed_owner(known, &scope, at).map(|(name, mut one)| {
+                // Otherwise it can be a part of a larger query, which has the table.
+                if !text.is_run {
+                    one.kind = Kind::Maybe;
+                }
+                (name, one)
+            });
+            found.extend(owner);
         }
         found.extend(refused(known, &scope, &statement, at));
         if let Statement::Insert(insert) = &statement {

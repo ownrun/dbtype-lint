@@ -71,6 +71,7 @@ pub fn findings(schema: &Schema, source: &Crate) -> Vec<(String, Finding)> {
             let label = "this column is `NOT NULL`".to_owned();
             let finding = Finding {
                 kind: Kind::Differ,
+                rule: None,
                 title,
                 places: vec![(item.place.clone(), label)],
                 notes: Vec::new(),
@@ -96,6 +97,7 @@ pub fn is_shared(schema: &Schema, column: &str) -> bool {
 fn finding(title: String, item: &Item, sql: &str, field: &Field<'_>, code: &str) -> Finding {
     Finding {
         kind: Kind::Differ,
+        rule: None,
         title,
         places: vec![
             (item.place.clone(), format!("{} {sql}", label(item))),
@@ -209,6 +211,7 @@ pub fn gone(schema: &Schema, source: &Crate) -> Vec<(String, Finding)> {
         let column = format!("{name}.{}", field.column);
         let finding = Finding {
             kind: Kind::Differ,
+            rule: None,
             title: format!("the table {name} has no column for {}", field.name),
             places: vec![(place, format!("there is no {column}"))],
             notes: Vec::new(),

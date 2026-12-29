@@ -465,6 +465,7 @@ impl Crate {
             Ok(file) => self.read_items(path, file.items),
             Err(err) => self.findings.push(Finding {
                 kind: Kind::NotChecked,
+                rule: None,
                 title: "cannot read this Rust file".to_owned(),
                 places: vec![(place(path, err.span()), err.to_string())],
                 notes: Vec::new(),

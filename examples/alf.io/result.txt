@@ -31,6 +31,7 @@ differ: subscription_descriptor.vat_status and PriceContainer$VatStatus accept d
   = value: only Java has `CUSTOM_INCLUDED_EXEMPT`, `CUSTOM_NOT_INCLUDED_EXEMPT`, `INCLUDED_EXEMPT`, `INCLUDED_NOT_CHARGED`, `NOT_INCLUDED_EXEMPT`, `NOT_INCLUDED_NOT_CHARGED`
   = example: only Java accepts "INCLUDED_EXEMPT"
 differ: the table b_transaction has no column `reservationid`, which this SQL names
+  = rule: unknown-column
 missing: the SQL type additional_field_context has no Java type
 missing: the SQL type subscription_descriptor_status has no Java type
 7 match, 0 partly, 4 differ, 2 missing, 241 unnamed, 0 not checked, 16 left out

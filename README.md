@@ -199,24 +199,24 @@ without a `CHECK`, is not compared.
 
 These checks need no rule and no type with a name. They are about fields that match a column:
 
-| Finding | Example |
-| --- | --- |
-| `users.note can be NULL, and User.note cannot` | `note text` and `pub note: String` |
-| `orders.amount holds numbers that do not fit into Order.amount` | `bigint` and `i32` |
-| `orders.size and Order.size hold other kinds of values` | `bigint` and `String` |
-| `the table orders has no column for Order.gone` | a migration dropped or renamed the column |
-| ``orders.status can never hold `cancelled` `` | `WHERE status = 'cancelled'` in a query, but the rule has `canceled` |
-| `ON DELETE SET NULL can never empty orders.owner_id` | the column is `NOT NULL` |
-| ``the table orders has no column `totl`, which this SQL names`` | `SELECT id FROM orders WHERE totl > 5` |
-| `an INSERT leaves out orders.total, which needs a value` | the column is `NOT NULL` and has no default |
-| `an INSERT into orders names 3 columns and has 2 values` | `INSERT INTO orders (id, code, total) VALUES ($1, $2)` |
-| `` `ON CONFLICT (code)` needs a unique index of orders on these columns`` | no key or unique index has exactly these columns |
-| `this SQL names the table queue, which is now tasks` | a migration renamed or dropped the table |
-| `this SQL writes NULL to orders.code, which refuses it` | the column is `NOT NULL` |
-| `this SQL writes orders.id, which only the database can fill` | the column is `GENERATED ALWAYS` |
-| `this SQL compares orders.note with NULL, which is never true` | `WHERE note = NULL` in place of `IS NULL` |
-| ``this SQL names `users.name`, but reads nothing called users`` | `SELECT id FROM orders WHERE users.name = $1` |
-| ``no database can read this SQL: `ON` comes right after `JOIN` `` | `FROM orders o JOIN ON users u` |
+| Finding | Example | Rule |
+| --- | --- | --- |
+| `users.note can be NULL, and User.note cannot` | `note text` and `pub note: String` | |
+| `orders.amount holds numbers that do not fit into Order.amount` | `bigint` and `i32` | |
+| `orders.size and Order.size hold other kinds of values` | `bigint` and `String` | |
+| `the table orders has no column for Order.gone` | a migration dropped or renamed the column | |
+| ``orders.status can never hold `cancelled` `` | `WHERE status = 'cancelled'` in a query, but the rule has `canceled` | `impossible-value` |
+| `ON DELETE SET NULL can never empty orders.owner_id` | the column is `NOT NULL` | |
+| ``the table orders has no column `totl`, which this SQL names`` | `SELECT id FROM orders WHERE totl > 5` | `unknown-column` |
+| `an INSERT leaves out orders.total, which needs a value` | the column is `NOT NULL` and has no default | `missing-value` |
+| `an INSERT into orders names 3 columns and has 2 values` | `INSERT INTO orders (id, code, total) VALUES ($1, $2)` | `value-count` |
+| `` `ON CONFLICT (code)` needs a unique index of orders on these columns`` | no key or unique index has exactly these columns | `conflict-key` |
+| `this SQL names the table queue, which is now tasks` | a migration renamed or dropped the table | `dropped-table` |
+| `this SQL writes NULL to orders.code, which refuses it` | the column is `NOT NULL` | `refused-value` |
+| `this SQL writes orders.id, which only the database can fill` | the column is `GENERATED ALWAYS` | `refused-value` |
+| `this SQL compares orders.note with NULL, which is never true` | `WHERE note = NULL` in place of `IS NULL` | `null-comparison` |
+| ``this SQL names `users.name`, but reads nothing called users`` | `SELECT id FROM orders WHERE users.name = $1` | `unread-table` |
+| ``no database can read this SQL: `ON` comes right after `JOIN` `` | `FROM orders o JOIN ON users u` | `broken-sql` |
 
 - **NULL** is only checked where reading it fails or breaks the type: structs with `FromRow`, `Queryable`
   or `DeriveEntityModel`, Go fields with a `db` tag, TypeScript types, and
@@ -242,6 +242,23 @@ These checks need no rule and no type with a name. They are about fields that ma
   query does not read is only reported if the code clearly runs the text as it is, for example in
   `db.Query("...")` or `@SqlQuery("...")`, since other texts can be parts of a larger query.
 - **SQLite** keeps any value in any column, so sizes and kinds are not checked there.
+
+### Findings that you do not want
+
+The checks of SQL in the code have a rule, which is also printed with each finding. Put it into a comment on
+the line of the finding, above it, or above the start of the SQL:
+
+```go
+// dbtype-lint: ignore unknown-column the old database still has it
+db.Query("SELECT total FROM old.orders")
+```
+
+A comment that hides nothing is `outdated`, so none is left behind. `--ignore unknown-column` turns a rule
+off, and `--ignore unknown-column=src/old` turns it off in one folder or file.
+
+What looks wrong when the linter cannot be sure is a `maybe`: SQL that can be a part of a larger query, or
+that names several unknown columns and so can be for another database. The last line only counts them, `--maybe`
+prints them, and they never make the run fail.
 
 ## The order of a change
 

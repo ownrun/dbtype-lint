@@ -255,6 +255,7 @@ impl Schema {
     fn refuse(&mut self, place: Place, what: &str, why: &str) {
         self.findings.push(Finding {
             kind: Kind::NotChecked,
+            rule: None,
             title: format!("cannot read {what}"),
             places: vec![(place, why.to_owned())],
             notes: Vec::new(),
