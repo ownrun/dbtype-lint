@@ -8,8 +8,8 @@ use sqlparser::ast::{
 };
 use sqlparser::tokenizer::{Token, TokenWithSpan};
 
-use crate::database::Database;
-use crate::migrations::{beside, find, known, last, lower};
+use crate::sql::database::Database;
+use crate::sql::migrations::{beside, find, known, last, lower};
 
 #[derive(Debug, Clone)]
 struct Unique {

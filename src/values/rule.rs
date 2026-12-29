@@ -3,8 +3,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::amount::Amounts;
-use crate::pattern::Pattern;
+use crate::values::amount::Amounts;
+use crate::values::pattern::Pattern;
 
 /// A set of characters as sorted, separate ranges. Never holds U+0000, which PostgreSQL cannot
 /// store, or surrogates, which are not characters.

@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use regex_syntax::hir::{Class, Hir, HirKind, Look};
 
-use crate::rule::Set;
+use crate::values::rule::Set;
 
 type Places = BTreeSet<usize>;
 

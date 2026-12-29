@@ -5,13 +5,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
 use crate::Values;
-use crate::amount::Amounts;
-use crate::checks::{self, Step, Test, compared_with, turned};
 use crate::code::{File, Literal, Source, children, unescaped};
 use crate::go::{Package, basic, only_input};
 use crate::report::{Place, Unreadable};
-use crate::rule::{Rule, Set};
 use crate::rust::Reading;
+use crate::values::amount::Amounts;
+use crate::values::checks::{self, Step, Test, compared_with, turned};
+use crate::values::rule::{Rule, Set};
 
 /// What a function gives back.
 #[derive(Debug, Clone, PartialEq, Eq)]

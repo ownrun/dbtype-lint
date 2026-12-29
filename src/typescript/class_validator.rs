@@ -3,11 +3,11 @@
 use tree_sitter::Node;
 
 use crate::Values;
-use crate::amount::Amounts;
-use crate::checks::{Test, compared_with};
 use crate::code::{File, Literal, children};
 use crate::report::{Place, Unreadable};
 use crate::typescript::{TypeScript, Value, part, value_of};
+use crate::values::amount::Amounts;
+use crate::values::checks::{Test, compared_with};
 
 /// One decorator, before the other files are read.
 #[derive(Debug)]

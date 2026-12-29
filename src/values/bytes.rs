@@ -1,6 +1,6 @@
 //! The common form of a rule about bytes: which lengths are allowed after each first byte.
 
-use crate::amount::{self, Amounts};
+use crate::values::amount::{self, Amounts};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bytes {

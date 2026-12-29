@@ -1,6 +1,10 @@
 //! Read TypeScript types: unions, enums, lists of constants, zod and Drizzle, and the fields of
 //! interfaces, classes and Drizzle tables.
 
+pub(crate) mod body;
+mod class_validator;
+pub mod prisma;
+
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -9,16 +13,16 @@ use std::sync::Arc;
 use tree_sitter::Node;
 
 use crate::Values;
-use crate::amount::Amounts;
-use crate::bytes::Bytes;
-use crate::checks::{self, Step};
-use crate::class_validator::{self, Check};
 use crate::code::{File, Language, Literal, Source, children, unescaped, values_of, whole_number};
 use crate::report::{Finding, Place, Unreadable};
-use crate::rule::Rule;
 use crate::rust::{Column, Definition, Holds, Reading, RustType};
 use crate::stored::{Basic, Native};
-use crate::typescript_checks::{Body, Returns, find};
+use crate::typescript::body::{Body, Returns, find};
+use crate::typescript::class_validator::Check;
+use crate::values::amount::Amounts;
+use crate::values::bytes::Bytes;
+use crate::values::checks::{self, Step};
+use crate::values::rule::Rule;
 
 type FilePath = Arc<Path>;
 type Members = Vec<(String, Value)>;

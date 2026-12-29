@@ -17,11 +17,13 @@ use sqlparser::ast::{
 use sqlparser::keywords::Keyword;
 use sqlparser::tokenizer::{Location, Span, Token, TokenWithSpan};
 
-use crate::database::{Collation, Database, is_computed, is_word, keyword, parts, table_collation};
-use crate::dropped::Dropped;
 use crate::report::{Place, Unreadable};
+use crate::sql::database::{
+    Collation, Database, is_computed, is_word, keyword, parts, table_collation,
+};
+use crate::sql::dropped::Dropped;
+use crate::sql::unique::Uniques;
 use crate::sql::{self, MODIFIERS, Schema, key, place, values_in};
-use crate::unique::Uniques;
 
 #[derive(Debug, Clone)]
 struct Column {

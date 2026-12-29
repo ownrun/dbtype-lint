@@ -5,11 +5,11 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::Values;
-use crate::amount::Amounts;
 use crate::report::Place;
-use crate::rule::Rule;
 use crate::rust::{Column, Definition, Holds, Reading, RustType};
 use crate::stored::{Basic, Native};
+use crate::values::amount::Amounts;
+use crate::values::rule::Rule;
 
 #[derive(Debug, Default)]
 pub struct Prisma {

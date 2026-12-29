@@ -6,7 +6,7 @@
 use sqlparser::keywords::Keyword;
 use sqlparser::tokenizer::{Span, Token, TokenWithSpan};
 
-use crate::database::{Database, keyword};
+use crate::sql::database::{Database, keyword};
 
 pub struct Filled {
     pub tokens: Vec<TokenWithSpan>,

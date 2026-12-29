@@ -1,5 +1,7 @@
 //! Read Go types: named types with their constants and checks, and the fields of structs.
 
+mod body;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -7,15 +9,15 @@ use std::sync::Arc;
 use tree_sitter::Node;
 
 use crate::Values;
-use crate::amount::Amounts;
-use crate::bytes::Bytes;
-use crate::checks;
 use crate::code::{File, Language, Literal, Source, children, unescaped, values_of, whole_number};
-use crate::go_checks::{self, Body, Returns};
+use crate::go::body::{Body, Returns};
 use crate::report::{Finding, Place, Unreadable};
-use crate::rule::Rule;
 use crate::rust::{Column, Definition, Holds, Reading, RustType};
 use crate::stored::{Basic, Native};
+use crate::values::amount::Amounts;
+use crate::values::bytes::Bytes;
+use crate::values::checks;
+use crate::values::rule::Rule;
 
 /// The value of a constant, before the other files are read.
 #[derive(Debug, Clone)]
@@ -652,7 +654,7 @@ fn fields(
             ) {
                 let rules = ["validate", "binding"].map(|key| option(tag, key));
                 let rules: Vec<_> = rules.into_iter().flatten().collect();
-                if let Some(reading) = go_checks::tag(&rules, base, &column.place) {
+                if let Some(reading) = body::tag(&rules, base, &column.place) {
                     column.holds = Holds::Named {
                         name: column.field.clone(),
                         package: None,

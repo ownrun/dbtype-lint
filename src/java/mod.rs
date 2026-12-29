@@ -1,5 +1,7 @@
 //! Read Java and Kotlin: enums, the fields of JPA entities and other rows, and tables of Exposed.
 
+mod body;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
@@ -7,15 +9,15 @@ use std::sync::Arc;
 use tree_sitter::Node;
 
 use crate::Values;
-use crate::amount::Amounts;
-use crate::bytes::Bytes;
-use crate::checks::{self, Step, Test};
 use crate::code::{File, Language, Literal, children, unescaped, values_of, whole_number};
-use crate::java_checks::Body;
+use crate::java::body::Body;
 use crate::report::{Finding, Place, Unreadable};
-use crate::rule::{Rule, Set};
 use crate::rust::{Column, Definition, Holds, Reading, RustType};
 use crate::stored::{Basic, Native};
+use crate::values::amount::Amounts;
+use crate::values::bytes::Bytes;
+use crate::values::checks::{self, Step, Test};
+use crate::values::rule::{Rule, Set};
 
 const UNKNOWN: &str = "the linter does not know the type of this field";
 const LIST: &str = "this field holds a list";

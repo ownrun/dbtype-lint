@@ -2,6 +2,10 @@
 //! the queries of the code, in partial indexes and in rules over several columns. Also SQL that always
 //! fails.
 
+mod broken;
+mod filled;
+pub mod ignore;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
 use std::path::Path;
@@ -18,14 +22,14 @@ use sqlparser::tokenizer::{Location, Span, Token, TokenWithSpan};
 use tree_sitter::Node;
 
 use crate::Values;
-use crate::broken::broken;
 use crate::code::{File, Language, children, unescaped};
-use crate::database::Database;
-use crate::filled::filled;
-use crate::ignore::Ignores;
 use crate::java;
-use crate::migrations::{known, last};
+use crate::queries::broken::broken;
+use crate::queries::filled::filled;
+use crate::queries::ignore::Ignores;
 use crate::report::{Finding, Kind, Place};
+use crate::sql::database::Database;
+use crate::sql::migrations::{known, last};
 use crate::sql::{Schema, key, place};
 
 /// One literal of the code.

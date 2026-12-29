@@ -6,12 +6,12 @@ use std::collections::BTreeSet;
 use regex_syntax::hir::{Class, Hir, HirKind, Look};
 
 use crate::Values;
-use crate::amount::Amounts;
 use crate::code::{Literal, values_of};
-use crate::pattern::{Pattern, character};
 use crate::report::{Place, Unreadable};
-use crate::rule::{Rule, Set};
 use crate::rust::Reading;
+use crate::values::amount::Amounts;
+use crate::values::pattern::{Pattern, character};
+use crate::values::rule::{Rule, Set};
 
 /// A condition about the value.
 #[derive(Debug, Clone)]
@@ -545,11 +545,11 @@ mod tests {
 
     use anyhow::{Context as _, ensure};
 
-    use crate::amount::Amounts;
     use crate::code::Language;
-    use crate::database::Database;
-    use crate::rule::Rule;
     use crate::sql::Schema;
+    use crate::sql::database::Database;
+    use crate::values::amount::Amounts;
+    use crate::values::rule::Rule;
     use crate::{Values, read_code};
 
     /// A line of `probes.txt`: a number, or a text as JSON writes it.

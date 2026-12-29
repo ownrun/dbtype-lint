@@ -1,5 +1,10 @@
 //! Read the rules of SQL types and columns.
 
+pub mod database;
+pub(crate) mod dropped;
+pub mod migrations;
+pub(crate) mod unique;
+
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
@@ -18,15 +23,15 @@ use sqlparser::keywords::Keyword;
 use sqlparser::tokenizer::{Span, Token, TokenWithSpan, Tokenizer};
 
 use crate::Values;
-use crate::amount::Amounts;
-use crate::bytes::Bytes;
-use crate::checks::class;
-use crate::database::{Collation, Database, is_computed, mysql_pattern, table_collation};
-use crate::dropped::Dropped;
-use crate::pattern::{Pattern, character};
 use crate::report::{Finding, Kind, Place, Unreadable};
-use crate::rule::{Rule, Set};
-use crate::unique::Uniques;
+use crate::sql::database::{Collation, Database, is_computed, mysql_pattern, table_collation};
+use crate::sql::dropped::Dropped;
+use crate::sql::unique::Uniques;
+use crate::values::amount::Amounts;
+use crate::values::bytes::Bytes;
+use crate::values::checks::class;
+use crate::values::pattern::{Pattern, character};
+use crate::values::rule::{Rule, Set};
 
 /// An SQL type or a column.
 #[derive(Debug)]

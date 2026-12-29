@@ -10,10 +10,10 @@ use sqlparser::parser::{Parser, ParserError};
 use sqlparser::tokenizer::{Location, Token, TokenWithSpan, Tokenizer};
 
 use crate::Values;
-use crate::amount::Amounts;
-use crate::bytes::Bytes;
-use crate::rule::Rule;
 use crate::sql::ValueType;
+use crate::values::amount::Amounts;
+use crate::values::bytes::Bytes;
+use crate::values::rule::Rule;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, clap::ValueEnum)]
 pub enum Database {

@@ -6,7 +6,7 @@
 use sqlparser::keywords::Keyword;
 use sqlparser::tokenizer::{Token, TokenWithSpan, Whitespace};
 
-use crate::database::{Database, keyword};
+use crate::sql::database::{Database, keyword};
 
 /// `first` and `second` are next to each other, and `before` comes before them. All these words are
 /// reserved in every database. `SET` and `BY` are not, so a column can have such a name.

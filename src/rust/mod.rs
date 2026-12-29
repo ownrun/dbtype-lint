@@ -18,15 +18,15 @@ use syn::{
     Signature, Stmt, Token, Type, UnOp, Visibility,
 };
 
-use crate::amount::Amounts;
-use crate::bytes::Bytes;
-use crate::checks::{self, Step, Test};
 use crate::code::Language;
-use crate::pattern::Pattern;
-use crate::prisma::{PRISMA, is_prisma};
 use crate::report::{Finding, Kind, Place, Unreadable};
-use crate::rule::{Rule, Set};
 use crate::stored::{Basic, Native};
+use crate::typescript::prisma::{PRISMA, is_prisma};
+use crate::values::amount::Amounts;
+use crate::values::bytes::Bytes;
+use crate::values::checks::{self, Step, Test};
+use crate::values::pattern::Pattern;
+use crate::values::rule::{Rule, Set};
 use crate::{Values, plain};
 
 type FilePath = Arc<Path>;

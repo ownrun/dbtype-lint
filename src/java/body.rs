@@ -4,12 +4,12 @@ use std::collections::BTreeSet;
 
 use tree_sitter::Node;
 
-use crate::amount::Amounts;
-use crate::checks::{Step, Test, compared_with, turned};
 use crate::code::{File, Literal, children};
 use crate::java::{Value, is_kotlin, modifiers, value_of};
 use crate::report::Unreadable;
-use crate::rule::{Rule, Set};
+use crate::values::amount::Amounts;
+use crate::values::checks::{Step, Test, compared_with, turned};
+use crate::values::rule::{Rule, Set};
 
 /// The class with one value that is being read.
 pub struct Body<'a> {

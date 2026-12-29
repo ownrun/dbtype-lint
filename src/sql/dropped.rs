@@ -9,9 +9,9 @@ use sqlparser::ast::{
 };
 use sqlparser::tokenizer::{Token, TokenWithSpan};
 
-use crate::database::Database;
-use crate::migrations::{known, last};
 use crate::report::Place;
+use crate::sql::database::Database;
+use crate::sql::migrations::{known, last};
 use crate::sql::place;
 
 #[derive(Debug, Clone, Default)]
