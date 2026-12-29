@@ -11,6 +11,8 @@ use tree_sitter::Node;
 use crate::Values;
 use crate::amount::Amounts;
 use crate::bytes::Bytes;
+use crate::checks::{self, Step};
+use crate::class_validator::{self, Check};
 use crate::code::{File, Language, Literal, Source, children, unescaped, values_of, whole_number};
 use crate::report::{Finding, Place, Unreadable};
 use crate::rule::Rule;
@@ -114,6 +116,8 @@ struct Row {
     place: Place,
     table: Option<String>,
     columns: Vec<(Column, Shape)>,
+    /// By the position of the column.
+    checks: BTreeMap<usize, Vec<Check>>,
 }
 
 /// `z.enum([...]).options` and `pgEnum('state', [...]).enumValues`
@@ -157,16 +161,18 @@ impl<'a> TypeScript<'a> {
                 "interface_declaration" => {
                     let (name, body) = (part(node, "name"), part(node, "body"));
                     if let Some((name, body)) = name.zip(body) {
-                        self.read_row(file, name, body, None);
+                        self.read_row(file, (name, body), None, false);
                     }
                 }
                 "class_declaration" | "abstract_class_declaration" => {
                     let (name, body) = (part(node, "name"), part(node, "body"));
                     let all = [decorators, self::decorators(node)].concat();
                     let table = all.iter().find_map(|node| entity(file, *node));
+                    let mut all = all.iter();
+                    let is_entity = all.any(|node| file.text(*node).starts_with("@Entity("));
                     if let Some((name, body)) = name.zip(body) {
                         self.read_methods(file, node, (name, body));
-                        self.read_row(file, name, body, table);
+                        self.read_row(file, (name, body), table, is_entity);
                     }
                 }
                 "function_declaration" => {
@@ -194,7 +200,7 @@ impl<'a> TypeScript<'a> {
             return;
         };
         if value.kind() == "object_type" {
-            return self.read_row(file, name, value, None);
+            return self.read_row(file, (name, value), None, false);
         }
         // A type with parameters has no values of its own.
         let shape = match part(node, "type_parameters") {
@@ -235,9 +241,16 @@ impl<'a> TypeScript<'a> {
         found.push((Arc::clone(file.path), members));
     }
 
-    fn read_row(&mut self, file: File<'_>, name: Node<'_>, body: Node<'_>, table: Option<String>) {
+    fn read_row(
+        &mut self,
+        file: File<'_>,
+        (name, body): (Node<'_>, Node<'_>),
+        table: Option<String>,
+        // Others can be the body of a request.
+        is_entity: bool,
+    ) {
         let owner = file.text(name).to_owned();
-        let mut columns = Vec::new();
+        let (mut columns, mut checks) = (Vec::new(), BTreeMap::new());
         for field in children(body) {
             let is_field =
                 ["property_signature", "public_field_definition"].contains(&field.kind());
@@ -256,6 +269,12 @@ impl<'a> TypeScript<'a> {
                 .iter()
                 .find_map(|node| option_of(file, *node, "name"));
             let own_decorators = decorators(field);
+            if is_entity {
+                checks.insert(
+                    columns.len(),
+                    class_validator::checks(file, &own_decorators),
+                );
+            }
             let decorators = own_decorators.iter().map(|node| file.text(*node));
             let decorators: String = decorators.flat_map(str::split_whitespace).collect();
             let is_optional = children_text(file, field, name).starts_with('?');
@@ -280,6 +299,7 @@ impl<'a> TypeScript<'a> {
             name: owner,
             table,
             columns,
+            checks,
         });
     }
 
@@ -378,6 +398,10 @@ impl<'a> TypeScript<'a> {
     /// The value of an expression in a function.
     pub fn constant(&self, file: File<'_>, node: Node<'_>) -> Option<Literal> {
         self.literal(&value_of(file, node), file.path, 0)
+    }
+
+    pub fn constant_of(&self, value: &Value, path: &FilePath) -> Option<Literal> {
+        self.literal(value, path, 0)
     }
 
     /// What a type can hold without its rule, and what the schema lets through.
@@ -763,7 +787,7 @@ impl<'a> TypeScript<'a> {
         }
         for row in others {
             let mut columns = Vec::new();
-            for (column, shape) in &row.columns {
+            for (at, (column, shape)) in row.columns.iter().enumerate() {
                 let mut column = column.clone();
                 let native = &mut column.native;
                 if native.takes_null.is_none() {
@@ -776,7 +800,11 @@ impl<'a> TypeScript<'a> {
                         _ => None,
                     };
                 }
-                column.holds = self.holds(shape, &column, &wrappers, &mut found);
+                let checks = row.checks.get(&at).map_or(&[][..], Vec::as_slice);
+                column.holds = match self.decorated(checks, shape, &column.place) {
+                    Some(reading) => own_type(&column, Definition::Given(reading), &mut found),
+                    None => self.holds(shape, &column, &wrappers, &mut found),
+                };
                 columns.push(column);
             }
             let definition = Definition::Row {
@@ -792,7 +820,61 @@ impl<'a> TypeScript<'a> {
                 definition,
             ));
         }
+        self.add_schemas(&mut found);
         (found, self.findings)
+    }
+
+    /// `const userSchema = z.object({ ... })` without a type, as if its type was called `user`.
+    fn add_schemas(&self, found: &mut Vec<RustType>) {
+        let shapes = self.types.values().flatten();
+        let named: BTreeSet<_> = shapes
+            .filter_map(|(_, shape)| match shape {
+                Shape::Inferred(name) => Some(name),
+                _ => None,
+            })
+            .collect();
+        for (schema, all) in &self.sources {
+            let end = schema.len().saturating_sub("schema".len());
+            let name = match schema.get(end..) {
+                Some("Schema" | "schema") if end > 0 => schema[..end].trim_end_matches('_'),
+                _ => continue,
+            };
+            let ([(_, source)], false) = (&all[..], named.contains(schema)) else {
+                continue;
+            };
+            // The type of the table says more about it.
+            if found
+                .iter()
+                .any(|ty| ty.is_row() && ty.is_named_after(name))
+            {
+                continue;
+            }
+            if let Some((place, definition)) = self.object_of((schema, schema), *source, found) {
+                found.push(RustType::new(name.to_owned(), place, definition));
+            }
+        }
+    }
+
+    /// What the decorators of a field let through, if it holds a text or a number.
+    fn decorated(
+        &self,
+        checks: &[Check],
+        shape: &Shape,
+        place: &Place,
+    ) -> Option<Result<Reading, Unreadable>> {
+        let base = match shape {
+            Shape::Plain(base) => base,
+            Shape::Union(parts) => {
+                let mut others = parts.iter().filter(|one| !matches!(one, Shape::Nothing));
+                match (others.next(), others.next()) {
+                    (Some(Shape::Plain(base)), None) => base,
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        };
+        let test = class_validator::test(self, checks, base)?;
+        Some(checks::reading(&[Step::Must(test)], (base, base), place))
     }
 
     /// Whether null is one of the values. Nothing if a part of the type is not known.
@@ -826,9 +908,21 @@ impl<'a> TypeScript<'a> {
             return None;
         };
         let source = self.source(schema, path)?;
+        let (_, definition) = self.object_of((name, schema), source, types)?;
+        Some(definition)
+    }
+
+    /// The fields of a `z.object`, as those of `name`.
+    fn object_of(
+        &self,
+        (name, schema): (&str, &str),
+        source: Source<'a>,
+        types: &mut Vec<RustType>,
+    ) -> Option<(Place, Definition)> {
         let file = source.file;
         let tree = file.parse_part(&file.typescript(), source.range)?;
-        let value = part(find(file, tree.root_node(), schema)?, "value")?;
+        let node = find(file, tree.root_node(), schema)?;
+        let value = part(node, "value")?;
         let call = without(
             file,
             value,
@@ -861,7 +955,8 @@ impl<'a> TypeScript<'a> {
             columns.push(column);
         }
         let table = self.tables.get(name).cloned();
-        Some(Definition::Row { table, columns })
+        let place = file.place(part(node, "name")?);
+        Some((place, Definition::Row { table, columns }))
     }
 
     fn object_field(
@@ -1309,6 +1404,7 @@ fn drizzle_table(file: File<'_>, name: Node<'_>, value: Node<'_>) -> Option<Row>
         place: file.place(name),
         table: Some(table),
         columns: columns.collect(),
+        checks: BTreeMap::new(),
     })
 }
 

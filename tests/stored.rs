@@ -339,3 +339,46 @@ fn findings_can_be_ignored_or_only_maybe_wrong() -> anyhow::Result<()> {
     assert_eq!(differ(&text), sure, "{text}");
     Ok(())
 }
+
+/// Only a class or a struct for the rows counts. Others can be the body of a request.
+#[test]
+fn validators_of_fields_are_compared() -> anyhow::Result<()> {
+    let folder = PathBuf::from(FIXTURES).with_file_name("validators");
+    let cases = [
+        (
+            "typescript",
+            vec![
+                "match: users.code and User[\"code\"]",
+                "match: users.kind and User[\"kind\"]",
+                "match: users.level and User[\"level\"]",
+                "match: users.slug and User[\"slug\"]",
+                "partly: users.email accepts all that User[\"email\"] accepts, maybe more: cannot read the check `@IsEmail` (typescript/user.ts:14)",
+                "differ: plans.code and planSchema[\"code\"] accept different values",
+                "differ: users.age and User[\"age\"] accept different values",
+                "differ: users.status and User[\"status\"] accept different values",
+            ],
+        ),
+        (
+            "rust",
+            vec![
+                "match: users.level and User.level",
+                "match: users.slug and User.slug",
+                "partly: users.email accepts all that User.email accepts, maybe more: cannot read this check (rust/user.rs:17)",
+                "differ: users.age and User.age accept different values",
+                "differ: users.code and User.code accept different values",
+            ],
+        ),
+    ];
+    for (language, expected) in cases {
+        let option = format!("--{language}");
+        let arguments = ["--verbose", "--sql", "schema.sql", &option, language];
+        let (text, _) = lint(&folder, &arguments)?;
+        let is_compared = |line: &&str| {
+            let kinds = ["match: ", "partly: ", "differ: ", "not checked: "];
+            kinds.iter().any(|kind| line.starts_with(kind))
+        };
+        let compared: Vec<_> = text.lines().filter(is_compared).collect();
+        assert_eq!(compared, expected, "{text}");
+    }
+    Ok(())
+}

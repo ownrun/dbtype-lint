@@ -20,6 +20,7 @@ use syn::{
 
 use crate::amount::Amounts;
 use crate::bytes::Bytes;
+use crate::checks::{self, Step, Test};
 use crate::code::Language;
 use crate::pattern::Pattern;
 use crate::prisma::{PRISMA, is_prisma};
@@ -40,6 +41,8 @@ pub enum Definition {
     Constants(Values),
     /// A type without a rule, that holds all of these.
     Free(Values),
+    /// The type of a Rust field, and what `#[validate(...)]` says about it.
+    Checked(Box<Type>, Vec<Meta>),
     /// All ways in which code could write an enum of Java or Kotlin.
     Ways(Vec<Values>),
     /// A method writes other texts than the constants.
@@ -201,7 +204,7 @@ impl RustType {
     }
 
     /// Whether the name is the one of the table, or its singular: `User` for `users`.
-    fn is_named_after(&self, table: &str) -> bool {
+    pub fn is_named_after(&self, table: &str) -> bool {
         let (mut name, table) = (plain(&self.name), plain(table));
         if self.is_row() {
             // Such as `OrderRow` or `OrdersTable`.
@@ -283,6 +286,15 @@ impl RustType {
             .collect();
         let has = |names: &[&str]| derives.iter().any(|one| names.contains(&one.as_str()));
         let (is_read, is_named) = (has(READ), has(NAMED));
+        let checked = |field: &str| {
+            let name = format!("{}.{field}", self.name);
+            let mut all = source.types.iter();
+            all.find(|ty| {
+                matches!(ty.definition, Definition::Checked(..))
+                    && ty.name == name
+                    && ty.path == self.path
+            })
+        };
         let named = item.fields.iter().filter_map(|field| {
             let ident = field.ident.as_ref()?;
             let (name, is_unread) = column_name(&field.attrs, ident)?;
@@ -300,7 +312,12 @@ impl RustType {
                 held: if is_unread {
                     Held::Unclear("the database gets another type than the one of this field")
                 } else {
-                    source.held_by(&field.ty, self)
+                    let is_checked = !found(&field.attrs, ("validate", "")).is_empty();
+                    let rule = || checked(&ident.to_string()).map(Held::Type);
+                    match source.held_by(&field.ty, self) {
+                        Held::Plain if is_checked => rule().unwrap_or(Held::Plain),
+                        held => held,
+                    }
                 },
                 is_certain,
                 names_table: false,
@@ -502,6 +519,7 @@ impl Crate {
             }
             Item::Struct(item) => {
                 let name = item.ident.clone();
+                self.read_validated(path, &item);
                 self.read_type(path, &name, Definition::Struct(item));
             }
             Item::Enum(item) => {
@@ -577,6 +595,34 @@ impl Crate {
         });
     }
 
+    /// The fields with `#[validate(...)]`, if the struct is a row. Others can be the body of a
+    /// request.
+    fn read_validated(&mut self, path: &FilePath, item: &ItemStruct) {
+        let derives = metas(&item.attrs).into_iter();
+        let mut derives = derives
+            .filter(|meta| meta.path().is_ident("derive"))
+            .flat_map(|meta| flat(meta.to_token_stream()));
+        let is_row = derives.any(|one| READ.contains(&&*one) || NAMED.contains(&&*one));
+        if !is_row || is_test(&item.attrs) {
+            return;
+        }
+        for field in &item.fields {
+            let rules = found(&field.attrs, ("validate", "")).into_iter();
+            let rules: Vec<_> = rules.flat_map(|one| options(&one)).collect();
+            let has_rule = rules
+                .iter()
+                .any(|one| !one.path().is_ident("required") && !one.path().is_ident("nested"));
+            if let Some(ident) = field.ident.as_ref().filter(|_| has_rule) {
+                let definition = Definition::Checked(Box::new(field.ty.clone()), rules);
+                self.types.push(RustType::new(
+                    format!("{}.{ident}", item.ident),
+                    place(path, ident.span()),
+                    definition,
+                ));
+            }
+        }
+    }
+
     fn read_type(&mut self, path: &FilePath, name: &syn::Ident, definition: Definition) {
         self.types.push(RustType {
             name: name.to_string(),
@@ -627,6 +673,7 @@ impl Crate {
         let item = match &ty.definition {
             Definition::Struct(item) => item,
             Definition::Given(reading) => return reading.clone(),
+            Definition::Checked(field, rules) => return self.validated(ty, field, rules),
             Definition::Constants(values) => return Ok(Reading::exact(values.clone())),
             Definition::Free(values) => {
                 return Ok(Reading {
@@ -684,6 +731,29 @@ impl Crate {
             }),
             _ => Ok(read),
         }
+    }
+
+    /// What `#[validate(length(max = 20))]` of the crate `validator` lets through.
+    fn validated(
+        &self,
+        ty: &RustType,
+        field: &Type,
+        rules: &[Meta],
+    ) -> Result<Reading, Unreadable> {
+        let base = self.held(without_option(field), &ty.name, &ty.path, &[])?;
+        let base = base.ok_or_else(|| Unreadable {
+            what: "the linter does not know the type of this field".to_owned(),
+            place: ty.place.clone(),
+        })?;
+        let owner = ty.name.split('.').next().unwrap_or_default();
+        let reader = Reader::new(self, owner, &ty.path, base.values.clone());
+        let tests = rules.iter().map(|rule| {
+            let test = reader.validator(rule);
+            test.unwrap_or_else(Test::Unread)
+        });
+        let test = tests.fold(Test::Always, Test::and);
+        let values = &base.values;
+        checks::reading(&[Step::Must(test)], (values, values), &ty.place)
     }
 
     /// An enum such as `#[repr(i16)] enum Version { Old = 1, New = 2 }`. The numbers of the
@@ -2733,6 +2803,61 @@ impl<'a> Reader<'a> {
         };
         let set = self.characters(expr, name)?;
         Ok(Rule::first(if answer { set } else { set.not() }))
+    }
+
+    /// One check of `#[validate(...)]`.
+    fn validator(&self, rule: &Meta) -> Result<Test, Unreadable> {
+        let unknown = || Unreadable {
+            what: "cannot read this check".to_owned(),
+            place: place(self.path, rule.span()),
+        };
+        let name = rule.path().to_token_stream().to_string();
+        let is_text = matches!(self.values, Values::Text(_));
+        let mut test = Test::Always;
+        for option in options(rule) {
+            let own = option.path().to_token_stream().to_string();
+            if own == "message" || own == "code" {
+                continue;
+            }
+            let Meta::NameValue(pair) = &option else {
+                return Err(unknown());
+            };
+            // Old versions take the name of a constant as a text.
+            let value = match literal(&option) {
+                Some(text) if ["length", "range"].contains(&name.as_str()) => {
+                    syn::parse_str(&text).map_err(|_| unknown())?
+                }
+                _ => pair.value.clone(),
+            };
+            let limit = |op: &str| {
+                let amounts = checks::compared_with(op, self.amount(&value)?);
+                amounts.ok_or_else(unknown)
+            };
+            let one = match (name.as_str(), own.as_str(), is_text) {
+                ("length", "min", true) => Test::length(&limit(">=")?),
+                ("length", "max", true) => Test::length(&limit("<=")?),
+                ("length", "equal", true) => Test::length(&limit("==")?),
+                ("range", "min", false) => Test::number(&limit(">=")?),
+                ("range", "max", false) => Test::number(&limit("<=")?),
+                ("range", "exclusive_min", false) => Test::number(&limit(">")?),
+                ("range", "exclusive_max", false) => Test::number(&limit("<")?),
+                ("regex", "path", true) => {
+                    Test::texts(self.regex(&value, true)?, self.regex(&value, false)?)
+                }
+                ("contains", "pattern", true) => {
+                    let text = self.literal_text(&value);
+                    let test = text.and_then(|text| Test::part(&text, false, false));
+                    test.ok_or_else(unknown)?
+                }
+                _ => return Err(unknown()),
+            };
+            test = test.and(one);
+        }
+        match (&test, name.as_str()) {
+            (Test::Always, "required" | "nested") => Ok(test),
+            (Test::Always, _) => Err(unknown()),
+            _ => Ok(test),
+        }
     }
 
     /// A pattern as a text, or a constant or `static` with a `Regex`.

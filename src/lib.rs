@@ -6,6 +6,7 @@ pub mod amount;
 mod broken;
 pub mod bytes;
 mod checks;
+mod class_validator;
 pub mod code;
 pub mod database;
 mod dropped;
