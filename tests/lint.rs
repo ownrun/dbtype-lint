@@ -624,8 +624,11 @@ fn a_file_is_only_undone_if_it_is_one_of_a_pair() -> anyhow::Result<()> {
         let found = titles(&[&one[..], &more[..]].concat())?;
         assert!(found.is_empty(), "{found:?}");
     }
-    let found = titles(&[&one[..], &["--migrations", "undo"]].concat())?;
-    assert!(!found.iter().any(|one| one.contains("NULL")), "{found:?}");
+    for folder in ["undo", "./undo"] {
+        let found = titles(&[&one[..], &["--migrations", folder]].concat())?;
+        let has = |word: &str| found.iter().any(|one| one.contains(word));
+        assert!(!has("NULL") && !has("outdated"), "{found:?}");
+    }
     Ok(())
 }
 
@@ -652,7 +655,9 @@ fn enums_of_sea_orm_have_the_texts_that_it_stores() -> anyhow::Result<()> {
 fn the_first_type_of_a_column_says_nothing_if_a_later_one_is_different() -> anyhow::Result<()> {
     let expected = [
         "match: mood and Mood",
+        "match: public.users.shade and Level",
         "match: public.users.status and Status",
+        "differ: app.crews.size holds numbers that do not fit into Crew.size",
         "differ: public.users.same holds numbers that do not fit into User.same",
         "not checked: cannot compare public.users.level: cannot read its rule",
     ];

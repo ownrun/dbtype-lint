@@ -9,7 +9,8 @@ CREATE TABLE public.users (
     -- The rule says more than the type.
     status varchar(9) NOT NULL CHECK (status IN ('new', 'old')),
     -- Here the first type refuses a text of the rule.
-    level varchar(3) NOT NULL CHECK (level IN ('low', 'high'))
+    level varchar(3) NOT NULL CHECK (level IN ('low', 'high')),
+    shade text NOT NULL CHECK (shade IN ('low', 'high'))
 );
 ALTER TABLE users ALTER COLUMN size SET DATA TYPE integer;
 ALTER TABLE users ALTER COLUMN small SET DEFAULT 1;
@@ -21,3 +22,4 @@ CREATE TABLE notes (id integer PRIMARY KEY, size bigint NOT NULL);
 CREATE TABLE app.jobs (id integer PRIMARY KEY, size bigint NOT NULL);
 -- A `search_path` can put it into `app`.
 CREATE TABLE teams (id integer PRIMARY KEY, size bigint NOT NULL);
+CREATE TABLE app.crews (id integer PRIMARY KEY, size bigint NOT NULL);

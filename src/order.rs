@@ -27,14 +27,14 @@ pub struct Version {
 /// What a database with this schema refuses from this code, by the column and the part of the code.
 fn refused(schema: &Schema, version: &Version, lines: &[KnownLine]) -> BTreeMap<String, String> {
     let source = &version.source;
-    // Nobody can tell if the own schema of the code refuses the same.
+    // Nobody can tell what these columns refuse.
     let is_unsure = |name: &str| {
         let own = version.schema.items.get(name);
         own.is_some_and(|item| item.doubt.is_some())
     };
     let mut found = BTreeMap::new();
     for (name, item) in &schema.items {
-        if is_unsure(name) {
+        if item.doubt.is_some() || is_unsure(name) {
             continue;
         }
         for ty in held(schema, source, lines, (name, item)) {

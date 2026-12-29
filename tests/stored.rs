@@ -149,10 +149,15 @@ fn a_later_type_in_a_dump_needs_no_order() -> anyhow::Result<()> {
     };
 
     std::fs::write(folder.join("code.rs"), code(", Paid"))?;
+    std::fs::write(folder.join("db.sql"), table.replace("(3)", "(4)"))?;
+    let (text, _) = run()?;
+    assert!(text.contains("order: run the migration before"), "{text}");
     let later = "ALTER TABLE orders ALTER COLUMN status TYPE varchar(2);";
     std::fs::write(folder.join("db.sql"), format!("{table}\n{later}"))?;
     let (text, _) = run()?;
-    assert!(!text.contains("order:"), "{text}");
+    let is_done = text.contains("unnamed: orders.status");
+    let has_order = text.contains("order:") || text.contains("no safe order");
+    assert!(is_done && !has_order, "{text}");
     Ok(())
 }
 

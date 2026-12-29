@@ -177,11 +177,11 @@ impl Schema {
     pub fn doubt_retyped(&mut self) {
         for (table, column, data_type, place) in std::mem::take(&mut self.retyped) {
             let (table, column) = (key(&table), column.value.to_lowercase());
-            let table = table.strip_prefix("public.").unwrap_or(&table);
             // A name without a schema can be a table of any schema.
             let is_same = |own: &str| {
-                let own = own.strip_prefix("public.").unwrap_or(own);
-                own == table || last(own) == table || last(table) == own
+                let plain = |name: &str| name.strip_prefix("public.").unwrap_or(name).to_owned();
+                let is_open = !own.contains('.') || !table.contains('.');
+                plain(own) == plain(&table) || (is_open && last(own) == last(&table))
             };
             let is_own = |name: &&String| {
                 let parts = name.rsplit_once('.');
@@ -222,8 +222,9 @@ impl Schema {
         swap(item);
         let later = self.values(item);
         swap(item);
-        !matches!((first, later), (Ok(first), Ok(later))
-            if first.beyond_missing(&later).is_none() && later.beyond_missing(&first).is_none())
+        // A type that is not in the files, such as `pg_catalog.text`, leaves the `CHECK` as it is.
+        matches!((first, later), (Ok(first), Ok(later))
+            if first.beyond_missing(&later).is_some() || later.beyond_missing(&first).is_some())
     }
 
     fn create_table(&mut self, file: &File<'_>, table: &CreateTable) {

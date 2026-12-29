@@ -1,3 +1,5 @@
+use rusqlite::ToSql as WriteSql;
+
 #[derive(DeriveEntityModel)]
 #[sea_orm(table_name = "teas")]
 pub struct Model {
@@ -94,7 +96,7 @@ impl Taste {
     }
 }
 
-impl rusqlite::ToSql for Taste {
+impl WriteSql for Taste {
     fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
         Ok(self.as_str().into())
     }

@@ -8,6 +8,7 @@ pub struct User {
     pub mood: Mood,
     pub status: Status,
     pub level: Level,
+    pub shade: Level,
 }
 
 #[derive(sqlx::Type)]
@@ -47,4 +48,10 @@ pub struct Team {
 pub enum Level {
     Low,
     High,
+}
+
+#[derive(sqlx::FromRow)]
+pub struct Crew {
+    pub id: i32,
+    pub size: i32,
 }
