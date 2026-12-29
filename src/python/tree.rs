@@ -1,0 +1,507 @@
+//! Read the syntax tree of Python: expressions, imports, classes and what they assign.
+
+use std::collections::BTreeSet;
+
+use tree_sitter::Node;
+
+use crate::code::{File, children, whole_number};
+use crate::report::Place;
+
+/// An expression, as far as it matters here.
+#[derive(Debug, Clone)]
+pub(super) enum Expr {
+    Text(String),
+    Number(i128),
+    Flag(bool),
+    None,
+    /// `sa.String`
+    Name(Vec<String>),
+    Call(Call),
+    /// `Mapped[Status]`
+    Of(Vec<String>, Vec<Expr>),
+    /// `Status | None`
+    Either(Vec<Expr>),
+    /// Also a tuple.
+    List(Vec<Expr>),
+    /// The code of a `lambda`.
+    Lambda(String),
+    /// `[one.value for one in Status]`: the code, and what it goes through.
+    Each(String, Vec<String>),
+    Other,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct Call {
+    pub(super) name: Vec<String>,
+    /// With their names. One without a name has an empty one.
+    pub(super) arguments: Vec<(String, Expr)>,
+    /// `*names`
+    pub(super) spread: Option<Box<Expr>>,
+    /// `*names` or `**options` adds others.
+    pub(super) has_more: bool,
+    pub(super) place: Place,
+}
+
+impl Call {
+    pub(super) fn last(&self) -> &str {
+        self.name.last().map_or("", String::as_str)
+    }
+
+    pub(super) fn named(&self, name: &str) -> Option<&Expr> {
+        let mut all = self.arguments.iter();
+        all.find(|(own, _)| own == name).map(|(_, value)| value)
+    }
+
+    pub(super) fn placed(&self) -> impl Iterator<Item = &Expr> {
+        let all = self.arguments.iter();
+        all.filter(|(name, _)| name.is_empty())
+            .map(|(_, value)| value)
+    }
+}
+
+/// `name: ty = value` in a class. Also a method with `@declared_attr`, by what it returns.
+#[derive(Debug)]
+pub(super) struct Attribute {
+    pub(super) name: String,
+    pub(super) place: Place,
+    pub(super) ty: Option<Expr>,
+    pub(super) value: Option<Expr>,
+    /// The method makes a new one for each class below.
+    pub(super) is_declared: bool,
+}
+
+#[derive(Debug)]
+pub(super) struct Class {
+    /// With the outer classes: `Order.Status`.
+    pub(super) name: String,
+    pub(super) place: Place,
+    pub(super) bases: Vec<Expr>,
+    pub(super) attributes: Vec<Attribute>,
+    pub(super) methods: BTreeSet<String>,
+    /// It has code such as `if`, which can add other attributes.
+    pub(super) has_more: bool,
+}
+
+#[derive(Debug)]
+pub(super) enum Item {
+    Class(Class),
+    Value(Expr, Place),
+    Function,
+}
+
+/// `from .models import Status`, or `import models` without a name.
+#[derive(Debug, Clone)]
+pub(super) struct Import {
+    /// How many dots it starts with.
+    pub(super) level: usize,
+    pub(super) module: Vec<String>,
+    pub(super) name: Option<String>,
+}
+
+/// What a file defines at its top.
+#[derive(Debug, Default)]
+pub(super) struct Top {
+    pub(super) items: Vec<(String, Item)>,
+    /// The names that the file gives to them.
+    pub(super) imports: Vec<(String, Import)>,
+    /// `from .models import *`
+    pub(super) stars: Vec<Import>,
+}
+
+fn path_of(text: &str) -> Option<Vec<String>> {
+    let is_name =
+        |part: &str| !part.is_empty() && part.chars().all(|c| c.is_alphanumeric() || c == '_');
+    let parts: Vec<_> = text.split('.').map(str::trim).collect();
+    let is_path = parts.iter().all(|part| is_name(part));
+    is_path.then(|| parts.into_iter().map(str::to_owned).collect())
+}
+
+/// The parts of a literal: whether it is raw or has parts to fill in, and its own text.
+pub fn literal<'a>(file: File<'a>, node: Node<'_>) -> Option<(String, &'a str, usize)> {
+    let all = children(node);
+    let (first, last) = (all.first()?, all.last()?);
+    let is_whole = first.kind() == "string_start" && last.kind() == "string_end";
+    let start = file.text(*first);
+    let inner = file.text.get(first.end_byte()..last.start_byte())?;
+    let prefix = start.trim_end_matches(['"', '\'']).to_lowercase();
+    is_whole.then_some((prefix, inner, start.len()))
+}
+
+/// The text of a literal. Python keeps a `\` that starts no escape.
+pub fn unescaped(text: &str) -> Option<String> {
+    let mut found = String::new();
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            found.push(c);
+            continue;
+        }
+        match chars.next()? {
+            'n' => found.push('\n'),
+            't' => found.push('\t'),
+            'r' => found.push('\r'),
+            c @ ('\\' | '"' | '\'') => found.push(c),
+            '\n' => {}
+            'x' | 'u' | 'U' | 'N' | 'a' | 'b' | 'f' | 'v' | '\r' | '0'..='7' => return None,
+            c => found.extend(['\\', c]),
+        }
+    }
+    Some(found)
+}
+
+fn text_of(file: File<'_>, node: Node<'_>) -> Option<String> {
+    if node.kind() == "concatenated_string" {
+        return children(node)
+            .into_iter()
+            .map(|one| text_of(file, one))
+            .collect();
+    }
+    let (prefix, inner, _) = literal(file, node)?;
+    match prefix.as_str() {
+        "" | "u" => unescaped(inner),
+        "r" => Some(inner.to_owned()),
+        _ => None,
+    }
+}
+
+pub(super) fn expr(file: File<'_>, node: Node<'_>) -> Expr {
+    let all = |node: Node<'_>| -> Vec<Expr> {
+        let all = children(node).into_iter();
+        all.map(|one| expr(file, one)).collect()
+    };
+    let field = |name: &str| node.child_by_field_name(name);
+    let path = |node: Node<'_>| path_of(file.text(node));
+    match node.kind() {
+        "string" | "concatenated_string" => text_of(file, node).map_or(Expr::Other, Expr::Text),
+        "integer" => whole_number(file.text(node)).map_or(Expr::Other, Expr::Number),
+        "true" => Expr::Flag(true),
+        "false" => Expr::Flag(false),
+        "none" => Expr::None,
+        "identifier" | "attribute" => path(node).map_or(Expr::Other, Expr::Name),
+        "list" | "tuple" | "set" => Expr::List(all(node)),
+        "lambda" => Expr::Lambda(file.text(node).to_owned()),
+        "list_comprehension" => {
+            let each = children(node).into_iter();
+            let each = each.filter(|one| one.kind() == "for_in_clause");
+            let from: Vec<_> = each
+                .filter_map(|one| path(one.child_by_field_name("right")?))
+                .collect();
+            match <[Vec<String>; 1]>::try_from(from) {
+                Ok([from]) => Expr::Each(file.text(node).to_owned(), from),
+                Err(_) => Expr::Other,
+            }
+        }
+        "type" | "parenthesized_expression" => {
+            let inner = children(node);
+            inner.first().map_or(Expr::Other, |one| expr(file, *one))
+        }
+        "unary_operator" => match field("argument").map(|one| expr(file, one)) {
+            Some(Expr::Number(number)) if file.text(node).starts_with('-') => Expr::Number(-number),
+            _ => Expr::Other,
+        },
+        "union_type" => either(all(node)),
+        "binary_operator" => {
+            let is_union = field("operator").is_some_and(|one| one.kind() == "|");
+            let sides = ["left", "right"].into_iter().filter_map(field);
+            match is_union {
+                true => either(sides.map(|one| expr(file, one)).collect()),
+                false => Expr::Other,
+            }
+        }
+        "generic_type" => match children(node)[..] {
+            [name, list] => path(name).map_or(Expr::Other, |name| Expr::Of(name, all(list))),
+            _ => Expr::Other,
+        },
+        "subscript" => {
+            let mut walk = node.walk();
+            let inner = node.children_by_field_name("subscript", &mut walk);
+            let inner: Vec<_> = inner.map(|one| expr(file, one)).collect();
+            // `Literal["a", "b"]`, also with a tuple.
+            let inner = match <[Expr; 1]>::try_from(inner) {
+                Ok([Expr::List(all)]) => all,
+                Ok([only]) => vec![only],
+                Err(all) => all,
+            };
+            let name = field("value").and_then(path);
+            name.map_or(Expr::Other, |name| Expr::Of(name, inner))
+        }
+        "call" => match (field("function").and_then(path), field("arguments")) {
+            (Some(name), Some(list)) if list.kind() == "argument_list" => {
+                Expr::Call(call(file, node, name, list))
+            }
+            _ => Expr::Other,
+        },
+        _ => Expr::Other,
+    }
+}
+
+fn either(all: Vec<Expr>) -> Expr {
+    let all = all.into_iter().flat_map(|one| match one {
+        Expr::Either(inner) => inner,
+        one => vec![one],
+    });
+    Expr::Either(all.collect())
+}
+
+fn call(file: File<'_>, node: Node<'_>, name: Vec<String>, list: Node<'_>) -> Call {
+    let (mut arguments, mut spread, mut has_more) = (Vec::new(), None, false);
+    for one in children(list) {
+        let (name, value) = (one.child_by_field_name("name"), "value");
+        match (one.kind(), name, one.child_by_field_name(value)) {
+            ("list_splat" | "dictionary_splat", ..) => {
+                has_more = true;
+                let inner = children(one).first().map(|one| expr(file, *one));
+                spread = inner.filter(|_| one.kind() == "list_splat").map(Box::new);
+            }
+            ("keyword_argument", Some(name), Some(value)) => {
+                arguments.push((file.text(name).to_owned(), expr(file, value)));
+            }
+            _ => arguments.push((String::new(), expr(file, one))),
+        }
+    }
+    Call {
+        name,
+        arguments,
+        spread,
+        has_more,
+        place: file.place(node),
+    }
+}
+
+/// A type. It can be a text: `Mapped["Status | None"]`.
+fn ty(file: File<'_>, node: Node<'_>) -> Expr {
+    unquoted(file, expr(file, node))
+}
+
+fn unquoted(file: File<'_>, ty: Expr) -> Expr {
+    let each = |all: Vec<Expr>| all.into_iter().map(|one| unquoted(file, one)).collect();
+    match ty {
+        Expr::Text(text) => {
+            let inner = File {
+                path: file.path,
+                text: &text,
+            };
+            let tree = inner.parse(&tree_sitter_python::LANGUAGE.into());
+            let found = tree.and_then(|tree| {
+                let statement = children(tree.root_node()).first().copied()?;
+                let value = children(statement).first().copied()?;
+                Some(expr(inner, value))
+            });
+            // A text in a text is no type.
+            match found {
+                Some(Expr::Text(_)) | None => Expr::Other,
+                Some(found) => found,
+            }
+        }
+        Expr::Of(name, all) if name.last().is_none_or(|last| last != "Literal") => {
+            Expr::Of(name, each(all))
+        }
+        Expr::Either(all) => Expr::Either(each(all)),
+        ty => ty,
+    }
+}
+
+/// What a file defines, also inside of `if` and `try`.
+pub(super) fn top(file: File<'_>, node: Node<'_>, found: &mut Top) {
+    for one in children(node) {
+        match one.kind() {
+            "class_definition" => classes(file, one, None, found),
+            "function_definition" => {
+                if let Some(name) = one.child_by_field_name("name") {
+                    let name = file.text(name).to_owned();
+                    found.items.push((name, Item::Function));
+                }
+            }
+            "decorated_definition" => {
+                if let Some(inner) = one.child_by_field_name("definition") {
+                    match inner.kind() {
+                        "class_definition" => classes(file, inner, None, found),
+                        _ => {
+                            let name = inner.child_by_field_name("name");
+                            let name = name.map(|name| file.text(name).to_owned());
+                            found.items.extend(name.map(|name| (name, Item::Function)));
+                        }
+                    }
+                }
+            }
+            "import_statement" | "import_from_statement" => imports(file, one, found),
+            "type_alias_statement" => {
+                let sides = ["left", "right"].map(|side| one.child_by_field_name(side));
+                if let [Some(name), Some(value)] = sides {
+                    let value = Item::Value(ty(file, value), file.place(name));
+                    found.items.push((file.text(name).to_owned(), value));
+                }
+            }
+            "expression_statement" => {
+                if let Some(attribute) = attribute(file, one)
+                    && let Some(value) = attribute.value
+                {
+                    let value = Item::Value(value, attribute.place);
+                    found.items.push((attribute.name, value));
+                }
+            }
+            "if_statement" | "try_statement" | "else_clause" | "elif_clause" | "except_clause"
+            | "finally_clause" | "with_statement" | "block" => top(file, one, found),
+            _ => {}
+        }
+    }
+}
+
+fn imports(file: File<'_>, node: Node<'_>, found: &mut Top) {
+    let dotted = |node: Node<'_>| path_of(file.text(node)).unwrap_or_default();
+    let from = node.child_by_field_name("module_name");
+    let (level, module) = match from {
+        Some(from) if from.kind() == "relative_import" => {
+            let text = file.text(from);
+            let rest = text.trim_start_matches('.');
+            (text.len() - rest.len(), path_of(rest).unwrap_or_default())
+        }
+        Some(from) => (0, dotted(from)),
+        None => (0, Vec::new()),
+    };
+    if children(node)
+        .iter()
+        .any(|one| one.kind() == "wildcard_import")
+    {
+        return found.stars.push(Import {
+            level,
+            module,
+            name: None,
+        });
+    }
+    for one in node.children_by_field_name("name", &mut node.walk()) {
+        let alias = one.child_by_field_name("alias");
+        let name = one.child_by_field_name("name").unwrap_or(one);
+        let path = dotted(name);
+        let Some(last) = path.last().cloned() else {
+            continue;
+        };
+        let (own, import) = match from {
+            Some(_) => (last.clone(), (level, module.clone(), Some(last))),
+            // `import app.models` gives the name `app`.
+            None if alias.is_none() => (path[0].clone(), (0, vec![path[0].clone()], None)),
+            None => (last, (0, path, None)),
+        };
+        let own = alias.map_or(own, |alias| file.text(alias).to_owned());
+        let (level, module, name) = import;
+        found.imports.push((
+            own,
+            Import {
+                level,
+                module,
+                name,
+            },
+        ));
+    }
+}
+
+/// `name: ty = value`, with one name on the left.
+fn attribute(file: File<'_>, statement: Node<'_>) -> Option<Attribute> {
+    let node = *children(statement).first()?;
+    let name = node.child_by_field_name("left")?;
+    if node.kind() != "assignment" || name.kind() != "identifier" {
+        return None;
+    }
+    let of = node.child_by_field_name("type").map(|one| ty(file, one));
+    let value = node.child_by_field_name("right").map(|one| expr(file, one));
+    Some(Attribute {
+        name: file.text(name).to_owned(),
+        place: file.place(name),
+        ty: of,
+        value,
+        is_declared: false,
+    })
+}
+
+/// What `@declared_attr def status(cls) -> Mapped[Status]: return mapped_column()` declares.
+fn declared(file: File<'_>, node: Node<'_>) -> Option<Attribute> {
+    let mut marks = children(node).into_iter();
+    let is_declared = marks.any(|one| {
+        one.kind() == "decorator" && {
+            let name = file.text(one).trim_start_matches('@').trim();
+            name.split('.').any(|part| part == "declared_attr")
+        }
+    });
+    let function = node.child_by_field_name("definition")?;
+    let name = function.child_by_field_name("name")?;
+    if !is_declared || function.kind() != "function_definition" {
+        return None;
+    }
+    let body = children(function.child_by_field_name("body")?);
+    let value = body.last().filter(|one| one.kind() == "return_statement");
+    // Any other step before it can decide what comes back.
+    let is_text = |one: &Node<'_>| {
+        let inner = children(*one);
+        one.kind() == "expression_statement" && inner.iter().all(|one| one.kind() == "string")
+    };
+    let is_only = body.iter().rev().skip(1).all(is_text);
+    let value = value.filter(|_| is_only);
+    let value = value.and_then(|one| children(*one).first().map(|one| expr(file, *one)));
+    Some(Attribute {
+        name: file.text(name).to_owned(),
+        place: file.place(name),
+        ty: function
+            .child_by_field_name("return_type")
+            .map(|one| ty(file, one)),
+        value: Some(value.unwrap_or(Expr::Other)),
+        is_declared: true,
+    })
+}
+
+fn classes(file: File<'_>, node: Node<'_>, outer: Option<&str>, found: &mut Top) {
+    let (Some(name), Some(body)) = (
+        node.child_by_field_name("name"),
+        node.child_by_field_name("body"),
+    ) else {
+        return;
+    };
+    let own = file.text(name);
+    let mut class = Class {
+        name: outer.map_or_else(|| own.to_owned(), |outer| format!("{outer}.{own}")),
+        place: file.place(name),
+        bases: Vec::new(),
+        attributes: Vec::new(),
+        methods: BTreeSet::new(),
+        has_more: false,
+    };
+    let bases = node.child_by_field_name("superclasses");
+    let bases = bases.map(children).unwrap_or_default().into_iter();
+    let bases = bases.filter(|one| one.kind() != "keyword_argument");
+    class.bases = bases.map(|one| expr(file, one)).collect();
+    for one in children(body) {
+        match one.kind() {
+            "class_definition" => classes(file, one, Some(&class.name), found),
+            "function_definition" => {
+                let name = one.child_by_field_name("name");
+                class
+                    .methods
+                    .extend(name.map(|name| file.text(name).to_owned()));
+            }
+            "decorated_definition" => {
+                let inner = one.child_by_field_name("definition");
+                let name = inner.and_then(|inner| inner.child_by_field_name("name"));
+                match (inner, declared(file, one)) {
+                    (_, Some(attribute)) => class.attributes.push(attribute),
+                    (Some(inner), _) if inner.kind() == "class_definition" => {
+                        classes(file, inner, Some(&class.name), found);
+                    }
+                    _ => class
+                        .methods
+                        .extend(name.map(|name| file.text(name).to_owned())),
+                }
+            }
+            "expression_statement" => match attribute(file, one) {
+                Some(attribute) => class.attributes.push(attribute),
+                None => {
+                    let inner = children(one);
+                    class.has_more |= inner
+                        .iter()
+                        .any(|one| !["string", "ellipsis"].contains(&one.kind()));
+                }
+            },
+            "pass_statement" => {}
+            _ => class.has_more = true,
+        }
+    }
+    found.items.push((class.name.clone(), Item::Class(class)));
+}

@@ -1,0 +1,175 @@
+match: public.order_status and OrderStatus
+match: public.orders.kind and Order.kind
+match: public.orders.size and Size by name
+match: public.orders.source and source
+match: public.user_accounts.role_name and Role by value
+match: public.user_accounts.theme and UserAccount.theme
+differ: public.orders.color and Color accept different values
+ --> schema.sql:6:5
+  |
+6 |     color text NOT NULL CHECK (color IN ('red', 'blue')),
+  |     ^^^^^ the SQL column
+ --> python/shop/kinds.py:6:1
+  |
+6 | Color = Literal["red", "blue", "green"]
+  | ^^^^^ the Python type
+  --> python/shop/models.py:26:5
+   |
+26 |     color: Mapped[Color] = mapped_column(sa.String(10))
+   |     ^^^^^ Order.color holds Color
+  = value: only Python has `green`
+  = example: only Python accepts "green"
+
+differ: public.orders.level and Level by value accept different values
+ --> schema.sql:7:5
+  |
+7 |     level integer NOT NULL CHECK (level IN (0, 1, 2)),
+  |     ^^^^^ the SQL column
+  --> python/shop/kinds.py:26:7
+   |
+26 | class Level(enum.IntEnum):
+   |       ^^^^^ the Python type
+  --> python/shop/models.py:27:5
+   |
+27 |     level: Mapped[kinds.Level] = mapped_column(sa.SmallInteger)
+   |     ^^^^^ Order.level holds Level by value
+  = numbers: SQL allows 0 to 2, Python allows 0 to 1
+  = example: only SQL accepts 2
+
+differ: public.user_accounts.plan and Role by value accept different values
+  --> schema.sql:19:5
+   |
+19 |     plan text NOT NULL CHECK ("user_accounts"."plan" IN ('free', 'pro')),
+   |     ^^^^ the SQL column
+  --> python/shop/kinds.py:31:7
+   |
+31 | class Role(enum.StrEnum):
+   |       ^^^^ the Python type
+  --> python/shop/models.py:39:5
+   |
+39 |     plan: Mapped[Role] = mapped_column(sa.String)
+   |     ^^^^ UserAccount.plan holds Role by value
+  = value: only SQL has `free`, `pro`
+  = value: only Python has `admin`, `member`
+  = example: only SQL accepts "pro"
+  = example: only Python accepts "admin"
+
+differ: public.user_accounts.state and State by name accept different values
+  --> schema.sql:20:5
+   |
+20 |     state text NOT NULL CHECK (state IN ('on', 'off')),
+   |     ^^^^^ the SQL column
+  --> python/shop/kinds.py:36:7
+   |
+36 | class State(enum.Enum):
+   |       ^^^^^ the Python type
+  --> python/shop/models.py:41:5
+   |
+41 |     state: Mapped[Switch]
+   |     ^^^^^ UserAccount.state holds State by name
+  = value: only SQL has `off`, `on`
+  = value: only Python has `OFF`, `ON`
+  = example: only SQL accepts "on"
+  = example: only Python accepts "ON"
+
+missing: the SQL type public.paint has no Python type
+  --> schema.sql:35:13
+   |
+35 | CREATE TYPE public.paint AS ENUM ('red', 'blue');
+   |             ^^^^^^^^^^^^ there is no Python type Paint
+
+unnamed: public.orders.code needs a type of its own
+  --> schema.sql:14:5
+   |
+14 |     code text NOT NULL CHECK (length(code) <= 2)
+   |     ^^^^ this column has a rule of its own, and the linter found no field for it in Order
+
+unnamed: public.orders.flags needs a type of its own
+  --> schema.sql:10:5
+   |
+10 |     flags integer NOT NULL CHECK (flags >= 0),
+   |     ^^^^^ this column has a rule of its own
+  --> python/shop/models.py:29:5
+   |
+29 |     flags: Mapped[int]
+   |     ^^^^^ Order.flags has a type without a rule
+
+unnamed: public.orders.label needs a type of its own
+ --> schema.sql:9:5
+  |
+9 |     label varchar(3) NOT NULL,
+  |     ^^^^^ this column takes any text, and the linter found no field for it in Order
+
+unnamed: public.orders.note needs a type of its own
+ --> schema.sql:8:5
+  |
+8 |     note varchar(5) NOT NULL,
+  |     ^^^^ this column takes any text, and the linter found no rule for Order.note
+
+unnamed: public.orders.unit needs a type of its own
+  --> schema.sql:13:5
+   |
+13 |     unit text NOT NULL CHECK (length(unit) <= 2),
+   |     ^^^^ this column has a rule of its own, and the linter found no field for it in Order
+
+unnamed: public.people.age needs a type of its own
+  --> schema.sql:28:5
+   |
+28 |     age smallint NOT NULL CHECK (age BETWEEN 0 AND 150),
+   |     ^^^ this column has a rule of its own, and the linter found no Python type for its table
+
+unnamed: public.people.digest needs a type of its own
+  --> schema.sql:29:5
+   |
+29 |     digest bytea NOT NULL CHECK (length(digest) = 32),
+   |     ^^^^^^ this column has a rule of its own, and the linter found no Python type for its table
+
+unnamed: public.people.handle needs a type of its own
+  --> schema.sql:25:5
+   |
+25 |     handle text NOT NULL CHECK (handle ~ '^[a-z][a-z0-9_]{2,9}$'),
+   |     ^^^^^^ this column has a rule of its own, and the linter found no Python type for its table
+
+unnamed: public.people.motto needs a type of its own
+  --> schema.sql:27:5
+   |
+27 |     motto text NOT NULL CHECK (length(motto) BETWEEN 1 AND 40),
+   |     ^^^^^ this column has a rule of its own, and the linter found no Python type for its table
+
+unnamed: public.people.nick needs a type of its own
+  --> schema.sql:26:5
+   |
+26 |     nick varchar(20) NOT NULL,
+   |     ^^^^ this column takes any text, and the linter found no Python type for its table
+
+unnamed: public.people.phone needs a type of its own
+  --> schema.sql:33:5
+   |
+33 |     phone text NOT NULL CHECK (length(phone) <= 15)
+   |     ^^^^^ this column has a rule of its own, and the linter found no Python type for its table
+
+unnamed: public.people.plan needs a type of its own
+  --> schema.sql:30:5
+   |
+30 |     plan text NOT NULL CHECK (plan IN ('free', 'pro')),
+   |     ^^^^ this column has a rule of its own, and the linter found no Python type for its table
+
+unnamed: public.people.state needs a type of its own
+  --> schema.sql:31:5
+   |
+31 |     state text NOT NULL CHECK (state IN ('on', 'off')),
+   |     ^^^^^ this column has a rule of its own, and the linter found no Python type for its table
+
+unnamed: public.people.zip needs a type of its own
+  --> schema.sql:32:5
+   |
+32 |     zip text NOT NULL CHECK (length(zip) = 5),
+   |     ^^^ this column has a rule of its own, and the linter found no Python type for its table
+
+unnamed: public.user_accounts.tier needs a type of its own
+  --> schema.sql:22:5
+   |
+22 |     tier integer NOT NULL CHECK (tier IN (1, 2))
+   |     ^^^^ this column has a rule of its own, and the linter found no field for it in UserAccount
+
+6 match, 0 partly, 4 differ, 1 missing, 15 unnamed, 0 not checked, 0 left out

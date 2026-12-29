@@ -95,7 +95,7 @@ jobs:
       - name: Test
         run: |
           export PATH="$PWD/target/$TARGET/release:$PATH"
-          for demo in types go typescript java; do
+          for demo in types go typescript java python; do
             (examples/demo-$demo/run.sh || true) | diff "examples/demo-$demo/output.txt" -
           done
       - name: Pack

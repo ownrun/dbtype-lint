@@ -1,5 +1,5 @@
 name: dbtype-lint
-description: Find database columns and types in Rust, Go, TypeScript, Java or Kotlin that accept different values, without a running database
+description: Find database columns and types in Rust, Go, TypeScript, Java, Kotlin or Python that accept different values, without a running database
 branding:
   icon: check-square
   color: blue
@@ -21,6 +21,8 @@ inputs:
     description: Java folders or files, with spaces between them. Kotlin files in them are read too
   kotlin:
     description: Kotlin folders or files, with spaces between them. Java files in them are read too
+  python:
+    description: Python folders or files, with spaces between them
   known:
     description: A file with columns that may go without a type or a comparison for now, or with the name of their type, one on each line. An SQL type can have such a line too
   ignore:
@@ -70,8 +72,9 @@ runs:
         TYPESCRIPT: ${{ inputs.typescript }}
         JAVA: ${{ inputs.java }}
         KOTLIN: ${{ inputs.kotlin }}
+        PYTHON: ${{ inputs.python }}
         KNOWN: ${{ inputs.known }}
         SINCE: ${{ inputs.since }}
         IGNORE: ${{ inputs.ignore }}
       # shellcheck disable=SC2086 # The paths are split at spaces.
-      run: ~/.dbtype-lint/bin/dbtype-lint --github --database "$DATABASE" ${SQL:+--sql $SQL} ${MIGRATIONS:+--migrations $MIGRATIONS} ${RUST:+--rust $RUST} ${GO:+--go $GO} ${TYPESCRIPT:+--typescript $TYPESCRIPT} ${JAVA:+--java $JAVA} ${KOTLIN:+--kotlin $KOTLIN} ${KNOWN:+--known "$KNOWN"} ${SINCE:+--since "$SINCE"} ${IGNORE:+--ignore $IGNORE}
+      run: ~/.dbtype-lint/bin/dbtype-lint --github --database "$DATABASE" ${SQL:+--sql $SQL} ${MIGRATIONS:+--migrations $MIGRATIONS} ${RUST:+--rust $RUST} ${GO:+--go $GO} ${TYPESCRIPT:+--typescript $TYPESCRIPT} ${JAVA:+--java $JAVA} ${KOTLIN:+--kotlin $KOTLIN} ${PYTHON:+--python $PYTHON} ${KNOWN:+--known "$KNOWN"} ${SINCE:+--since "$SINCE"} ${IGNORE:+--ignore $IGNORE}

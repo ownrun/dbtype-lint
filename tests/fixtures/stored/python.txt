@@ -1,0 +1,12 @@
+differ: orders.note can be NULL, and Order.note cannot
+differ: orders.shipped_at can be NULL, and Order.shipped_at cannot
+differ: parcels.size and parcels.size hold other kinds of values
+differ: the table parcels has no column for parcels.gone
+differ: ON DELETE SET NULL can never empty orders.owner_id
+differ: orders.status can never hold `payed`
+differ: orders.status can never hold `lost_too`
+differ: orders.status can never hold `open`
+differ: an INSERT leaves out crates.weight, which needs a value
+differ: the table orders has no column `totl`, which this SQL names
+differ: orders.status can never hold `sent`
+differ: orders.status can never hold `lost`

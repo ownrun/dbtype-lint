@@ -20,6 +20,7 @@ pub enum Language {
     TypeScript,
     Java,
     Kotlin,
+    Python,
 }
 
 impl Language {
@@ -30,6 +31,7 @@ impl Language {
             Self::TypeScript => "TypeScript",
             Self::Java => "Java",
             Self::Kotlin => "Kotlin",
+            Self::Python => "Python",
         }
     }
 
@@ -40,6 +42,7 @@ impl Language {
             Self::TypeScript => &["ts", "tsx", "mts", "cts", "prisma"],
             // Many projects have both.
             Self::Java | Self::Kotlin => &["java", "kt"],
+            Self::Python => &["py"],
         }
     }
 
@@ -73,6 +76,20 @@ impl Language {
                 folders.contains(&&*name)
                     || name == "target"
                     || ends.iter().any(|end| name.ends_with(end))
+            }
+            Self::Python => {
+                // Alembic has migrations, which are for the tables of their time.
+                let others = [
+                    "test",
+                    "tests",
+                    "conftest.py",
+                    "venv",
+                    ".venv",
+                    "site-packages",
+                    "node_modules",
+                    "alembic",
+                ];
+                others.contains(&&*name) || name.starts_with("test_") || name.ends_with("_test.py")
             }
         }
     }

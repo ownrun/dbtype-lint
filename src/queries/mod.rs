@@ -81,7 +81,7 @@ pub fn in_code(
         }
         for text in texts(language, File { path, text }) {
             let start = text.pieces.first().map_or(0, |piece| piece.start.line);
-            let mut all = in_text(&known, &text, only_writes, &mut coverage);
+            let mut all = in_text(&known, &text, (language, only_writes), &mut coverage);
             let unsure = all.iter_mut().filter(|(_, one)| one.kind == Kind::Maybe);
             for (_, label) in unsure.filter_map(|(_, one)| one.places.first_mut()) {
                 *label = "this can fail".to_owned();
@@ -175,7 +175,7 @@ const VERBS: &[&str] = &["select", "insert", "update", "delete", "with", "replac
 fn in_text(
     known: &Known<'_>,
     text: &Text,
-    only_writes: bool,
+    (language, only_writes): (Language, bool),
     coverage: &mut Coverage,
 ) -> Vec<(String, Finding)> {
     let schema = known.schema;
@@ -198,7 +198,9 @@ fn in_text(
     };
     let filled = filled(schema.database, &tokens);
     let is_part = text.is_part || filled.has_rest;
-    let is_other = is_for_another(schema.database, &start.path);
+    // The drivers of Python for PostgreSQL take `%s` or `$1`, and the one for SQLite takes `?`.
+    let is_sqlite = language == Language::Python && filled.has_questions;
+    let is_other = is_sqlite || is_for_another(schema.database, &start.path);
     let is_whole = !is_part && !is_other;
     let (mut is_read, mut is_ours) = (true, false);
     let mut found = Vec::new();

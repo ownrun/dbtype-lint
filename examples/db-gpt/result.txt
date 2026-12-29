@@ -1,0 +1,14 @@
+left out: dbgpt_session_file: a rule over session_id, task_id (code/assets/schema/dbgpt.sql:694)
+differ: benchmark_summary.output_path can be NULL, and BenchmarkSummaryEntity.output_path cannot
+differ: dbgpt_serve_dbgpts_hub.description can be NULL, and ServeEntity.description cannot
+differ: dbgpt_serve_dbgpts_my.type can be NULL, and ServeEntity.type cannot
+differ: dbgpt_serve_dbgpts_my.version can be NULL, and ServeEntity.version cannot
+differ: the table dbgpt_serve_flow has no column for ServeEntity.flow_format
+differ: the table dbgpt_serve_flow has no column for ServeEntity.taskflow_source
+not checked: cannot read this statement
+not checked: cannot read this statement
+not checked: cannot read this statement
+not checked: cannot read this statement
+not checked: cannot read this statement
+not checked: cannot read this statement
+0 match, 0 partly, 6 differ, 0 missing, 447 unnamed, 6 not checked, 1 left out

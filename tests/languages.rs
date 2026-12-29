@@ -17,7 +17,7 @@ fn run(arguments: &[&str]) -> anyhow::Result<String> {
 /// The files have the complete output, with the reason for everything that is not checked.
 #[test]
 fn types_of_other_languages_are_compared() -> anyhow::Result<()> {
-    for language in ["go", "typescript", "java", "kotlin"] {
+    for language in ["go", "typescript", "java", "kotlin", "python"] {
         let output = run(&[&format!("--{language}"), language])?;
         let expected = format!(
             "{}/tests/fixtures/languages/{language}.txt",
@@ -32,6 +32,32 @@ fn types_of_other_languages_are_compared() -> anyhow::Result<()> {
 fn only_one_language_is_read_at_a_time() -> anyhow::Result<()> {
     assert!(run(&["--go", "go", "--typescript", "typescript"])?.contains("cannot be used with"));
     assert!(run(&[])?.contains("required arguments were not provided"));
+    Ok(())
+}
+
+/// Columns from mixins, from classes that share a table, and all ways to store an enum.
+#[test]
+fn columns_of_sqlalchemy_say_what_the_database_gets() -> anyhow::Result<()> {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/python");
+    let lint = |code: &[&str]| -> anyhow::Result<String> {
+        let output = Command::new(env!("CARGO_BIN_EXE_dbtype-lint"))
+            .current_dir(folder)
+            .args(["--sql", "schema.sql", "--verbose", "--python"])
+            .args(code)
+            .output()?;
+        Ok(String::from_utf8(output.stdout)?)
+    };
+    let text = lint(&["app", "other"])?;
+    let is_line = |line: &&str| line.starts_with(char::is_alphabetic);
+    let lines: Vec<_> = text.lines().filter(is_line).collect();
+    let expected = std::fs::read_to_string(format!("{folder}/app.txt"))?;
+    assert_eq!(lines.join("\n") + "\n", expected, "{text}");
+    // The map of the base class makes SQLAlchemy store the values.
+    let text = lint(&["mapped.py"])?;
+    assert!(
+        text.contains("match: pets.own and Mood by name or value\n"),
+        "{text}"
+    );
     Ok(())
 }
 

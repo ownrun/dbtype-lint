@@ -215,7 +215,9 @@ impl Crate {
             }
             (Language::TypeScript, Some(PRISMA)) => is_prisma(&ty.path),
             (Language::Go, None) => ty.path.parent() == path.parent(),
-            (Language::Java | Language::Kotlin, Some(path)) => *ty.path == *Path::new(path),
+            (Language::Java | Language::Kotlin | Language::Python, Some(path)) => {
+                *ty.path == *Path::new(path)
+            }
             _ => *ty.path == *path,
         };
         let all: Vec<_> = self.types.iter().filter(|ty| ty.name == name).collect();

@@ -24,7 +24,7 @@ pub enum Definition {
     Free(Values),
     /// The type of a Rust field, and what `#[validate(...)]` says about it.
     Checked(Box<Type>, Vec<Meta>),
-    /// All ways in which code could write an enum of Java or Kotlin.
+    /// All ways in which code could write an enum of Java, Kotlin or Python.
     Ways(Vec<Values>),
     /// A method writes other texts than the constants.
     ByHand,
@@ -191,6 +191,11 @@ impl RustType {
         [&self.name, last]
             .iter()
             .any(|name| plain(name) == plain(sql))
+    }
+
+    /// Whether nothing says how code writes this enum.
+    pub const fn has_ways(&self) -> bool {
+        matches!(self.definition, Definition::Ways(_))
     }
 
     /// Whether code can make other values than those that are known.

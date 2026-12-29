@@ -22,7 +22,7 @@ fn found(text: &str) -> Vec<&str> {
 
 #[test]
 fn every_column_is_compared_with_its_field() -> anyhow::Result<()> {
-    for language in ["rust", "go", "typescript", "java", "kotlin"] {
+    for language in ["rust", "go", "typescript", "java", "kotlin", "python"] {
         let code = format!("--{language}");
         let (text, _) = lint(
             Path::new(FIXTURES),

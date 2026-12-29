@@ -14,13 +14,15 @@ pub struct Filled {
     pub has_values: bool,
     /// Some places are still open.
     pub has_rest: bool,
+    /// PostgreSQL itself has `$1` for these, so a driver changes them.
+    pub has_questions: bool,
 }
 
 fn is_space(one: &TokenWithSpan) -> bool {
     matches!(one.token, Token::Whitespace(_))
 }
 
-/// How many tokens `{}`, `{name:?}` or `%s` has.
+/// How many tokens `{}`, `{name:?}`, `%s` or `%(name)s` has.
 fn mark(tokens: &[TokenWithSpan]) -> Option<usize> {
     match (&tokens.first()?.token, tokens.get(1).map(|one| &one.token)) {
         (Token::LBrace, _) => {
@@ -38,6 +40,16 @@ fn mark(tokens: &[TokenWithSpan]) -> Option<usize> {
             let is_verb = ["s", "d", "v", "q"].contains(&word.value.as_str());
             is_verb.then_some(2)
         }
+        // `%(name)s` in Python.
+        (Token::Mod, Some(Token::LParen)) => match tokens
+            .get(2..5)?
+            .iter()
+            .map(|one| &one.token)
+            .collect::<Vec<_>>()[..]
+        {
+            [Token::Word(_), Token::RParen, Token::Word(end)] if end.value == "s" => Some(5),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -151,6 +163,7 @@ pub fn filled(database: Database, tokens: &[TokenWithSpan]) -> Filled {
         tokens: Vec::new(),
         has_values: false,
         has_rest: false,
+        has_questions: false,
     };
     // Without spaces.
     let mut before: Vec<TokenWithSpan> = Vec::new();
@@ -162,6 +175,7 @@ pub fn filled(database: Database, tokens: &[TokenWithSpan]) -> Filled {
         match &one.token {
             Token::Question if database.is_postgres() && !is_operator(&before) => {
                 next = value(one.span);
+                found.has_questions = true;
             }
             Token::SingleQuotedString(text) if has_mark(text) => {
                 next = value(one.span);

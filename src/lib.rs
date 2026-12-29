@@ -9,6 +9,7 @@ mod java;
 mod known;
 mod load;
 mod order;
+pub mod python;
 pub mod queries;
 pub mod report;
 pub mod rust;

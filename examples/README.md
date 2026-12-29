@@ -24,6 +24,7 @@ linter prints, and a test keeps it up to date.
 | [demo-typescript](demo-typescript) | TypeScript: a list with `as const`, a union in an interface and a zod schema |
 | [demo-java](demo-java) | Java: `@Enumerated` with and without `EnumType.STRING`, `@Pattern`, and `int` for NULL |
 | [demo-kotlin](demo-kotlin) | Kotlin: an enum with texts, a table of Exposed, and a value in a query |
+| [demo-python](demo-python) | Python: SQLAlchemy stores the names of an enum, and `Mapped[str]` for NULL |
 | [demo-links](demo-links) | A struct that holds plain texts, so `known.txt` names the types. |
 
 ## Public projects
@@ -77,6 +78,7 @@ columns, which have no type of their own, are only counted in the last line of a
 
 The next projects are compared at one commit, and the last column counts what differs:
 
+- `missing columns`: the code has a column that its table does not have.
 - `NULL`: the column can be NULL, and the field in code cannot. It matters only if a row has NULL.
 - `values`: only one side has a value.
 - `value in SQL`: a query, rule or index uses a value that the column cannot hold.
@@ -103,15 +105,20 @@ Fleet is only sent and never stored, and Formbricks lets nobody choose `members`
 | [mattermost](https://github.com/mattermost/mattermost), team chat | Go | PostgreSQL | 2 | 3 | 3 values |
 | [docs.rs](https://github.com/rust-lang/docs.rs), documentation of Rust packages | Rust | PostgreSQL | 2 | 0 |  |
 | [river](https://github.com/riverqueue/river), a job queue | Go | PostgreSQL | 2 | 0 |  |
+| [procrastinate](https://github.com/procrastinate-org/procrastinate), a task queue | Python | PostgreSQL | 2 | 0 |  |
+| [listenbrainz](https://github.com/metabrainz/listenbrainz-server), a history of music | Python | PostgreSQL | 1 | 3 | 2 values, 1 NULL |
 | [supabase-auth](https://github.com/supabase/auth), the login server of Supabase | Go | PostgreSQL | 1 | 29 | 28 NULL, 1 size of a number |
 | [kaka-api](https://github.com/navikt/kaka-api), quality reviews | Kotlin | PostgreSQL | 0 | 66 | 66 NULL |
+| [datamate](https://github.com/ModelEngine-Group/DataMate), data for AI models | Python | PostgreSQL | 0 | 24 | 21 NULL, 3 missing columns |
 | [harness](https://github.com/harness/harness), code hosting | Go | PostgreSQL | 0 | 27 | 25 NULL, 2 `SET NULL` |
 | [thingsboard](https://github.com/thingsboard/thingsboard), an IoT platform | Java | PostgreSQL | 0 | 23 | 23 NULL |
 | [dolphinscheduler](https://github.com/apache/dolphinscheduler), a workflow scheduler | Java | PostgreSQL, MySQL | 0 | 9 | 9 size of a number |
 | [zed](https://github.com/zed-industries/zed), the server of a code editor | Rust | PostgreSQL | 0 | 7 | 7 NULL |
 | [authelia](https://github.com/authelia/authelia), a login server | Go | SQLite, MySQL | 0 | 6 | 6 NULL |
 | [vaultwarden](https://github.com/dani-garcia/vaultwarden), a password server | Rust | PostgreSQL, SQLite, MySQL | 0 | 6 | 6 NULL |
+| [db-gpt](https://github.com/eosphoros-ai/DB-GPT), agents for data | Python | MySQL | 0 | 6 | 4 NULL, 2 missing columns |
 | [boundary](https://github.com/hashicorp/boundary), access to servers | Go | PostgreSQL | 0 | 5 | 5 size of a number |
+| [nexent](https://github.com/ModelEngine-Group/nexent), agents | Python | PostgreSQL | 0 | 4 | 4 NULL |
 | [brn](https://github.com/Brain-up/brn), hearing exercises | Kotlin | PostgreSQL | 0 | 2 | 2 NULL |
 | [karakeep](https://github.com/karakeep-app/karakeep), bookmarks | TypeScript | SQLite | 0 | 1 | 1 NULL |
 | [openremote](https://github.com/openremote/core), an IoT platform | Java | PostgreSQL | 0 | 1 | 1 size of a number |
