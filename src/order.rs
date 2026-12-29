@@ -25,7 +25,21 @@ pub struct Version {
 }
 
 /// What a database with this schema refuses from this code, by the column and the part of the code.
+/// If a column gets another type later, both types have to refuse it.
 fn refused(schema: &Schema, version: &Version, lines: &[KnownLine]) -> BTreeMap<String, String> {
+    let mut found = refused_now(&schema.with_types(false), version, lines);
+    if schema.items.values().any(|item| item.retyped.is_some()) {
+        let later = refused_now(&schema.with_types(true), version, lines);
+        found.retain(|name, _| later.contains_key(name));
+    }
+    found
+}
+
+fn refused_now(
+    schema: &Schema,
+    version: &Version,
+    lines: &[KnownLine],
+) -> BTreeMap<String, String> {
     let source = &version.source;
     let mut found = BTreeMap::new();
     for (name, item) in &schema.items {
@@ -39,7 +53,11 @@ fn refused(schema: &Schema, version: &Version, lines: &[KnownLine]) -> BTreeMap<
             let Some(reading) = reading else {
                 continue;
             };
-            if let Some(example) = values.beyond_missing(&reading.values) {
+            let (mut values, mut held) = (values, reading.values);
+            if item.collation.ignores_capitals {
+                (values, held) = (values.without_capitals(), held.without_capitals());
+            }
+            if let Some(example) = values.beyond_missing(&held) {
                 let text = format!("{name} refuses {example}, which {} allows", ty.name);
                 found.insert(format!("{name} {}", ty.name), text);
             }
@@ -123,12 +141,12 @@ pub fn order(
     // What the same version refuses too has nothing to do with the order.
     let only = |schema: &Schema, version: &Version| {
         let mut all = refused(schema, version, lines);
-        let always = refused(&version.schema.with_first_types(), version, lines);
+        let always = refused(&version.schema, version, lines);
         all.retain(|name, _| !always.contains_key(name));
         all.into_values().collect::<Vec<_>>()
     };
-    let new_code = only(&old.schema.with_first_types(), new);
-    let old_code = only(&new.schema.with_first_types(), old);
+    let new_code = only(&old.schema, new);
+    let old_code = only(&new.schema, old);
     let migration = new_code
         .iter()
         .map(|why| format!("run the migration before the new code: in {since}, {why}"));

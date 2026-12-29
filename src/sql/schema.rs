@@ -192,35 +192,41 @@ impl Schema {
                 let Some(mut item) = self.items.remove(&name) else {
                     continue;
                 };
-                if self.is_other_type(&mut item, &data_type) {
+                if let Some((other, is_array)) = self.other_type(&mut item, &data_type) {
                     let what = "a later statement gives this column another type".to_owned();
                     let place = place.clone();
-                    item.retyped = Some(Unreadable { what, place });
+                    item.retyped = Some((Unreadable { what, place }, other, is_array));
                 }
                 self.items.insert(name, item);
             }
         }
     }
 
-    /// The same with the first type of each column.
-    pub fn with_first_types(&self) -> Self {
-        let mut first = self.clone();
-        let items = first.items.values_mut();
-        items.for_each(|item| item.retyped = None);
-        first
+    /// The same with only the first type of each column, or only the later one.
+    /// shortcut: of several later types only the last one that was read, until files have an order.
+    pub fn with_types(&self, is_later: bool) -> Self {
+        let mut all = self.clone();
+        for item in all.items.values_mut() {
+            if let Some((_, later, is_array)) = item.retyped.take()
+                && is_later
+            {
+                (item.data_type, item.is_array) = (later, is_array);
+            }
+        }
+        all
     }
 
-    /// Whether the column holds other values with this type. A `CHECK` can make both the same.
-    fn is_other_type(&self, item: &mut Item, data_type: &DataType) -> bool {
+    /// This type, if the column holds other values with it. A `CHECK` can make both the same.
+    fn other_type(&self, item: &mut Item, data_type: &DataType) -> Option<(ValueType, bool)> {
         if item.is_type || !matches!(item.data_type, ValueType::Known(_)) {
-            return false;
+            return None;
         }
         let (mut other, mut is_array) = self.database.value_type(data_type);
         if item.data_type == other && item.is_array == is_array {
-            return false;
+            return None;
         }
         if item.checks.is_empty() {
-            return true;
+            return Some((other, is_array));
         }
         let first = self.values(item);
         let mut swap = |item: &mut Item| {
@@ -231,8 +237,9 @@ impl Schema {
         let later = self.values(item);
         swap(item);
         // A type that is not in the files, such as `pg_catalog.text`, leaves the `CHECK` as it is.
-        matches!((first, later), (Ok(first), Ok(later))
-            if first.beyond_missing(&later).is_some() || later.beyond_missing(&first).is_some())
+        let is_other = matches!((first, later), (Ok(first), Ok(later))
+            if first.beyond_missing(&later).is_some() || later.beyond_missing(&first).is_some());
+        is_other.then_some((other, is_array))
     }
 
     fn create_table(&mut self, file: &File<'_>, table: &CreateTable) {

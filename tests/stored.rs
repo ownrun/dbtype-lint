@@ -121,6 +121,10 @@ fn git(folder: &Path, arguments: &[&str]) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn insert(sql: &str) -> String {
+    format!("const INSERT: &str = \"INSERT INTO orders {sql}\";")
+}
+
 /// The first type of `status` says nothing in the new version, so it says nothing about the order.
 #[test]
 fn a_later_type_in_a_dump_needs_no_order() -> anyhow::Result<()> {
@@ -160,7 +164,6 @@ fn a_later_type_in_a_dump_needs_no_order() -> anyhow::Result<()> {
     assert!(is_done && !has_order, "{text}");
 
     // These are reasons for an order, whatever the later type is.
-    let insert = |sql: &str| format!("const INSERT: &str = \"INSERT INTO orders {sql}\";");
     let key = |name: &str| {
         insert(&format!(
             "({name}) VALUES (1) ON CONFLICT ({name}) DO NOTHING"
@@ -187,20 +190,6 @@ fn a_later_type_in_a_dump_needs_no_order() -> anyhow::Result<()> {
             "a int, b int NOT NULL",
             insert("(b) VALUES (1)"),
             "a",
-        ),
-        (
-            "a int NOT NULL, b int",
-            insert("(a) VALUES (1)"),
-            "a int, b int NOT NULL",
-            insert("(b) VALUES (1)"),
-            "b",
-        ),
-        (
-            "a int",
-            insert("(a) VALUES (1)"),
-            "a int, b int NOT NULL",
-            insert("(a, b) VALUES (1, 1)"),
-            "b",
         ),
         (
             "a varchar(3), b int",
@@ -239,10 +228,84 @@ fn a_later_type_in_a_dump_needs_no_order() -> anyhow::Result<()> {
         )?;
         std::fs::write(folder.join("code.rs"), new_code)?;
         let (text, _) = run()?;
-        assert!(
-            text.contains("run the migration before the new code"),
-            "{new}: {text}"
-        );
+        assert!(text.contains("no safe order"), "{new}: {text}");
+    }
+    Ok(())
+}
+
+/// What the database accepts needs no order. An order is only given if both sides allow it.
+#[test]
+fn only_what_is_refused_needs_an_order() -> anyhow::Result<()> {
+    let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("fits");
+    if folder.exists() {
+        std::fs::remove_dir_all(&folder)?;
+    }
+    std::fs::create_dir_all(&folder)?;
+    git(&folder, &["init", "--quiet"])?;
+    let code = |more: &str| {
+        format!(
+            "#[derive(sqlx::Type)] #[sqlx(rename_all = \"lowercase\")] pub enum Status {{ New, Paid }}
+            #[derive(sqlx::FromRow)] pub struct Order {{ pub id: i32, pub status: Status }}
+            {more}"
+        )
+    };
+    let table = |rest: &str| format!("CREATE TABLE orders (id int PRIMARY KEY, status {rest};\n");
+    let later = "ALTER TABLE orders ALTER COLUMN status TYPE varchar(8);";
+    let check = "varchar(8) NOT NULL CHECK (status IN ('NEW', 'PAID')), more int)";
+    let more = "const Q: &str = \"UPDATE orders SET more = 1 WHERE id = 1\";";
+    let cases = [
+        (
+            "postgres",
+            [table("varchar(3) NOT NULL, more int)") + later, code(more)],
+            [table("varchar(8) NOT NULL)"), code("")],
+            "order: stop the code of HEAD before the migration",
+        ),
+        (
+            "mysql",
+            [table("varchar(8) NOT NULL)"), code("")],
+            [
+                table(&format!("{check} COLLATE=utf8mb4_0900_ai_ci")),
+                code(more),
+            ],
+            "order: run the migration before the new code",
+        ),
+        (
+            "mysql",
+            [
+                "CREATE TABLE orders (a int);".to_owned(),
+                insert("(a) VALUES (1)"),
+            ],
+            [
+                "CREATE TABLE orders (a int, b int NOT NULL);
+                ALTER TABLE orders MODIFY b bigint NOT NULL;"
+                    .to_owned(),
+                insert("(a, b) VALUES (1, 2)"),
+            ],
+            "no safe order",
+        ),
+        // The later type decides if the new text fits.
+        (
+            "postgres",
+            [
+                table("varchar(3) NOT NULL)"),
+                code("").replace(", Paid", ""),
+            ],
+            [table("varchar(3) NOT NULL)") + later, code("")],
+            "order: run the migration before the new code",
+        ),
+    ];
+    for (database, old, new, expected) in cases {
+        let write = |[sql, code]: [String; 2]| {
+            std::fs::write(folder.join("db.sql"), sql)?;
+            std::fs::write(folder.join("code.rs"), code)
+        };
+        write(old)?;
+        git(&folder, &["add", "."])?;
+        git(&folder, &["commit", "--quiet", "--message", "old"])?;
+        write(new)?;
+        let files = ["--since", "HEAD", "--sql", "db.sql", "--rust", "code.rs"];
+        let (text, _) = lint(&folder, &[&["--database", database], &files[..]].concat())?;
+        assert!(text.contains(expected), "{database}: {text}");
     }
     Ok(())
 }

@@ -36,8 +36,9 @@ pub struct Item {
     pub default: Option<(Expr, Place)>,
     /// A migration that could not be followed can have changed it.
     pub doubt: Option<Unreadable>,
-    /// A later statement gives it another type, so only its values are not certain.
-    pub retyped: Option<Unreadable>,
+    /// A later statement gives it another type, so only its values are not certain. With that type,
+    /// and whether it is a list.
+    pub retyped: Option<(Unreadable, ValueType, bool)>,
     /// Whether the column can be NULL, if that is known.
     pub takes_null: Option<bool>,
     /// The database can give a new row a value, such as the next number.
