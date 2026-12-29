@@ -1,0 +1,387 @@
+//! Search for the shortest text that only one of two rules accepts.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::values::pattern::Pattern;
+use crate::values::rule::{Case, Rule, Set, Split};
+
+/// What one case still needs to know about the start of a text.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Progress {
+    ends_well: bool,
+    /// Which of the `beyond` sets the text has left.
+    left: Vec<bool>,
+    /// Where the text can be in each pattern.
+    places: Vec<BTreeSet<usize>>,
+    parts: Vec<Part>,
+}
+
+/// Where the text is in a `Split`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Part {
+    Before(Vec<Option<Progress>>),
+    /// With the length of the second part, up to the largest one that matters.
+    After(Vec<Option<Progress>>, usize),
+}
+
+impl Rule {
+    fn start(&self) -> Vec<Option<Progress>> {
+        self.0.iter().map(|case| Some(case.start())).collect()
+    }
+
+    /// Nothing if no case can accept a longer text.
+    fn step(&self, all: &[Option<Progress>], at: usize, c: char) -> Option<Vec<Option<Progress>>> {
+        let cases = self.0.iter().zip(all);
+        let next: Vec<_> = cases
+            .map(|(case, progress)| case.step(progress.as_ref()?, at, c))
+            .collect();
+        next.iter().any(Option::is_some).then_some(next)
+    }
+
+    fn ends(&self, all: &[Option<Progress>], count: usize) -> bool {
+        let mut cases = self.0.iter().zip(all);
+        cases.any(|(case, progress)| case.ends(progress.as_ref(), count, None))
+    }
+
+    /// The largest number in the rule. Behind it, a step does not depend on the position.
+    fn largest(&self) -> usize {
+        self.0.iter().map(Case::largest).max().unwrap_or(0)
+    }
+}
+
+impl Split {
+    fn step(&self, part: &Part, position: usize, c: char) -> Option<Part> {
+        match part {
+            Part::Before(all) if c == self.at => self
+                .before
+                .ends(all, position)
+                .then(|| Part::After(self.after.start(), 0)),
+            Part::Before(all) => self.before.step(all, position, c).map(Part::Before),
+            Part::After(all, count) => {
+                let next = self.after.step(all, *count, c)?;
+                Some(Part::After(next, (count + 1).min(self.after.largest() + 1)))
+            }
+        }
+    }
+
+    fn ends(&self, part: &Part) -> bool {
+        matches!(part, Part::After(all, count) if self.after.ends(all, *count))
+    }
+}
+
+impl Case {
+    pub(super) fn accepts(&self, text: &str) -> bool {
+        let end = text
+            .chars()
+            .enumerate()
+            .try_fold(self.start(), |progress, (position, c)| {
+                self.step(&progress, position, c)
+            });
+        self.ends(end.as_ref(), text.chars().count(), Some(&text.to_owned()))
+    }
+
+    fn start(&self) -> Progress {
+        Progress {
+            ends_well: true,
+            left: vec![false; self.beyond.len()],
+            places: vec![Pattern::start(); self.patterns.len()],
+            parts: self
+                .splits
+                .iter()
+                .map(|split| Part::Before(split.before.start()))
+                .collect(),
+        }
+    }
+
+    /// Add the character at `position`. Nothing is left if no longer text can be accepted.
+    fn step(&self, progress: &Progress, position: usize, c: char) -> Option<Progress> {
+        let allowed = if position == 0 {
+            &self.first
+        } else {
+            &self.rest
+        };
+        if self.max.is_some_and(|max| position >= max) || !allowed.has(c) {
+            return None;
+        }
+        let places: Vec<_> = self
+            .patterns
+            .iter()
+            .zip(&progress.places)
+            .map(|((pattern, _), places)| pattern.step(places, c))
+            .collect();
+        let is_lost = |((_, matches), places): (&(Pattern, bool), &BTreeSet<usize>)| {
+            *matches && places.is_empty()
+        };
+        if self.patterns.iter().zip(&places).any(is_lost) {
+            return None;
+        }
+        let parts = self.splits.iter().zip(&progress.parts);
+        let parts = parts
+            .map(|(split, part)| split.step(part, position, c))
+            .collect::<Option<_>>()?;
+        let left = self.beyond.iter().zip(&progress.left);
+        Some(Progress {
+            ends_well: self.last.has(c),
+            left: left.map(|(set, left)| *left || !set.has(c)).collect(),
+            places,
+            parts,
+        })
+    }
+
+    /// `word` is the text if it can still become one of the listed or forbidden words.
+    fn ends(&self, progress: Option<&Progress>, count: usize, word: Option<&String>) -> bool {
+        let is_in = |words: &BTreeSet<String>| word.is_some_and(|word| words.contains(word));
+        progress.is_some_and(|progress| {
+            let mut patterns = self.patterns.iter().zip(&progress.places);
+            let mut splits = self.splits.iter().zip(&progress.parts);
+            count >= self.min
+                && progress.ends_well
+                && progress.left.iter().all(|left| *left)
+                && patterns.all(|((pattern, matches), places)| pattern.ends(places) == *matches)
+                && splits.all(|(split, part)| split.ends(part))
+                && self.listed.as_ref().is_none_or(is_in)
+                && !is_in(&self.except)
+        })
+    }
+
+    pub(super) fn words(&self) -> impl Iterator<Item = &String> {
+        self.listed.iter().flatten().chain(&self.except)
+    }
+
+    fn largest(&self) -> usize {
+        let parts = self.splits.iter().flat_map(|s| [&s.before, &s.after]);
+        let parts = parts.map(Rule::largest).max().unwrap_or(0);
+        self.min.max(self.max.unwrap_or(0)).max(parts)
+    }
+
+    fn sets(&self) -> Vec<Set> {
+        let patterns = self.patterns.iter().flat_map(|(pattern, _)| pattern.sets());
+        let parts = self.splits.iter().flat_map(|split| {
+            let at = u32::from(split.at);
+            let cases = split.before.0.iter().chain(&split.after.0);
+            cases.flat_map(Self::sets).chain([Set::new([(at, at)])])
+        });
+        [&self.first, &self.rest, &self.last]
+            .into_iter()
+            .chain(&self.beyond)
+            .chain(patterns)
+            .cloned()
+            .chain(parts)
+            .collect()
+    }
+}
+
+/// The progress in each case of the first rule and then of the second.
+type Position = (Vec<Option<Progress>>, Option<String>);
+
+/// The shortest text for which `wanted` holds, given whether each of the rules accepts it.
+/// Nothing if there is no such text.
+///
+/// Reads both rules side by side, one character at a time, and keeps each different state once.
+/// Characters that no set tells apart lead to the same state, so one of them stands for all.
+fn shortest(a: &Rule, b: &Rule, wanted: impl Fn(bool, bool) -> bool) -> Option<String> {
+    // Without this, a limit of a million characters takes minutes.
+    if a == b {
+        return None;
+    }
+    let cases: Vec<&Case> = a.0.iter().chain(&b.0).collect();
+    let words: BTreeSet<&String> = cases.iter().flat_map(|case| case.words()).collect();
+    let letters = words
+        .iter()
+        .flat_map(|word| word.chars())
+        .map(|c| Set::new([(u32::from(c), u32::from(c))]));
+    let sets = cases.iter().flat_map(|case| case.sets());
+    let alphabet: Vec<char> = sets
+        .chain(letters)
+        .fold(vec![Set::all()], |classes: Vec<Set>, set| {
+            classes
+                .iter()
+                .flat_map(|class| [class.and(&set), class.minus(&set)])
+                .filter(|class| !class.is_empty())
+                .collect()
+        })
+        .iter()
+        .filter_map(Set::sample)
+        .collect();
+
+    // Behind the largest number in the rules, a step no longer depends on the position. A state
+    // that was there before leads to nothing new, and there are only so many states.
+    let largest = cases
+        .iter()
+        .map(|case| case.largest())
+        .chain(words.iter().map(|word| word.chars().count()))
+        .max()
+        .unwrap_or(0);
+    let start = cases.iter().map(|case| Some(case.start())).collect();
+    let mut states: BTreeMap<Position, String> =
+        BTreeMap::from([((start, Some(String::new())), String::new())]);
+    let mut seen: BTreeSet<Position> = BTreeSet::new();
+    let mut count = 0;
+    while !states.is_empty() {
+        let found = states.iter().find(|((progress, word), _)| {
+            let answers: Vec<bool> = cases
+                .iter()
+                .zip(progress)
+                .map(|(case, progress)| case.ends(progress.as_ref(), count, word.as_ref()))
+                .collect();
+            let (in_a, in_b) = answers.split_at(a.0.len());
+            wanted(in_a.contains(&true), in_b.contains(&true))
+        });
+        if let Some((_, text)) = found {
+            return Some(text.clone());
+        }
+        let mut next = BTreeMap::new();
+        states.iter().for_each(|((progress, word), text)| {
+            alphabet.iter().for_each(|c| {
+                let progress: Vec<_> = cases
+                    .iter()
+                    .zip(progress)
+                    .map(|(case, progress)| case.step(progress.as_ref()?, count, *c))
+                    .collect();
+                if progress.iter().all(Option::is_none) {
+                    return;
+                }
+                let word = word
+                    .as_ref()
+                    .map(|word| format!("{word}{c}"))
+                    .filter(|start| words.iter().any(|word| word.starts_with(start)));
+                next.entry((progress, word))
+                    .or_insert_with(|| format!("{text}{c}"));
+            });
+        });
+        count += 1;
+        if count > largest {
+            next.retain(|position, _| seen.insert(position.clone()));
+        }
+        states = next;
+    }
+    None
+}
+
+/// The shortest text that only one of the rules accepts. Nothing if the rules are equal.
+pub fn first_difference(a: &Rule, b: &Rule) -> Option<String> {
+    shortest(a, b, |a, b| a != b)
+}
+
+/// The shortest text that the first rule accepts and the second does not.
+pub fn beyond(a: &Rule, b: &Rule) -> Option<String> {
+    if *b == Rule::any() {
+        return None;
+    }
+    shortest(a, b, |a, b| a && !b)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every text of up to four characters over a small alphabet.
+    fn texts() -> Vec<String> {
+        let grow = |texts: &Vec<String>| {
+            texts
+                .iter()
+                .flat_map(|text| ["a", "b", " "].map(|c| format!("{text}{c}")))
+                .collect::<Vec<_>>()
+        };
+        let first = vec![String::new()];
+        std::iter::successors(Some(first), |texts| Some(grow(texts)))
+            .take(5)
+            .flatten()
+            .collect()
+    }
+
+    fn pattern(text: &str, matches: bool) -> Rule {
+        let hir = regex_syntax::parse(text).ok();
+        let pattern = hir.and_then(|hir| Pattern::new(&hir));
+        pattern.map_or_else(Rule::any, |pattern| Rule::pattern(pattern, matches))
+    }
+
+    /// Compare many pairs of small rules with the answers for every text they can accept.
+    #[test]
+    fn rules_are_equal_exactly_when_all_answers_are() {
+        let set = |chars: &'static str| Set::of(|c| chars.contains(c));
+        let sets = ["ab ", "ab", "a", "a "].map(set);
+        let alphabet = Rule::every(set("ab ")).and(&Rule::length(0, Some(4)));
+        let edges: Vec<Rule> = sets
+            .iter()
+            .flat_map(|first| sets.iter().map(move |last| (first, last)))
+            .flat_map(|(first, last)| {
+                sets.iter().map(|rest| {
+                    Rule::first(first.clone())
+                        .and(&Rule::last(last.clone()))
+                        .and(&Rule::rest(rest.clone()))
+                })
+            })
+            .collect();
+        let extras = [
+            Rule::any(),
+            Rule::length(1, None),
+            Rule::length(0, Some(3)),
+            Rule::length(3, Some(3)),
+            Rule::beyond(set(" ")),
+            Rule::beyond(set("a")),
+            Rule::beyond(set("a ")),
+            Rule::beyond(set("a")).and(&Rule::beyond(set(" "))),
+            Rule::length(0, Some(2)),
+            Rule::length(2, Some(2)).and(&Rule::beyond(set(" "))),
+            Rule::except(["ab".to_owned()]),
+            Rule::listed(["a".to_owned(), "b ".to_owned()]),
+            pattern("^a+ ?b", true),
+            pattern("ab|b $", false),
+            Rule::length(0, Some(0)).or(&Rule::beyond(set("b "))),
+            Rule::listed(["ab ".to_owned()]).or(&pattern("^(a|bb)*$", true)),
+        ];
+        let texts = texts();
+        let rules: Vec<(Vec<bool>, Rule)> = edges
+            .iter()
+            .flat_map(|edge| extras.iter().map(|extra| edge.and(extra)))
+            .map(|rule| rule.and(&alphabet))
+            .map(|rule| {
+                let answers = texts.iter().map(|text| rule.accepts(text)).collect();
+                (answers, rule)
+            })
+            .collect();
+        // Comparing with every tenth rule keeps this test short and still mixes all kinds.
+        let compare = |(a_answers, a): &(Vec<bool>, Rule)| {
+            rules
+                .iter()
+                .skip(a_answers.iter().filter(|yes| **yes).count() % 10)
+                .step_by(10)
+                .for_each(|(b_answers, b)| match first_difference(a, b) {
+                    None => assert_eq!(a_answers, b_answers, "{a:?}\n{b:?}"),
+                    Some(text) => {
+                        assert_ne!(a.accepts(&text), b.accepts(&text), "{text:?}\n{a:?}\n{b:?}");
+                    }
+                });
+        };
+        let threads = std::thread::available_parallelism().map_or(4, usize::from);
+        std::thread::scope(|scope| {
+            rules
+                .chunks(rules.len().div_ceil(threads))
+                .for_each(|part| {
+                    scope.spawn(move || part.iter().for_each(compare));
+                });
+        });
+    }
+
+    /// Without a limit, the search must still end and find late differences.
+    #[test]
+    fn long_and_open_ended_rules_are_compared() {
+        let set = |chars: &'static str| Set::of(|c| chars.contains(c));
+        let open = Rule::every(set("ab"));
+        assert_eq!(first_difference(&open, &open.clone()), None);
+        let limited = open.and(&Rule::length(0, Some(4096)));
+        let text = first_difference(&open, &limited).unwrap_or_default();
+        assert_eq!(text.chars().count(), 4097);
+        let twice = open
+            .and(&Rule::beyond(set("a")))
+            .and(&Rule::beyond(set("b")));
+        let once = open.and(&Rule::beyond(set("a")));
+        let text = first_difference(&twice, &once).unwrap_or_default();
+        assert_ne!(twice.accepts(&text), once.accepts(&text));
+        // A list and a pattern can be the same rule.
+        let list = Rule::listed(["a".to_owned(), "b".to_owned()]);
+        let pattern = Rule::every(set("ab")).and(&Rule::length(1, Some(1)));
+        assert_eq!(first_difference(&list, &pattern), None);
+    }
+}
