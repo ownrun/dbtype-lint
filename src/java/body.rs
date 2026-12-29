@@ -5,7 +5,8 @@ use std::collections::BTreeSet;
 use tree_sitter::Node;
 
 use crate::code::{File, Literal, children};
-use crate::java::{Value, is_kotlin, modifiers, value_of};
+use crate::java::model::Value;
+use crate::java::tree::{is_kotlin, modifiers, value_of};
 use crate::report::Unreadable;
 use crate::values::amount::Amounts;
 use crate::values::checks::{Step, Test, compared_with, turned};
