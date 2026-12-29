@@ -243,8 +243,21 @@ impl Java {
             column.holds = Holds::Unclear("a converter writes the values of this field");
             column.native.basic = None;
         }
-        // Hibernate checks these before it stores a row.
-        if let (Holds::Basic(base), true) = (&column.holds, is_entity)
+        if is_entity {
+            self.add_rules(class, member, &mut column, found);
+        }
+        Some(column)
+    }
+
+    /// Hibernate checks the rules of a field before it stores a row.
+    fn add_rules(
+        &self,
+        class: &Class,
+        member: &Member,
+        column: &mut Column,
+        found: &mut Vec<RustType>,
+    ) {
+        if let Holds::Basic(base) = &column.holds
             && let Some(reading) = self.rules(class, member, base)
         {
             let place = member.place.clone();
@@ -258,7 +271,6 @@ impl Java {
             }
             column.holds = named(class, column.field.clone());
         }
-        Some(column)
     }
 
     /// How JPA stores the enum in this field.

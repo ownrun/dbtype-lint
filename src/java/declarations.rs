@@ -92,69 +92,10 @@ impl Java {
                     self.read_body(scope, &bodies, outer, None);
                 }
                 "field_declaration" | "constant_declaration" => {
-                    let words = modifiers(file, node);
-                    let has = |word: &str| words.iter().any(|one| one == word);
-                    let is_constant = has("static") || node.kind() == "constant_declaration";
-                    let Some(ty) = node.child_by_field_name("type") else {
-                        continue;
-                    };
-                    let annotations = annotations(file, node, true);
-                    for one in node.children_by_field_name("declarator", &mut node.walk()) {
-                        let Some(name) = one.child_by_field_name("name") else {
-                            continue;
-                        };
-                        let own = file.text(name).to_owned();
-                        if is_constant {
-                            let value = one.child_by_field_name("value");
-                            let value = value.map_or(Value::Other, |value| value_of(file, value));
-                            self.add_constant(own, outer, value);
-                            continue;
-                        }
-                        // `String tags[]`
-                        let end = one.child_by_field_name("dimensions").map_or("", |_| "[]");
-                        let member = Member {
-                            name: own,
-                            place: file.place(name),
-                            ty: ty_of(&format!("{}{end}", file.text(ty))),
-                            annotations: annotations.clone(),
-                            call: None,
-                        };
-                        if let Some(class) = class.as_deref_mut().filter(|_| !has("transient")) {
-                            class.members.push(member);
-                        }
-                    }
+                    self.read_field(scope, node, outer, class.as_deref_mut());
                 }
                 "property_declaration" => {
-                    let parts = children(node);
-                    let Some(at) = parts
-                        .iter()
-                        .position(|node| node.kind() == "variable_declaration")
-                    else {
-                        continue;
-                    };
-                    let named = parts.get(at).map(|node| children(*node));
-                    let Some([name, rest @ ..]) = named.as_deref() else {
-                        continue;
-                    };
-                    let has = |kind: &str| parts.iter().any(|node| node.kind() == kind);
-                    let value = parts.get(at + 1).filter(|node| {
-                        !["getter", "setter", "property_delegate"].contains(&node.kind())
-                    });
-                    let own = file.text(*name).to_owned();
-                    if let Some(value) = value {
-                        self.add_constant(own.clone(), outer, value_of(file, *value));
-                    }
-                    // A property with a getter has no value of its own.
-                    let is_made = value.is_none() && has("getter") || has("property_delegate");
-                    if let Some(class) = class.as_deref_mut().filter(|_| !is_made) {
-                        class.members.push(Member {
-                            name: own,
-                            place: file.place(*name),
-                            ty: rest.last().and_then(|ty| ty_of(file.text(*ty))),
-                            annotations: annotations(file, node, true),
-                            call: value.and_then(|value| call_of(file, *value)),
-                        });
-                    }
+                    self.read_property(scope, node, outer, class.as_deref_mut());
                 }
                 "method_declaration" => {
                     if let Some(class) = class.as_deref_mut() {
@@ -174,6 +115,89 @@ impl Java {
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// `private String name;` in Java, or a constant.
+    fn read_field(
+        &mut self,
+        scope: Scope<'_>,
+        node: Node<'_>,
+        outer: &str,
+        mut class: Option<&mut Class>,
+    ) {
+        let file = scope.file;
+        let words = modifiers(file, node);
+        let has = |word: &str| words.iter().any(|one| one == word);
+        let is_constant = has("static") || node.kind() == "constant_declaration";
+        let Some(ty) = node.child_by_field_name("type") else {
+            return;
+        };
+        let annotations = annotations(file, node, true);
+        for one in node.children_by_field_name("declarator", &mut node.walk()) {
+            let Some(name) = one.child_by_field_name("name") else {
+                continue;
+            };
+            let own = file.text(name).to_owned();
+            if is_constant {
+                let value = one.child_by_field_name("value");
+                let value = value.map_or(Value::Other, |value| value_of(file, value));
+                self.add_constant(own, outer, value);
+                continue;
+            }
+            // `String tags[]`
+            let end = one.child_by_field_name("dimensions").map_or("", |_| "[]");
+            let member = Member {
+                name: own,
+                place: file.place(name),
+                ty: ty_of(&format!("{}{end}", file.text(ty))),
+                annotations: annotations.clone(),
+                call: None,
+            };
+            if let Some(class) = class.as_deref_mut().filter(|_| !has("transient")) {
+                class.members.push(member);
+            }
+        }
+    }
+
+    /// `val name: String` in Kotlin.
+    fn read_property(
+        &mut self,
+        scope: Scope<'_>,
+        node: Node<'_>,
+        outer: &str,
+        class: Option<&mut Class>,
+    ) {
+        let file = scope.file;
+        let parts = children(node);
+        let Some(at) = parts
+            .iter()
+            .position(|node| node.kind() == "variable_declaration")
+        else {
+            return;
+        };
+        let named = parts.get(at).map(|node| children(*node));
+        let Some([name, rest @ ..]) = named.as_deref() else {
+            return;
+        };
+        let has = |kind: &str| parts.iter().any(|node| node.kind() == kind);
+        let value = parts
+            .get(at + 1)
+            .filter(|node| !["getter", "setter", "property_delegate"].contains(&node.kind()));
+        let own = file.text(*name).to_owned();
+        if let Some(value) = value {
+            self.add_constant(own.clone(), outer, value_of(file, *value));
+        }
+        // A property with a getter has no value of its own.
+        let is_made = value.is_none() && has("getter") || has("property_delegate");
+        if let Some(class) = class.filter(|_| !is_made) {
+            class.members.push(Member {
+                name: own,
+                place: file.place(*name),
+                ty: rest.last().and_then(|ty| ty_of(file.text(*ty))),
+                annotations: annotations(file, node, true),
+                call: value.and_then(|value| call_of(file, *value)),
+            });
         }
     }
 
