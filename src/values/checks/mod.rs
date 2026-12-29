@@ -224,12 +224,13 @@ mod tests {
 
     use anyhow::{Context as _, ensure};
 
+    use crate::Values;
     use crate::code::Language;
+    use crate::load::read_code;
     use crate::sql::Schema;
     use crate::sql::database::Database;
     use crate::values::amount::Amounts;
     use crate::values::rule::Rule;
-    use crate::{Values, read_code};
 
     /// A line of `probes.txt`: a number, or a text as JSON writes it.
     fn probe(line: &str) -> anyhow::Result<Result<String, i128>> {

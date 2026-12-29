@@ -25,8 +25,6 @@ use anyhow::Context as _;
 use code::Language;
 use compare::{Pairs, plain};
 use known::{KnownLine, accept_known, known_lines, unnamed};
-#[cfg(test)]
-use load::read_code;
 use load::{Loaded, files, old_version, read};
 use queries::Coverage;
 use queries::ignore::Ignores;
