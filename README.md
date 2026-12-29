@@ -74,7 +74,7 @@ The exit code is 1 if there is a finding. Add `--verbose` to see the pairs that 
 After `actions/checkout`, on a runner with Linux or macOS, for x86-64 or ARM64. Others need Rust:
 
 ```yaml
-- uses: ownrun/dbtype-lint@v0.8.5
+- uses: ownrun/dbtype-lint@v0.8.6
   with:
     sql: db/types.sql
     rust: shop
