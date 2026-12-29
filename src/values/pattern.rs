@@ -219,6 +219,21 @@ impl Pattern {
         }
     }
 
+    /// The characters of the longest text. Nothing if there is no limit.
+    pub fn longest(&self) -> Option<usize> {
+        // A place comes after those before it, so a way back is a loop.
+        let mut after = vec![0; self.next.len()];
+        for (at, next) in self.next.iter().enumerate().rev() {
+            if next.first().is_some_and(|first| *first <= at) {
+                return None;
+            }
+            let ways = next.iter().filter_map(|place| after.get(*place));
+            let longest = ways.max().map_or(0, |most: &usize| most + 1);
+            *after.get_mut(at)? = longest;
+        }
+        after.first().copied()
+    }
+
     pub fn start() -> Places {
         Places::from([0])
     }
@@ -272,5 +287,27 @@ pub fn character(hir: &Hir) -> Option<Set> {
             chars.next().is_none().then(|| Set::new([(one, one)]))
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_longest_text_of_a_pattern_is_known() {
+        let cases = [
+            ("^[a-z]{1,40}$", Some(40)),
+            ("^(ab|c)-[0-9]{2}$", Some(5)),
+            ("^$", Some(0)),
+            ("^[a-z]+$", None),
+            ("^a(bc)*$", None),
+            ("[a-z]{3}", None),
+        ];
+        for (text, longest) in cases {
+            let hir = regex_syntax::parse(text).ok();
+            let pattern = hir.and_then(|hir| Pattern::new(&hir));
+            assert_eq!(pattern.map(|one| one.longest()), Some(longest), "{text}");
+        }
     }
 }

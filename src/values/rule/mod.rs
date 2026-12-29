@@ -187,6 +187,26 @@ impl Rule {
         Self([&self.0[..], &other.0[..]].concat())
     }
 
+    /// No text has more characters. Nothing if there is no limit.
+    pub fn longest(&self) -> Option<usize> {
+        let cases = self.0.iter().map(Case::longest);
+        cases.collect::<Option<Vec<_>>>()?.into_iter().max()
+    }
+
+    /// The shortest word of a list that has more characters.
+    pub fn listed_beyond(&self, limit: usize) -> Option<&str> {
+        let words = self.0.iter().flat_map(|case| {
+            let words = case.listed.iter().flatten();
+            words.filter(|word| case.accepts(word))
+        });
+        let words = words.map(|word| (word.chars().count(), word.as_str()));
+        Some(words.filter(|(count, _)| *count > limit).min()?.1)
+    }
+
+    pub fn is_longer_than(&self, limit: usize) -> bool {
+        self.0.iter().any(|case| case.is_longer_than(limit))
+    }
+
     pub fn accepts(&self, text: &str) -> bool {
         self.0.iter().any(|case| case.accepts(text))
     }
@@ -213,6 +233,52 @@ impl From<Case> for Rule {
 }
 
 impl Case {
+    /// Whether there is a text of more characters.
+    fn is_longer_than(&self, limit: usize) -> bool {
+        if self.longest().is_some_and(|longest| longest <= limit) {
+            return false;
+        }
+        // `longest` looks at the words one by one.
+        if self.listed.is_some() {
+            return true;
+        }
+        let sets = [&self.first, &self.rest, &self.last];
+        let is_free = sets.iter().all(|set| **set == Set::all())
+            && self.beyond.is_empty()
+            && self.splits.is_empty();
+        match &self.patterns[..] {
+            [] if is_free => return self.max.is_none_or(|max| max >= self.min),
+            [(pattern, true)] if is_free && self.max.is_none() => {
+                return pattern.longest().is_none_or(|longest| longest >= self.min);
+            }
+            _ => {}
+        }
+        // shortcut: the search takes seconds for large rules, so they are not compared. Look for
+        // the length alone, without the text, if one is missed.
+        let patterns = self.patterns.iter().map(|(one, _)| one.sets().count());
+        let places: usize = patterns.sum();
+        if limit > 10_000 || limit * places * places > 2_000_000 {
+            return false;
+        }
+        let short = Rule::length(0, Some(limit));
+        beyond(&self.clone().into(), &short).is_some()
+    }
+
+    fn longest(&self) -> Option<usize> {
+        let listed = self.listed.as_ref().map(|words| {
+            let words = words.iter().filter(|word| self.accepts(word));
+            words.map(|word| word.chars().count()).max().unwrap_or(0)
+        });
+        let patterns = self.patterns.iter().filter(|(_, matches)| *matches);
+        let splits = self.splits.iter().filter_map(|split| {
+            let (before, after) = (split.before.longest()?, split.after.longest()?);
+            Some(before + 1 + after)
+        });
+        let limits = self.max.into_iter().chain(listed).chain(splits);
+        let limits = limits.chain(patterns.filter_map(|(pattern, _)| pattern.longest()));
+        limits.min()
+    }
+
     fn any() -> Self {
         Self {
             min: 0,

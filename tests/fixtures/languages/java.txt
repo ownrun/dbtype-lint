@@ -255,3 +255,4 @@ not checked: cannot compare public.people.zip: cannot read the rule of Slug
   = both accept the same ASCII texts
 
 2 match, 0 partly, 7 differ, 1 missing, 12 unnamed, 5 not checked, 0 left out
+Maybe wrong: 1, see them with --maybe

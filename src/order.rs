@@ -59,7 +59,13 @@ fn refused(schema: &Schema, version: &Version, lines: &[KnownLine]) -> BTreeMap<
     }
     let gone = stored::gone(schema, source).into_iter();
     found.extend(gone.map(|(name, finding)| (format!("{name} gone"), finding.title)));
-    let (written, _) = queries::in_code(schema, source.language, &version.code, true);
+    let (written, _) = queries::in_code(
+        schema,
+        source.language,
+        &version.code,
+        true,
+        &mut Vec::new(),
+    );
     found.extend(written.into_iter().map(|(_, finding)| {
         let place = finding.places.first().map(|(place, _)| place);
         let place = place.map(|place| format!(" ({}:{})", place.path.display(), place.line));

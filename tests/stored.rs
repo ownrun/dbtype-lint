@@ -382,3 +382,109 @@ fn validators_of_fields_are_compared() -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+/// The lines about columns that hold less than the code allows.
+fn lengths(folder: &str, arguments: &[&str]) -> anyhow::Result<Vec<String>> {
+    let folder = PathBuf::from(FIXTURES)
+        .with_file_name("lengths")
+        .join(folder);
+    let (text, _) = lint(&folder, &[&["--maybe"], arguments].concat())?;
+    let is_length = |line: &&str| line.contains(" character") && line.contains(", and ");
+    let lines = text.lines().filter(is_length);
+    Ok(lines.map(str::to_owned).collect())
+}
+
+#[test]
+fn texts_that_are_too_long_for_their_column_are_found() -> anyhow::Result<()> {
+    for language in ["rust", "go", "typescript", "java", "kotlin"] {
+        let code = format!("--{language}");
+        let found = lengths("", &["--sql", "schema.sql", &code, language])?;
+        let mut expected = vec![
+            "maybe: users.code holds 20 characters, and user.code allows 30",
+            "maybe: users.email holds 20 characters, and user.email allows 50",
+            "maybe: users.slug holds 20 characters, and user.slug allows 40",
+            "maybe: users.status holds 8 characters, and user.status allows 11",
+            "maybe: users.title holds 20 characters, and user.title has no limit",
+        ];
+        if language == "go" {
+            // The tags have no patterns.
+            expected.remove(2);
+        }
+        let found: Vec<_> = found.iter().map(|line| line.to_lowercase()).collect();
+        assert_eq!(found, expected, "{language}");
+    }
+    Ok(())
+}
+
+#[test]
+fn only_plain_lengths_that_are_too_short_are_found() -> anyhow::Result<()> {
+    let all = ["--sql", "unsure.sql", "--typescript", "unsure"];
+    let linked = "maybe: plans.linked holds 20 characters, and Plan.linked allows 30";
+    let mut expected = vec![
+        "maybe: plans.code holds 20 characters, and Plan.code allows 30",
+        "maybe: plans.huge holds 20 characters, and Plan.huge allows 2147483647",
+        linked,
+        "maybe: plans.one holds 1 character, and Plan.one allows 11",
+        "maybe: plans.state holds 5 characters, and Plan.state allows 11",
+    ];
+    assert_eq!(lengths("", &all)?, expected);
+    // The comparison with the type that the line names says it already.
+    expected.retain(|line| *line != linked);
+    let known = [&all[..], &["--known", "linked.txt"]].concat();
+    assert_eq!(lengths("", &known)?, expected);
+    // SQLite keeps a text of any length.
+    let sqlite = ["--database", "sqlite", "--sql", "schema.sql"];
+    assert!(lengths("", &[&sqlite[..], &["--java", "java"]].concat())?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_length_says_what_is_not_clear() -> anyhow::Result<()> {
+    let folder = PathBuf::from(FIXTURES).with_file_name("lengths");
+    let run = |arguments: &[&str]| lint(&folder, &[&["--maybe"], arguments].concat());
+    let (text, _) = run(&["--sql", "unsure.sql", "--typescript", "unsure"])?;
+    assert!(text.contains("  = several types could hold it, and they do not agree\n"));
+    assert!(text.contains("  = example: the column refuses \"in_progress\"\n"));
+    let (text, _) = run(&["--sql", "schema.sql", "--go", "go"])?;
+    assert!(text.contains("  = the code can have constants that it never stores\n"));
+    assert!(text.contains("  = cannot read the check `email`\n"));
+    // The line that made the column has another length.
+    let (text, _) = run(&["--migrations", "migrations", "--java", "java"])?;
+    assert!(text.contains("2_shorter.sql:1:"), "{text}");
+    Ok(())
+}
+
+/// The list has nearly every column without a type.
+#[test]
+fn a_length_is_only_hidden_by_its_rule() -> anyhow::Result<()> {
+    let arguments = ["--sql", "schema.sql", "--java", "java"];
+    let all = lengths("", &arguments)?;
+    let with = |more: &[&str]| lengths("", &[&arguments[..], more].concat());
+    assert_eq!(with(&["--known", "known.txt"])?, all);
+    assert_eq!(with(&["--ignore", "text-length=go"])?, all);
+    for ignored in ["text-length", "text-length=schema.sql", "text-length=java"] {
+        let more = ["--ignore", "unknown-column=java", "--ignore", ignored];
+        assert!(with(&more)?.is_empty(), "{ignored}");
+    }
+    // The name of the folder is one of migrations, and one of the comments hides nothing.
+    let folder = PathBuf::from(FIXTURES).with_file_name("lengths");
+    let arguments = ["--maybe", "--sql", "schema.sql", "--java", "folders"];
+    let (text, _) = lint(&folder, &arguments)?;
+    assert!(
+        !text.contains(" allows ") && !text.contains("text-length"),
+        "{text}"
+    );
+    Ok(())
+}
+
+/// This took minutes.
+#[test]
+fn a_large_limit_is_no_problem() -> anyhow::Result<()> {
+    let found = lengths("", &["--sql", "schema.sql", "--rust", "large"])?;
+    let expected = [
+        "maybe: users.code holds 20 characters, and User.code allows 10485760",
+        "maybe: users.name holds 20 characters, and User.name has no limit",
+    ];
+    assert_eq!(found, expected);
+    Ok(())
+}

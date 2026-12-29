@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crate::report::{Finding, Kind, Place};
 
-/// What the checks of SQL in the code are called.
+/// What the checks of SQL in the code are called, and the one of plain lengths.
 pub const RULES: &[&str] = &[
     "broken-sql",
     "conflict-key",
@@ -15,6 +15,7 @@ pub const RULES: &[&str] = &[
     "missing-value",
     "null-comparison",
     "refused-value",
+    "text-length",
     "unknown-column",
     "unread-table",
     "value-count",
@@ -72,9 +73,20 @@ impl<'a> Ignores<'a> {
         own.inspect(|one| one.is_used.set(true)).is_some()
     }
 
+    /// Whether a comment next to one of the places hides the finding.
+    pub fn hides(&self, path: &Path, finding: &Finding) -> bool {
+        let mut places = finding.places.iter().map(|(place, _)| place);
+        let Some(rule) = finding.rule.filter(|_| !self.0.is_empty()) else {
+            return false;
+        };
+        places.any(|place| *place.path == *path && self.has(rule, [place.line; 2]))
+    }
+
     /// So that nobody keeps a comment that hides nothing.
     pub fn unused(self) -> impl Iterator<Item = Finding> {
-        let unused = self.0.into_iter().filter(|one| !one.is_used.get());
+        // A run with other code or another database can need the comment about a length.
+        let is_unused = |one: &Comment<'_>| !one.is_used.get() && one.rule != "text-length";
+        let unused = self.0.into_iter().filter(is_unused);
         unused.map(|one| {
             let (title, label, notes) = match one.rule {
                 "" => (

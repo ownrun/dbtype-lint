@@ -191,6 +191,7 @@ impl Migrations {
             doubt: None,
             takes_null: Database::takes_null(&column.data_type, options()),
             is_computed: is_computed(options()),
+            resized: None,
             is_filled: database.fills(&column.data_type, options())
                 && default_of(path, options()).is_none(),
             is_key: options().any(|option| matches!(option, ColumnOption::PrimaryKey(_))),

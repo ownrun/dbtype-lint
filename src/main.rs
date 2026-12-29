@@ -107,9 +107,16 @@ fn main() -> anyhow::Result<ExitCode> {
         arguments.since.as_deref(),
     )?;
     report.findings.retain(|one| {
-        let place = one.places.first().map(|(place, _)| &place.path);
+        // A length is as much about the field as about the column.
+        let count = match one.rule {
+            Some("text-length") => one.places.len(),
+            _ => 1,
+        };
         !arguments.ignore.iter().any(|(rule, path)| {
-            let is_there = |path: &PathBuf| place.is_some_and(|place| place.starts_with(path));
+            let is_there = |path: &PathBuf| {
+                let mut places = one.places.iter().take(count);
+                places.any(|(place, _)| place.path.starts_with(path))
+            };
             one.rule == Some(rule) && path.as_ref().is_none_or(is_there)
         })
     });

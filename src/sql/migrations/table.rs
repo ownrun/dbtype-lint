@@ -26,6 +26,7 @@ pub(super) struct Column {
     pub(super) takes_null: Option<bool>,
     pub(super) is_filled: bool,
     pub(super) is_computed: bool,
+    pub(super) resized: Option<Place>,
     /// A part of the primary key, which is never NULL.
     pub(super) is_key: bool,
 }

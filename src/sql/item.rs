@@ -42,6 +42,8 @@ pub struct Item {
     pub is_filled: bool,
     /// Only the database gives the value.
     pub is_computed: bool,
+    /// The migration that changed the type.
+    pub resized: Option<Place>,
 }
 
 impl Item {
@@ -62,6 +64,7 @@ impl Item {
             takes_null: None,
             is_filled: false,
             is_computed: false,
+            resized: None,
         }
     }
 
@@ -107,6 +110,7 @@ impl Item {
             takes_null: None,
             is_filled: false,
             is_computed: false,
+            resized: None,
         }
     }
 }
