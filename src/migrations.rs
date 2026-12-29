@@ -17,7 +17,8 @@ use sqlparser::ast::{
 use sqlparser::keywords::Keyword;
 use sqlparser::tokenizer::{Location, Span, Token, TokenWithSpan};
 
-use crate::database::{Collation, Database, is_word, keyword, parts, table_collation};
+use crate::database::{Collation, Database, is_computed, is_word, keyword, parts, table_collation};
+use crate::dropped::Dropped;
 use crate::report::{Place, Unreadable};
 use crate::sql::{self, MODIFIERS, Schema, key, place, values_in};
 use crate::unique::Uniques;
@@ -33,6 +34,7 @@ struct Column {
     /// Nothing if a script changes it only in some cases.
     takes_null: Option<bool>,
     is_filled: bool,
+    is_computed: bool,
     /// A part of the primary key, which is never NULL.
     is_key: bool,
 }
@@ -179,6 +181,7 @@ pub struct Migrations {
     left_out: Vec<(String, Place)>,
     triggered: BTreeSet<String>,
     uniques: Uniques,
+    dropped: Dropped,
 }
 
 /// Whether the file takes a migration back.
@@ -480,6 +483,7 @@ impl Migrations {
             .split(|token| token.token == Token::SemiColon)
             .for_each(|statement| {
                 self.uniques.read(self.database, statement);
+                self.dropped.read(self.database, path, statement);
                 self.read_statement(path, statement);
             });
     }
@@ -1344,6 +1348,7 @@ impl Migrations {
             collation: database.collation(options(), self.table(table)?.collation.as_deref()),
             doubt: None,
             takes_null: Database::takes_null(&column.data_type, options()),
+            is_computed: is_computed(options()),
             is_filled: database.fills(&column.data_type, options())
                 && default_of(path, options()).is_none(),
             is_key: options().any(|option| matches!(option, ColumnOption::PrimaryKey(_))),
@@ -1781,6 +1786,7 @@ impl Migrations {
                 } else {
                     takes_null
                 };
+                column.is_computed = is_computed(options.iter());
                 column.is_filled =
                     database.fills(data_type, options.iter()) && column.default.is_none();
                 column.collation = database.collation(options.iter(), collation.as_deref());
@@ -1946,6 +1952,7 @@ impl Migrations {
                 item.doubt = column.doubt;
                 item.takes_null = column.takes_null;
                 item.is_filled = column.is_filled || column.is_key;
+                item.is_computed = column.is_computed;
                 let key = format!("{name}.{}", column.name);
                 schema.items.insert(key, item);
             });
@@ -1957,6 +1964,7 @@ impl Migrations {
         schema.left_out.extend(self.left_out);
         schema.triggered.extend(self.triggered);
         schema.uniques.extend(self.uniques);
+        schema.dropped = self.dropped;
     }
 }
 

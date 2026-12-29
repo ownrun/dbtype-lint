@@ -211,6 +211,9 @@ These checks need no rule and no type with a name. They are about fields that ma
 | `an INSERT leaves out orders.total, which needs a value` | the column is `NOT NULL` and has no default |
 | `an INSERT into orders names 3 columns and has 2 values` | `INSERT INTO orders (id, code, total) VALUES ($1, $2)` |
 | `` `ON CONFLICT (code)` needs a unique index of orders on these columns`` | no key or unique index has exactly these columns |
+| `this SQL names the table queue, which is now tasks` | a migration renamed or dropped the table |
+| `this SQL writes NULL to orders.code, which refuses it` | the column is `NOT NULL` |
+| `this SQL writes orders.id, which only the database can fill` | the column is `GENERATED ALWAYS` |
 | `this SQL compares orders.note with NULL, which is never true` | `WHERE note = NULL` in place of `IS NULL` |
 
 - **NULL** is only checked where reading it fails or breaks the type: structs with `FromRow`, `Queryable`
@@ -224,10 +227,12 @@ These checks need no rule and no type with a name. They are about fields that ma
   columns. A query that is put together from parts, or whose columns are not clear, is skipped. So are
   tests, and code in a folder of migrations.
 - **SQL that always fails:** a query that names a column its table does not have, an `INSERT` without a
-  column that needs a value or with the wrong number of values, and `ON CONFLICT` without its unique index.
+  column that needs a value or with the wrong number of values, `ON CONFLICT` without its unique index, a
+  table that a migration dropped, and a value that its column refuses.
   The linter is silent if a trigger can fill the column, if the code creates or changes the table itself, or
   if the query has several unknown names, as it is then for another database. It is also silent about
-  `ON CONFLICT` if a block such as `DO $$ ... $$` changes a key of the table.
+  `ON CONFLICT` if a block such as `DO $$ ... $$` changes a key of the table, and about a
+  dropped table if the SQL files next to the migrations make it for a second database.
 - **SQLite** keeps any value in any column, so sizes and kinds are not checked there.
 
 ## The order of a change

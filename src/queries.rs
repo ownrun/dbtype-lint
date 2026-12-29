@@ -21,6 +21,7 @@ use crate::Values;
 use crate::code::{File, Language, children, unescaped};
 use crate::database::Database;
 use crate::java;
+use crate::migrations::{known, last};
 use crate::report::{Finding, Kind, Place};
 use crate::sql::{Schema, key, place};
 
@@ -49,6 +50,10 @@ struct Scope {
     /// Every column that the statement names. Those that it writes come first.
     named: Vec<Expr>,
     writes: usize,
+    /// Tables that `WITH` makes.
+    with: BTreeSet<String>,
+    /// All tables, also those in subqueries.
+    relations: BTreeMap<String, Span>,
     /// Names that `SELECT` gives, as in `count(*) AS total`.
     made: BTreeSet<String>,
 }
@@ -78,6 +83,14 @@ impl Visitor for Scope {
 
     fn pre_visit_query(&mut self, query: &Query) -> ControlFlow<()> {
         self.has_others |= query.with.is_some();
+        let tables = query.with.iter().flat_map(|with| &with.cte_tables);
+        let names = tables.map(|one| one.alias.name.value.to_lowercase());
+        self.with.extend(names);
+        ControlFlow::Continue(())
+    }
+
+    fn pre_visit_relation(&mut self, name: &ObjectName) -> ControlFlow<()> {
+        self.relations.entry(known(name)).or_insert(name.span());
         ControlFlow::Continue(())
     }
 
@@ -446,10 +459,24 @@ fn unmatched(
     else {
         return None;
     };
-    let Some(ConflictTarget::Columns { columns, predicate }) = &conflict.conflict_target else {
-        return None;
-    };
     let table = known.table(&key(name))?;
+    let (columns, predicate) = match conflict.conflict_target.as_ref()? {
+        ConflictTarget::Columns { columns, predicate } => (columns, predicate),
+        ConflictTarget::OnConstraint(rule) => {
+            let own = key(rule);
+            let uniques = &known.schema.uniques;
+            if uniques.has_rule(table, &own) || known.is_changed(&own, &[""]) {
+                return None;
+            }
+            let finding = Finding {
+                kind: Kind::Differ,
+                title: format!("`ON CONFLICT ON CONSTRAINT {own}`, but {table} has no such key"),
+                places: vec![(place(rule.span()), "this always fails".to_owned())],
+                notes: Vec::new(),
+            };
+            return Some((format!("{table}.{own}"), finding));
+        }
+    };
     let named: BTreeSet<_> = columns.iter().map(|one| one.value.to_lowercase()).collect();
     let items = &known.schema.items;
     let is_clear = named.iter().all(|one| {
@@ -473,6 +500,91 @@ fn unmatched(
         notes: notes.into_iter().collect(),
     };
     Some((format!("{table}.{list}"), finding))
+}
+
+/// NULL for a column that refuses it, and a value for a column that only the database fills.
+fn refused(
+    known: &Known<'_>,
+    scope: &Scope,
+    statement: &Statement,
+    place: impl Fn(Span) -> Place,
+) -> Vec<(String, Finding)> {
+    let schema = known.schema;
+    let is_forced = match statement {
+        Statement::Insert(insert) if insert.ignore || insert.or.is_some() => return Vec::new(),
+        Statement::Insert(insert) => insert.overriding.is_some(),
+        _ => false,
+    };
+    let written = scope.used[..scope.written].iter();
+    let found = written.filter_map(|(column, value)| {
+        let name = column_of(schema, scope, column)?;
+        let (table, own) = name.rsplit_once('.')?;
+        known.table(table)?;
+        let item = &schema.items[&name];
+        let is_default = value.to_string().eq_ignore_ascii_case("default");
+        let is_null = null(value).is_some()
+            && item.takes_null == Some(false)
+            && !item.is_filled
+            && !schema.triggered.contains(last(table));
+        let (title, note) = if item.is_computed && !is_forced && !is_default {
+            let title = format!("this SQL writes {name}, which only the database can fill");
+            (title, "this column is `GENERATED ALWAYS`")
+        } else if is_null {
+            let title = format!("this SQL writes NULL to {name}, which refuses it");
+            (title, "this column is `NOT NULL`")
+        } else {
+            return None;
+        };
+        if item.doubt.is_some() || known.is_changed(own, &["null", "generated", "identity"]) {
+            return None;
+        }
+        let at = null(value).unwrap_or_else(|| column.span());
+        let finding = Finding {
+            kind: Kind::Differ,
+            title,
+            places: vec![
+                (place(at), "this always fails".to_owned()),
+                (item.place.clone(), note.to_owned()),
+            ],
+            notes: Vec::new(),
+        };
+        Some((name, finding))
+    });
+    found.collect()
+}
+
+/// Tables that a migration dropped or renamed.
+fn dropped(
+    known: &Known<'_>,
+    scope: &Scope,
+    place: impl Fn(Span) -> Place,
+) -> Vec<(String, Finding)> {
+    let schema = known.schema;
+    let found = scope.relations.iter().filter_map(|(name, span)| {
+        let (end, new) = schema.dropped.tables.get(name)?;
+        // Another schema can have a table of this name.
+        let is_there = scope.with.contains(name)
+            || known.unsure.contains(name)
+            || schema.tables.keys().any(|one| last(one) == last(name));
+        if is_there {
+            return None;
+        }
+        let title = match new {
+            Some(new) => format!("this SQL names the table {name}, which is now {new}"),
+            None => format!("this SQL names the table {name}, which a migration drops"),
+        };
+        let finding = Finding {
+            kind: Kind::Differ,
+            title,
+            places: vec![
+                (place(*span), "this always fails".to_owned()),
+                (end.clone(), "no later migration makes it again".to_owned()),
+            ],
+            notes: Vec::new(),
+        };
+        Some((name.clone(), finding))
+    });
+    found.collect()
 }
 
 /// An `INSERT` with more columns than values, or the other way around.
@@ -703,7 +815,12 @@ fn is_migration(path: &Path) -> bool {
     let mut folders = path
         .iter()
         .map(|part| part.to_string_lossy().to_lowercase());
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    // Flyway runs `V22_1__MoveOrders.java`.
+    let version = name.split_once("__").map_or("", |(version, _)| version);
+    let version = version.strip_prefix(['V', 'R', 'U']);
     folders.any(|one| one.starts_with("migration"))
+        || version.is_some_and(|one| one.chars().all(|c| c.is_ascii_digit() || "._".contains(c)))
 }
 
 /// The tables in files that create or change tables. Their columns are not only in the SQL files.
@@ -726,7 +843,8 @@ fn changed(schema: &Schema, files: &[(Arc<Path>, String)]) -> BTreeSet<String> {
         let words = text.split(|c: char| !c.is_alphanumeric() && c != '_');
         let words: BTreeSet<_> = words.collect();
         let last = |name: &str| words.contains(name.rsplit('.').next().unwrap_or(name));
-        let names = schema.tables.keys().filter(|name| last(name));
+        let names = schema.tables.keys().chain(schema.dropped.tables.keys());
+        let names = names.filter(|name| last(name));
         names.cloned().collect::<Vec<_>>()
     });
     found.collect()
@@ -770,6 +888,8 @@ fn in_text(known: &Known<'_>, text: &Text, only_writes: bool) -> Vec<(String, Fi
                     false => scope.named.len(),
                 };
                 found.extend(gone(known, &scope, &text.sql, named, at));
+                found.extend(dropped(known, &scope, at));
+                found.extend(refused(known, &scope, &statement, at));
                 if let Statement::Insert(insert) = &statement {
                     found.extend(left_out(known, insert, at));
                     found.extend(unmatched(known, insert, at));

@@ -12,6 +12,12 @@ const (
 	fewValues = "INSERT INTO tags (id, label, kind) VALUES ($1, $2)"
 	isNull    = "SELECT id FROM users WHERE deleted_at = NULL"
 	isNotNull = "DELETE FROM users WHERE id = $1 AND NULL <> deleted_at"
+	gone      = "SELECT id FROM users WHERE id IN (SELECT id FROM old_jobs)"
+	moved     = "DELETE FROM queue WHERE id = $1"
+	identity  = "INSERT INTO lines (id, note) VALUES ($1, $2)"
+	computed  = "UPDATE lines SET twice = $1 WHERE id = $2"
+	noPrice   = "INSERT INTO lines (price, note) VALUES (NULL, $1)"
+	index     = "INSERT INTO lines (note) VALUES ($1) ON CONFLICT ON CONSTRAINT lines_price DO NOTHING"
 )
 
 // These work, or nobody can tell.
@@ -25,4 +31,15 @@ const (
 	inBlock   = "INSERT INTO prices (id, code) VALUES ($1, $2) ON CONFLICT (code) DO NOTHING"
 	twoRows   = "INSERT INTO tags (id, label) VALUES ($1, $2), ($3, $4)"
 	setNull   = "UPDATE users SET deleted_at = NULL WHERE id = $1 AND deleted_at IS NOT NULL"
+	view      = "SELECT id FROM reports"
+	again     = "SELECT id, amount FROM stock"
+	with      = "WITH queue AS (SELECT id FROM tasks) SELECT id FROM queue"
+	forced    = "INSERT INTO lines (id, note) OVERRIDING SYSTEM VALUE VALUES ($1, $2)"
+	byDefault = "INSERT INTO lines (id, number, twice) VALUES (DEFAULT, $1, DEFAULT)"
+	noNote    = "UPDATE lines SET note = NULL WHERE id = $1"
+	named     = "INSERT INTO lines (note) VALUES ($1) ON CONFLICT ON CONSTRAINT lines_note DO NOTHING"
+	pkey      = "INSERT INTO tags (id) VALUES ($1) ON CONFLICT ON CONSTRAINT tags_pkey DO NOTHING"
 )
+
+// The second database has it, so PostgreSQL refuses this one here, and the linter does not.
+const second = "SELECT id FROM logs"
