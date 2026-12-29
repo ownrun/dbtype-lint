@@ -68,6 +68,7 @@ impl<'a> TypeScript<'a> {
                     .or_else(|| self.tables.get(&row.name).cloned()),
                 columns,
                 embeds: row.bases.clone(),
+                covers: row.covers.clone(),
             };
             found.push(RustType::new(
                 row.name.clone(),

@@ -695,20 +695,28 @@ fn fields_of_embedded_structs_and_bases_count() -> anyhow::Result<()> {
         "orders.status and Status",
     ];
     // Only GORM and Bun put a text before the names. An interface does not say who writes NULL.
+    let null = |field: &str| format!("differ: orders.created_by can be NULL, and {field} cannot");
+    let gone = |field: &str| format!("differ: the table tickets has no column for {field}");
     let cases = [
         (
             "go",
-            vec!["orders.author_role and Role"],
-            vec!["differ: orders.created_by can be NULL, and Audit.CreatedBy cannot"],
+            vec![
+                "orders.author_role and Role",
+                "tickets.size and Kind",
+                "tickets.status and Status",
+            ],
+            vec![null("Audit.CreatedBy"), gone("Tracked.Gone")],
+            1,
         ),
+        ("rust", vec![], vec![null("Audit.created_by")], 3),
         (
-            "rust",
-            vec![],
-            vec!["differ: orders.created_by can be NULL, and Audit.created_by cannot"],
+            "typescript",
+            vec!["tickets.size and Kind", "tickets.status and Status"],
+            vec![gone("Tracked.gone")],
+            1,
         ),
-        ("typescript", vec![], vec![]),
     ];
-    for (language, more, differs) in cases {
+    for (language, more, differs, hidden) in cases {
         let code = format!("--{language}");
         let arguments = [
             "--verbose",
@@ -733,6 +741,11 @@ fn fields_of_embedded_structs_and_bases_count() -> anyhow::Result<()> {
             .lines()
             .filter(|line| line.starts_with("unnamed: parcels."));
         assert_eq!(unclear.count(), 9, "{text}");
+        // `dropped` has a field that is no column. Rust has no struct for the table.
+        let hides = text
+            .lines()
+            .filter(|line| line.starts_with("unnamed: tickets."));
+        assert_eq!(hides.count(), hidden, "{text}");
     }
     Ok(())
 }

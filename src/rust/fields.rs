@@ -147,23 +147,16 @@ impl Crate {
 
     /// The fields that the code calls columns, with the table that it names.
     pub fn columns(&self) -> Vec<(String, Field<'_>)> {
-        let of = |ty: &RustType| match &ty.definition {
+        let all = self.types.iter().flat_map(|ty| match &ty.definition {
             Definition::Row {
-                table: Some(table),
-                columns,
-                ..
+                table: Some(table), ..
             } => {
-                let columns = columns.iter().filter(|one| one.native.is_column);
-                let fields = columns.map(|one| Field {
-                    name: one.field.clone(),
-                    place: one.place.clone(),
-                    held: Held::Plain,
-                    column: one.name.clone(),
-                    native: one.native.clone(),
-                    is_certain: true,
-                    names_table: true,
-                });
-                fields.map(|field| (table.clone(), field)).collect()
+                let mut fields = ty.row_columns("");
+                fields.extend(self.embedded_columns(ty, table));
+                fields
+                    .into_iter()
+                    .map(|field| (table.clone(), field))
+                    .collect()
             }
             Definition::Struct(item) => match ty.table() {
                 Some(table) => {
@@ -174,8 +167,8 @@ impl Crate {
                 None => Vec::new(),
             },
             _ => Vec::new(),
-        };
-        self.types.iter().flat_map(of).collect()
+        });
+        all.collect()
     }
 
     /// What a field holds that a query fills.
@@ -202,6 +195,7 @@ impl Crate {
             || known.contains(&last)
             || self.types.iter().any(|one| one.name == last);
         Native {
+            is_written: false,
             takes_null: match is_option {
                 true => Some(true),
                 false => is_known.then_some(false),

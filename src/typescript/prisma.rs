@@ -115,6 +115,7 @@ impl Prisma {
                     table: Some(model.table.unwrap_or_else(|| model.name.clone())),
                     columns: columns.collect(),
                     embeds: Vec::new(),
+                    covers: Vec::new(),
                 };
                 RustType::new(model.name, model.place, definition)
             })
@@ -128,6 +129,7 @@ fn native(ty: &str) -> Native {
     let inner = ty.trim_end_matches('?');
     let whole = |half: i128| Some(Basic::Whole(Amounts::new([(-half, half - 1)])));
     Native {
+        is_written: false,
         takes_null: (!ty.ends_with("[]") && !ty.starts_with("Unsupported"))
             .then_some(inner.len() < ty.len()),
         basic: match inner {

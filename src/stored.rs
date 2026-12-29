@@ -1,6 +1,8 @@
 //! Compare every column with its field, also without a rule: whether both can hold NULL, whether every
 //! number and text fits, and whether the column is there at all.
 
+use std::collections::BTreeSet;
+
 use crate::Values;
 use crate::code::Language;
 use crate::compare::{label, plain};
@@ -46,6 +48,8 @@ pub struct Native {
     pub basic: Option<Basic>,
     /// The code says that this field is a column of its table.
     pub is_column: bool,
+    /// Also if another struct embeds the one of this field. Without it, a `JOIN` can fill the field.
+    pub is_written: bool,
 }
 
 pub fn findings(schema: &Schema, source: &Crate) -> Vec<(String, Finding)> {
@@ -280,6 +284,8 @@ fn longer(source: &Crate, limit: usize, field: &Field<'_>) -> Option<(String, Ve
 /// Fields that the code calls columns, and that their table does not have.
 pub fn gone(schema: &Schema, source: &Crate) -> Vec<(String, Finding)> {
     let mut found = Vec::new();
+    // Several structs of a table can embed the one with the field.
+    let mut seen = BTreeSet::new();
     for (table, field) in source.columns() {
         let tables: Vec<_> = schema
             .tables
@@ -300,6 +306,9 @@ pub fn gone(schema: &Schema, source: &Crate) -> Vec<(String, Finding)> {
         }
         let place: Place = field.place.clone();
         let column = format!("{name}.{}", field.column);
+        if !seen.insert((column.clone(), place.clone())) {
+            continue;
+        }
         let finding = Finding {
             kind: Kind::Differ,
             rule: None,

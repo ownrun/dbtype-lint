@@ -15,6 +15,9 @@ pub(super) struct Struct {
     pub(super) table: Option<String>,
     pub(super) columns: Vec<Column>,
     pub(super) embeds: Vec<Embed>,
+    pub(super) covers: Vec<String>,
+    /// The fields of embedded types that have the name of a column.
+    pub(super) unnamed: Vec<String>,
     /// The fields with a rule in a tag, as types of their own.
     pub(super) ruled: Vec<(Column, Result<Reading, Unreadable>)>,
 }
@@ -87,7 +90,8 @@ pub(super) fn fields(
     node: Node<'_>,
 ) -> Struct {
     let mut table = None;
-    let (mut columns, mut embeds, mut ruled) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut columns, mut ruled) = (Vec::new(), Vec::new());
+    let (mut embeds, mut covers, mut unnamed) = (Vec::new(), Vec::new(), Vec::new());
     let lists = children(node).into_iter();
     let all = lists.flat_map(children);
     for field in all.filter(|node| node.kind() == "field_declaration") {
@@ -108,15 +112,25 @@ pub(super) fn fields(
             continue;
         };
         let explicit = column_name(tag);
+        let mut names: Vec<_> = field
+            .children_by_field_name("name", &mut field.walk())
+            .collect();
         if explicit == Some("-") {
+            covers.extend(names.iter().map(|name| file.text(*name).to_owned()));
             continue;
         }
         if let Some(embed) = embedded(file, imports, (field, ty), (tag, explicit)) {
             embeds.push(embed);
             continue;
         }
-        for name in field.children_by_field_name("name", &mut field.walk()) {
+        // `Status `db:"status"`` has the name of its type, and can be a struct for several columns.
+        let is_unnamed = names.is_empty();
+        if is_unnamed {
+            names.push(ty);
+        }
+        for name in names {
             let own = file.text(name);
+            let own = own.rsplit(['.', '*']).next().unwrap_or(own);
             let mut column = Column {
                 field: format!("{owner}.{own}"),
                 name: explicit.unwrap_or(own).to_owned(),
@@ -126,6 +140,14 @@ pub(super) fn fields(
                 native: Native::default(),
             };
             column.native = native(tag, file.text(ty), &column);
+            if is_unnamed {
+                column.native.is_column = false;
+                unnamed.push(column.field.clone());
+            }
+            // The star of `*Status` is not in its type.
+            if file.text(field).starts_with('*') {
+                column.native.takes_null = Some(true);
+            }
             // Without the name of a column, the struct can be the body of a request.
             if let (Holds::Basic(base), true, true) = (
                 &column.holds,
@@ -151,6 +173,8 @@ pub(super) fn fields(
         table,
         columns,
         embeds,
+        covers,
+        unnamed,
         ruled,
     }
 }
@@ -210,8 +234,21 @@ fn native(tag: &str, ty: &str, column: &Column) -> Native {
             _ => None,
         },
         basic,
-        is_column: column.is_explicit,
+        is_column: column.is_explicit && !is_only_read(tag),
+        is_written: ["gorm", "bun", "pg"]
+            .iter()
+            .any(|key| option(tag, key).is_some_and(|tag| !["-", "-:all"].contains(&tag))),
     }
+}
+
+/// `bun:"total,scanonly"` and `gorm:"->"` are for what a query computes.
+fn is_only_read(tag: &str) -> bool {
+    let has = |key, separator, wanted: &[&str]| {
+        let all = option(tag, key).unwrap_or_default();
+        all.split(separator).any(|one| wanted.contains(&one.trim()))
+    };
+    has("bun", ',', &["scanonly"])
+        || has("gorm", ';', &["->", "->:true", "<-:false", "-:migration"])
 }
 
 /// `db` is for sqlx, scany and pgx.

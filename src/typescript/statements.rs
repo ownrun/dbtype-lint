@@ -168,6 +168,13 @@ impl<'a> TypeScript<'a> {
             let decorators = own_decorators.iter().map(|node| file.text(*node));
             let decorators: String = decorators.flat_map(str::split_whitespace).collect();
             let is_optional = children_text(file, field, name).starts_with('?');
+            // Another class can be the entity, and there the database gets other values.
+            let is_converted = decorators.contains("transformer") && !is_entity;
+            let shape = if is_converted { Shape::Unknown } else { shape };
+            let has_unread_name = explicit.is_none()
+                && ["{name:", ",name:"]
+                    .iter()
+                    .any(|one| decorators.contains(one));
             let column = Column {
                 field: format!("{owner}.{own}"),
                 is_explicit: explicit.is_some(),
@@ -175,6 +182,7 @@ impl<'a> TypeScript<'a> {
                 place: file.place(name),
                 holds: Holds::Plain,
                 native: Native {
+                    is_written: !has_unread_name,
                     takes_null: (is_optional || decorators.contains("nullable:true"))
                         .then_some(true),
                     basic: None,
@@ -191,32 +199,15 @@ impl<'a> TypeScript<'a> {
             columns,
             checks,
             bases: Vec::new(),
+            covers: Vec::new(),
         });
     }
 
     /// `interface A extends B, C` and `class A extends B`. Not `Omit<B, 'id'>`, which has other fields.
     fn add_bases(&mut self, file: File<'_>, node: Node<'_>) {
-        // shortcut: these can narrow a field of the base. Read their types if projects need that.
-        let has_other_fields = |member: Node<'_>| {
-            let text = file.text(member);
-            let name = part(member, "name").map(|name| file.text(name));
-            let words: Vec<_> = text.split_whitespace().collect();
-            let is_accessor = words
-                .iter()
-                .take(4)
-                .any(|word| ["get", "set"].contains(word));
-            let inputs = part(member, "parameters").map(children).unwrap_or_default();
-            let has_modifier = |input: &Node<'_>| {
-                let marks = ["public ", "private ", "protected ", "readonly "];
-                marks.iter().any(|mark| file.text(*input).starts_with(mark))
-            };
-            member.kind() == "method_definition"
-                && (is_accessor || name == Some("constructor") && inputs.iter().any(has_modifier))
-        };
         let members = part(node, "body").map(children).unwrap_or_default();
-        if members.into_iter().any(has_other_fields) {
-            return;
-        }
+        let covers = members.into_iter().flat_map(|member| covered(file, member));
+        let covers: Vec<_> = covers.collect();
         let parts = children(node).into_iter().flat_map(|one| match one.kind() {
             "class_heritage" => children(one),
             _ => vec![one],
@@ -239,6 +230,7 @@ impl<'a> TypeScript<'a> {
         let bases: Vec<_> = bases.collect();
         if let Some(row) = self.rows.last_mut() {
             row.bases = bases;
+            row.covers = covers;
         }
     }
 
@@ -312,6 +304,33 @@ impl<'a> TypeScript<'a> {
         let found = self.constants.entry(own).or_default();
         found.push((Arc::clone(file.path), constant));
     }
+}
+
+/// The properties that a getter, a setter or the constructor makes.
+///
+/// shortcut: their types are not read, so nothing is said about these columns. Read them if classes
+/// for rows have them.
+fn covered(file: File<'_>, member: Node<'_>) -> Vec<String> {
+    let name = part(member, "name").map(|name| key(file, name));
+    let has = |node: Node<'_>, kinds: &[&str]| {
+        let mut all = (0..node.child_count()).filter_map(|at| node.child(at));
+        all.any(|one| kinds.contains(&one.kind()))
+    };
+    if member.kind() != "method_definition" {
+        return Vec::new();
+    }
+    if name.as_deref() != Some("constructor") {
+        return name
+            .filter(|_| has(member, &["get", "set"]))
+            .into_iter()
+            .collect();
+    }
+    let inputs = part(member, "parameters").map(children).unwrap_or_default();
+    let marks = ["accessibility_modifier", "override_modifier", "readonly"];
+    let is_property = |input: &Node<'_>| has(*input, &marks);
+    let names = inputs.into_iter().filter(is_property);
+    let names = names.filter_map(|input| part(input, "pattern"));
+    names.map(|name| file.text(name).to_owned()).collect()
 }
 
 /// The name of a type in the file that has it, and the import, if that is another file.

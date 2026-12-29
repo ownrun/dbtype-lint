@@ -224,6 +224,7 @@ impl Java {
             place: member.place.clone(),
             holds,
             native: Native {
+                is_written: false,
                 takes_null: ty
                     .filter(|_| is_entity)
                     .and_then(|ty| ty.takes_null(is_kotlin(&class.place.path))),
@@ -371,6 +372,7 @@ impl Java {
             place: member.place.clone(),
             holds,
             native: Native {
+                is_written: false,
                 takes_null: is_nullable.then_some(true),
                 basic: match call.name.as_str() {
                     "bool" => Some(Basic::Bool),

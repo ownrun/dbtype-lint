@@ -6,7 +6,7 @@ use std::path::{Component, Path};
 use std::sync::Arc;
 
 use super::attributes::{NAMED, column_name, derives};
-use super::model::{Definition, Embed, Field, Held, RustType, is_same_or_plural};
+use super::model::{Column, Definition, Embed, Field, Held, RustType, is_same_or_plural};
 use super::source::Crate;
 use crate::code::Language;
 use crate::plain;
@@ -45,6 +45,20 @@ impl Tables {
             }
         }
         found
+    }
+
+    fn columns_of(&self, table: &str) -> Option<&BTreeSet<String>> {
+        // The code can leave out the schema of the table.
+        let mut same = self
+            .columns
+            .iter()
+            .filter(|(name, _)| plain(name) == plain(table));
+        self.columns
+            .get(table)
+            .or_else(|| match (same.next(), same.next()) {
+                (Some((_, only)), None) => Some(only),
+                _ => None,
+            })
     }
 
     /// The tables whose last words are this name, or its plural or singular.
@@ -100,6 +114,44 @@ impl RustType {
         let mut others = tables.named(&name).filter(is_whole);
         self.named_table().is_none() && others.any(|one| *one != table)
     }
+
+    /// The fields that the code calls columns, with what comes before their names.
+    pub(super) fn row_columns(&self, prefix: &str) -> Vec<Field<'_>> {
+        let Definition::Row { columns, .. } = &self.definition else {
+            return Vec::new();
+        };
+        let columns = columns.iter().filter(|one| one.native.is_column);
+        let fields = columns.map(|one| Field {
+            name: one.field.clone(),
+            place: one.place.clone(),
+            held: Held::Plain,
+            column: format!("{prefix}{}", one.name),
+            native: one.native.clone(),
+            is_certain: true,
+            names_table: true,
+        });
+        fields.collect()
+    }
+
+    /// Whether this struct has its own field with the name of this one, or hides it.
+    fn covers(&self, field: &str) -> bool {
+        let Definition::Row {
+            columns, covers, ..
+        } = &self.definition
+        else {
+            return false;
+        };
+        let last = |name: &str| name.rsplit('.').next().map(str::to_owned);
+        let mut columns = columns.iter();
+        columns.any(|one| last(&one.field) == last(field))
+            || covers.iter().any(|one| Some(one) == last(field).as_ref())
+    }
+
+    /// Whether this struct hides the field without a column of its own.
+    fn drops(&self, field: &str) -> bool {
+        let last = field.rsplit('.').next().unwrap_or(field);
+        matches!(&self.definition, Definition::Row { covers, .. } if covers.iter().any(|one| one == last))
+    }
 }
 
 /// A struct on the way, the column as it is called there, and whether the struct can be missing.
@@ -112,16 +164,39 @@ impl Crate {
         self.language == Language::Go && name.starts_with(|c: char| c == '_' || c.is_lowercase())
     }
 
-    /// Whether the table has all columns of this struct. If not, a query with a `JOIN` can fill it.
-    fn is_part_of(&self, ty: &RustType, table: &str, prefix: &str) -> bool {
-        let Some(columns) = self.tables.columns.get(table) else {
+    /// Whether the table has all columns of this struct. If not, a query with a `JOIN` can fill it,
+    /// or a library writes it to the table that `outer` names, and a column is missing.
+    fn is_part_of(&self, (ty, outer): (&RustType, &RustType), table: &str, prefix: &str) -> bool {
+        let Some(known) = self.tables.columns_of(table) else {
             return false;
         };
-        let has = |name: &str| columns.contains(&plain(&format!("{prefix}{name}")));
+        let has = |name: &str| known.contains(&plain(&format!("{prefix}{name}")));
         match &ty.definition {
             Definition::Row { columns, .. } => {
-                let mut columns = columns.iter().filter(|one| !self.is_hidden(&one.field));
-                columns.all(|one| has(&one.name))
+                let is_go = self.language == Language::Go;
+                let is_computed = |one: &Column| {
+                    is_go && one.is_explicit && one.native.is_written && !one.native.is_column
+                };
+                let columns = columns.iter().filter(|one| !self.is_hidden(&one.field));
+                let (present, missing): (Vec<_>, Vec<_>) = columns
+                    .filter(|one| !is_computed(one))
+                    .partition(|one| has(&one.name));
+                if missing.is_empty() {
+                    return true;
+                }
+                if outer.named_table().is_none() || missing.iter().any(|one| !one.native.is_written)
+                {
+                    return false;
+                }
+                // Structs of Go for the result of a query can name a table too. The key of the
+                // other table says nothing, as this one often has it: `author_id`.
+                let named = self.rows_of(table).filter(|ty| ty.named_table().is_some());
+                let mut fitting = present.iter().map(|one| plain(&one.name));
+                let fitting = fitting
+                    .by_ref()
+                    .filter(|name| !name.ends_with("id"))
+                    .count();
+                !is_go || named.count() < 2 && fitting >= missing.len()
             }
             Definition::Struct(item) => {
                 let mut columns = item.fields.iter().filter_map(|field| {
@@ -161,12 +236,19 @@ impl Crate {
                     if !seen.insert((inner.place.clone(), rest.to_owned())) {
                         continue;
                     }
+                    // An embedded `Status` that is only a text is a field of that name.
+                    if self.language == Language::Go
+                        && !inner.is_row()
+                        && plain(&one.name) == plain(rest)
+                    {
+                        return None;
+                    }
                     let mut fields = inner.fields(self, rest);
                     fields.retain(|field| !self.is_hidden(&field.name));
                     let prefix = column.strip_suffix(rest).unwrap_or_default();
                     let is_other = inner.is_for_other(&self.tables, table);
                     // Its own structs hold the columns of the other table too.
-                    if is_other || !self.is_part_of(inner, table, prefix) {
+                    if is_other || !self.is_part_of((inner, first), table, prefix) {
                         if !fields.is_empty() {
                             return None;
                         }
@@ -189,6 +271,11 @@ impl Crate {
                     names_table: true,
                     native: Native {
                         takes_null: field.native.takes_null.filter(|_| !is_optional),
+                        // TypeORM reads a `bigint` as a text, and its decorator is not read here.
+                        basic: field
+                            .native
+                            .basic
+                            .filter(|_| self.language != Language::TypeScript),
                         ..field.native
                     },
                     ..field
@@ -203,6 +290,45 @@ impl Crate {
         None
     }
 
+    /// The columns in the structs that this one embeds, if a library writes them all to this table.
+    pub(super) fn embedded_columns<'a>(&'a self, ty: &'a RustType, table: &str) -> Vec<Field<'a>> {
+        let mut found: Vec<Field<'_>> = Vec::new();
+        let mut level = vec![(ty, String::new())];
+        let mut nearer = vec![ty];
+        let mut seen = BTreeSet::new();
+        while !level.is_empty() {
+            let mut next = Vec::new();
+            for (owner, before) in &level {
+                // GORM and Bun leave out `audit` with a small letter.
+                let embeds = owner.embeds().into_iter();
+                for one in embeds.filter(|one| !self.is_hidden(&one.name)) {
+                    let prefix = format!("{before}{}", one.prefix);
+                    let inner = self.embedded_type(&one, owner);
+                    let inner = inner.filter(|inner| !inner.is_for_other(&self.tables, table));
+                    if let Some(inner) = inner
+                        && seen.insert(inner.place.clone())
+                    {
+                        next.push((inner, prefix));
+                    }
+                }
+            }
+            for (inner, prefix) in &next {
+                if !self.is_part_of((inner, ty), table, prefix) {
+                    continue;
+                }
+                let mut fields = inner.row_columns(prefix);
+                fields.retain(|one| {
+                    let is_covered = nearer.iter().any(|ty| ty.covers(&one.name));
+                    one.native.is_written && !is_covered && !self.is_hidden(&one.name)
+                });
+                found.extend(fields);
+            }
+            nearer.extend(next.iter().map(|(ty, _)| *ty));
+            level = next;
+        }
+        found
+    }
+
     /// Whether nothing says that the field holds something else.
     fn is_meant(
         &self,
@@ -210,16 +336,13 @@ impl Crate {
         nearer: &[&RustType],
         (table, column): (&str, &str),
     ) -> bool {
-        let own = |name: &str| name.rsplit('.').next().map(str::to_owned);
-        // `declare status: InvoiceStatus` in the child, with the name of the column in the base.
-        let is_same = |ty: &&RustType| match &ty.definition {
-            Definition::Row { columns, .. } => {
-                let mut columns = columns.iter();
-                columns.any(|one| own(&one.field) == own(&field.name))
-            }
-            _ => false,
+        // `declare status: InvoiceStatus` in the child, with the name of the column in the base. In
+        // Go, both fields can have a column.
+        let hides = |ty: &&RustType| match self.language {
+            Language::TypeScript => ty.covers(&field.name),
+            _ => ty.drops(&field.name),
         };
-        if self.language == Language::TypeScript && nearer.iter().any(is_same) {
+        if nearer.iter().any(hides) {
             return false;
         }
         match field.held {
