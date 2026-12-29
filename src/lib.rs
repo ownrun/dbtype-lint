@@ -7,6 +7,7 @@ pub mod bytes;
 mod checks;
 pub mod code;
 pub mod database;
+mod dropped;
 pub mod go;
 mod go_checks;
 mod java;
@@ -25,7 +26,7 @@ pub mod typescript;
 mod typescript_checks;
 mod unique;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -354,6 +355,42 @@ fn read(
         let is_crate = language == Language::Rust && source.is_dir();
         let path = if is_crate { &source } else { path };
         all.extend(load(path, language.extensions(), skips)?);
+    }
+    schema.dropped.retain_named(&all);
+    if !schema.dropped.tables.is_empty() {
+        let near = migrations.iter().map(|path| match path.parent() {
+            Some(above) if !above.as_os_str().is_empty() => above,
+            _ if path == Path::new(".") => Path::new(".."),
+            _ => Path::new("."),
+        });
+        let is_far: Skips = |path| {
+            let name = path.file_name().unwrap_or_default();
+            ["node_modules", "target", "vendor", ".git"]
+                .iter()
+                .any(|one| name == *one)
+        };
+        let near: BTreeSet<_> = near.chain(code.iter().map(PathBuf::as_path)).collect();
+        let others: anyhow::Result<Vec<_>> = near
+            .into_iter()
+            .map(|path| load(path, &["sql"], is_far))
+            .collect();
+        match others {
+            Ok(others) => {
+                let plain = |path: &Path| path.strip_prefix(".").unwrap_or(path).to_owned();
+                // From inside the folder, its files start with `../` here. That is no problem, as
+                // the folder drops the table too.
+                let own: Vec<_> = migrations.iter().map(|path| plain(path)).collect();
+                let is_own = |path: &Path| {
+                    let mut own = own.iter().filter(|own| !own.as_os_str().is_empty());
+                    migrations::is_down(path) || own.any(|own| plain(path).starts_with(own))
+                };
+                let others = others.into_iter().flatten();
+                let others = others.filter(|(path, _)| !is_own(path)).collect();
+                schema.dropped.forget_made(&others);
+            }
+            // Without these files, nobody can tell.
+            Err(_) => schema.dropped.tables.clear(),
+        }
     }
     Ok(order::Version {
         source: read_code(language, &all),

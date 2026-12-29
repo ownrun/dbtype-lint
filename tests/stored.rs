@@ -229,12 +229,19 @@ fn old_code_cannot_fill_a_new_column() -> anyhow::Result<()> {
 
 /// PostgreSQL 18 gives the same answers for the statements in `keys.go`.
 #[test]
-fn a_conflict_needs_its_unique_index() -> anyhow::Result<()> {
+fn sql_that_the_database_always_refuses_is_found() -> anyhow::Result<()> {
     let folder = PathBuf::from(FIXTURES).with_file_name("keys");
     let (text, _) = lint(&folder, &["--migrations", "migrations", "--go", "go"])?;
     let expected = std::fs::read_to_string(folder.join("go.txt"))?;
     let expected: Vec<_> = expected.lines().collect();
     assert_eq!(found(&text), expected, "{text}");
     assert!(text.contains("needs its `WHERE` too"), "{text}");
+    // From inside the folder, the second database is still next to it.
+    let inside = folder.join("migrations");
+    let (text, _) = lint(&inside, &["--migrations", ".", "--go", "../go"])?;
+    assert_eq!(found(&text), expected, "{text}");
+    // Flyway runs this class before the migration that drops the table.
+    let (text, _) = lint(&folder, &["--migrations", "migrations", "--java", "java"])?;
+    assert_eq!(found(&text), Vec::<&str>::new(), "{text}");
     Ok(())
 }

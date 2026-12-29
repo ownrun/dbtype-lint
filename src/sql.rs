@@ -21,7 +21,8 @@ use crate::Values;
 use crate::amount::Amounts;
 use crate::bytes::Bytes;
 use crate::checks::class;
-use crate::database::{Collation, Database, mysql_pattern, table_collation};
+use crate::database::{Collation, Database, is_computed, mysql_pattern, table_collation};
+use crate::dropped::Dropped;
 use crate::pattern::{Pattern, character};
 use crate::report::{Finding, Kind, Place, Unreadable};
 use crate::rule::{Rule, Set};
@@ -51,6 +52,8 @@ pub struct Item {
     pub takes_null: Option<bool>,
     /// The database can give a new row a value, such as the next number.
     pub is_filled: bool,
+    /// Only the database gives the value.
+    pub is_computed: bool,
 }
 
 impl Item {
@@ -70,6 +73,7 @@ impl Item {
             doubt: None,
             takes_null: None,
             is_filled: false,
+            is_computed: false,
         }
     }
 
@@ -114,6 +118,7 @@ impl Item {
             doubt: None,
             takes_null: None,
             is_filled: false,
+            is_computed: false,
         }
     }
 }
@@ -142,6 +147,7 @@ pub struct Schema {
     /// The last names of tables with a trigger, which can fill any column.
     pub triggered: BTreeSet<String>,
     pub uniques: Uniques,
+    pub dropped: Dropped,
     /// The columns that `ON DELETE SET NULL` empties.
     pub emptied: Vec<String>,
     /// Rules that no type can hold: over several columns, or about other kinds of values.
@@ -382,6 +388,7 @@ impl Schema {
                     );
                     item.takes_null = Database::takes_null(&column.data_type, options.clone());
                     item.is_filled = self.database.fills(&column.data_type, options.clone());
+                    item.is_computed = is_computed(options.clone());
                     item.is_reference = options
                         .clone()
                         .any(|option| matches!(option, ColumnOption::ForeignKey(_)));

@@ -17,6 +17,8 @@ struct Unique {
     columns: BTreeSet<String>,
     /// Only for the rows that a condition picks.
     is_partial: bool,
+    /// A constraint. An index alone has no name for `ON CONSTRAINT`.
+    is_rule: bool,
 }
 
 /// If a change is not clear, a key stays. That only hides a mistake in the code.
@@ -68,13 +70,28 @@ impl Uniques {
         let Some(all) = self.tables.get(table) else {
             return true;
         };
-        // A statement that names no table can be about each of them.
-        let mut unclear = self.unclear.iter();
-        let is_unclear = unclear.any(|words| {
-            words.contains(last(table)) || !self.tables.keys().any(|one| words.contains(last(one)))
-        });
         let mut all = all.iter();
-        is_unclear || all.any(|one| one.columns == *columns && (has_condition || !one.is_partial))
+        self.is_unclear(table)
+            || all.any(|one| one.columns == *columns && (has_condition || !one.is_partial))
+    }
+
+    /// Whether `ON CONFLICT ON CONSTRAINT` finds the name. If that is not clear, it does.
+    pub fn has_rule(&self, table: &str, name: &str) -> bool {
+        let table = table.strip_prefix("public.").unwrap_or(table);
+        let Some(all) = self.tables.get(table) else {
+            return true;
+        };
+        // PostgreSQL adds a number to a name that is taken, and cuts a long one.
+        let is_odd = name.len() > 60 || name.ends_with(|c: char| c.is_ascii_digit());
+        let mut all = all.iter();
+        is_odd || self.is_unclear(table) || all.any(|one| one.is_rule && one.name == name)
+    }
+
+    /// A statement that names no table can be about each of them.
+    fn is_unclear(&self, table: &str) -> bool {
+        self.unclear.iter().any(|words| {
+            words.contains(last(table)) || !self.tables.keys().any(|one| words.contains(last(one)))
+        })
     }
 
     /// Whether the statement is one that this follows.
@@ -93,7 +110,13 @@ impl Uniques {
                 };
                 let name = index.name.as_ref().map(known).unwrap_or_default();
                 let is_partial = index.predicate.is_some();
-                self.add(&table, last(&name).to_owned(), &index.columns, is_partial);
+                self.add(
+                    &table,
+                    last(&name).to_owned(),
+                    &index.columns,
+                    is_partial,
+                    false,
+                );
             }
             Statement::AlterIndex {
                 name,
@@ -198,7 +221,14 @@ impl Uniques {
                 let all = self.tables.get_mut(table).into_iter().flatten();
                 let own = all.filter(|one| one.name == lower(&key.index_name));
                 let name = lower(key.name.as_ref().unwrap_or(&key.index_name));
-                own.for_each(|one| one.name.clone_from(&name));
+                own.for_each(|one| {
+                    one.name.clone_from(&name);
+                    one.is_rule = true;
+                });
+            }
+            // It has a name for `ON CONSTRAINT`, and no columns for `ON CONFLICT (email)`.
+            TableConstraint::Exclude(rule) => {
+                self.add_rule(table, rule.name.as_ref(), &[], "excl");
             }
             _ => {}
         }
@@ -213,17 +243,25 @@ impl Uniques {
             let parts: Vec<_> = parts.chain([end.to_owned()]).collect();
             parts.join("_")
         });
-        self.add(table, name, columns, false);
+        self.add(table, name, columns, false, true);
     }
 
     /// `ON CONFLICT (email)` never finds an index on `lower(email)`.
-    fn add(&mut self, table: &str, name: String, columns: &[IndexColumn], is_partial: bool) {
+    fn add(
+        &mut self,
+        table: &str,
+        name: String,
+        columns: &[IndexColumn],
+        is_partial: bool,
+        is_rule: bool,
+    ) {
         if let Some(columns) = columns.iter().map(plain).collect() {
             let all = self.tables.entry(table.to_owned()).or_default();
             all.push(Unique {
                 name,
                 columns,
                 is_partial,
+                is_rule,
             });
         }
     }

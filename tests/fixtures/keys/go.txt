@@ -1,3 +1,9 @@
+differ: `ON CONFLICT ON CONSTRAINT lines_price`, but lines has no such key
+differ: this SQL writes NULL to lines.price, which refuses it
+differ: this SQL writes lines.twice, which only the database can fill
+differ: this SQL writes lines.id, which only the database can fill
+differ: this SQL names the table queue, which is now tasks
+differ: this SQL names the table old_jobs, which a migration drops
 differ: this SQL compares users.deleted_at with NULL, which is never true
 differ: this SQL compares users.deleted_at with NULL, which is never true
 differ: an INSERT into tags names 3 columns and has 2 values

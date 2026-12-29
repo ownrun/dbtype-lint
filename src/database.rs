@@ -1,7 +1,8 @@
 //! What the databases read in different ways. CockroachDB is close to PostgreSQL, and MariaDB to MySQL.
 
 use sqlparser::ast::{
-    BinaryLength, CharacterLength, ColumnOption, DataType, EnumMember, ObjectName, Statement,
+    BinaryLength, CharacterLength, ColumnOption, DataType, EnumMember, GeneratedAs, ObjectName,
+    Statement,
 };
 use sqlparser::dialect::{Dialect, MySqlDialect, PostgreSqlDialect, SQLiteDialect};
 use sqlparser::keywords::Keyword;
@@ -759,4 +760,11 @@ fn sqlite_words(tokens: &[TokenWithSpan]) -> Vec<TokenWithSpan> {
         }
     }
     kept
+}
+/// `GENERATED ALWAYS`, where only the database gives the value.
+pub fn is_computed<'a>(mut options: impl Iterator<Item = &'a ColumnOption>) -> bool {
+    options.any(|option| match option {
+        ColumnOption::Generated { generated_as, .. } => *generated_as != GeneratedAs::ByDefault,
+        _ => false,
+    })
 }
