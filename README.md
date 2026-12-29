@@ -362,7 +362,10 @@ in Rust. The linter reads lists of values, and the functions that check one.
   `OrdersTable`, the tables of Drizzle, `@Entity('orders')` of TypeORM, and the `Database` interface of
   Kysely. `roleName` fits the column `role_name`.
 - **`z.object`:** its fields are columns if the type has the name of the table:
-  `type Order = z.infer<typeof orderSchema>`.
+  `type Order = z.infer<typeof orderSchema>`. Without any type for the schema, `orderSchema` counts as the
+  type `Order`, unless the code has another one for the table.
+- **`class-validator`:** `@IsIn`, `@IsEnum`, `@Length`, `@MaxLength`, `@Min`, `@Max`, `@Matches` and the like,
+  on a field of a class with `@Entity`. Another class can be the body of a request, and is not compared.
 - **Prisma:** the enums and models of `*.prisma` files, with `@map` and `@@map`. Give the folder of the
   schema too: `--typescript src prisma`.
 - **Not checked:** other calculated types, such as `Uppercase<Status>`, and a `z.object` with
@@ -408,6 +411,9 @@ Test files, `vendor`, `node_modules` and `target` are skipped.
   JSON gets and not what the database gets, unless `Display` writes the same texts. An enum with
   `#[repr(i16)]` and a number for each variant is read as numbers, if its `TryFrom` accepts the same
   ones.
+- **Fields with `#[validate(...)]`:** `length`, `range`, `regex` and `contains` of the crate
+  [validator](https://docs.rs/validator), in a struct that is a row, such as one with `FromRow`, `Queryable`
+  or `DeriveEntityModel`.
 - **Rust newtypes:** [nutype](https://docs.rs/nutype), and types around a text, a whole number, bytes
   or another newtype. The linter reads every public function that makes the type. The checks have to
   be steps such as `if ... { return Err(...) }` or `ensure!(...)` over the length, the characters,
