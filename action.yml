@@ -41,8 +41,8 @@ runs:
         release=https://github.com/ownrun/dbtype-lint/releases/download/v$version
         bin=~/.dbtype-lint/bin
         mkdir -p "$bin"
-        if [ "$(curl -fsL --retry 2 "$release/source.sha256")" = "$hash" ] &&
-          curl -fsL --retry 2 "$release/dbtype-lint-$(uname -s)-$(uname -m).tar.gz" | tar -xz -C "$bin" dbtype-lint &&
+        if [ "$(curl -fsL --connect-timeout 10 --max-time 60 "$release/source.sha256")" = "$hash" ] &&
+          curl -fsL --connect-timeout 10 --max-time 60 "$release/dbtype-lint-$(uname -s)-$(uname -m).tar.gz" | tar -xz -C "$bin" dbtype-lint &&
           "$bin/dbtype-lint" --version
         then
           echo "downloaded=true" >> "$GITHUB_OUTPUT"

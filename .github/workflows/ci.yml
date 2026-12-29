@@ -88,18 +88,10 @@ jobs:
             (examples/demo-$demo/run.sh || true) | diff "examples/demo-$demo/output.txt" -
           done
       - name: Pack
-        # The licenses of the dependencies ask to be passed on with a binary.
         run: |
           mkdir dist
           cp LICENSE "target/$TARGET/release/dbtype-lint" dist
-          cargo tree --locked --target "$TARGET" --edges normal --prefix none --format '{p}: {l}, {r}' |
-            sort -u > dist/THIRD-PARTY.txt
-          cargo vendor --locked --quiet "$RUNNER_TEMP/vendor" > /dev/null
-          find "$RUNNER_TEMP/vendor" -type f \( -iname 'licen[sc]e*' -o -iname 'notice*' -o -iname 'copying*' \) |
-            sort | while read -r file; do
-              printf '\n=== %s\n' "${file#"$RUNNER_TEMP/vendor/"}"
-              cat "$file"
-            done >> dist/THIRD-PARTY.txt
+          .github/licenses.sh "$TARGET" > dist/THIRD-PARTY.txt
           tar -czf "dbtype-lint-$SYSTEM.tar.gz" -C dist dbtype-lint LICENSE THIRD-PARTY.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -129,5 +121,6 @@ jobs:
         run: |
           version=$(awk -F'"' '/^version = / { print $2 }' Cargo.toml)
           .github/source-hash.sh > dist/source.sha256
-          gh release view "v$version" ||
+          # Unlike `gh release view`, this does not find a draft, which an upload that broke off can leave.
+          gh api --silent "repos/$GITHUB_REPOSITORY/releases/tags/v$version" ||
             gh release create "v$version" dist/* --target "$GITHUB_SHA" --generate-notes --title "dbtype-lint $version"

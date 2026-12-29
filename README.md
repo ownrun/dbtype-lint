@@ -71,7 +71,7 @@ The exit code is 1 if there is a finding. Add `--verbose` to see the pairs that 
 
 ### GitHub Actions
 
-After `actions/checkout`, on a runner with Linux or macOS. Others need Rust:
+After `actions/checkout`, on a runner with Linux or macOS, for x86-64 or ARM64. Others need Rust:
 
 ```yaml
 - uses: ownrun/dbtype-lint@v0.8.5
@@ -83,6 +83,9 @@ After `actions/checkout`, on a runner with Linux or macOS. Others need Rust:
 For a folder with migrations, write `migrations: migrations` instead of `sql`. Each one takes several
 paths, with spaces between them. For another database, add `database: mysql`.
 For another language, write `go: store`, `typescript: src`, `java: src` or `kotlin: src` instead of `rust`.
+
+The action downloads the binary of its release, also if you pin the commit of that release. For other source, such
+as that of `main`, it builds the linter, which needs Rust.
 
 ### Start with an old project
 
