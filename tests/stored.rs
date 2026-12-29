@@ -250,6 +250,12 @@ fn only_what_is_refused_needs_an_order() -> anyhow::Result<()> {
         )
     };
     let table = |rest: &str| format!("CREATE TABLE orders (id int PRIMARY KEY, status {rest};\n");
+    let letters = |all: &str| {
+        format!(
+            "#[derive(sqlx::Type)] pub enum Status {{ {all} }}
+            #[derive(sqlx::FromRow)] pub struct Order {{ pub status: Status }}"
+        )
+    };
     let later = "ALTER TABLE orders ALTER COLUMN status TYPE varchar(8);";
     let check = "varchar(8) NOT NULL CHECK (status IN ('NEW', 'PAID')), more int)";
     let more = "const Q: &str = \"UPDATE orders SET more = 1 WHERE id = 1\";";
@@ -280,6 +286,33 @@ fn only_what_is_refused_needs_an_order() -> anyhow::Result<()> {
                 ALTER TABLE orders MODIFY b bigint NOT NULL;"
                     .to_owned(),
                 insert("(a, b) VALUES (1, 2)"),
+            ],
+            "no safe order",
+        ),
+        // `GLOB` tells capitals apart, also here.
+        (
+            "sqlite",
+            [
+                "CREATE TABLE orders (status TEXT COLLATE NOCASE NOT NULL CHECK (status GLOB '[ABC]'));".to_owned(),
+                letters("A, B, C"),
+            ],
+            [
+                "CREATE TABLE orders (status TEXT NOT NULL CHECK (status IN ('A', 'B')));".to_owned(),
+                letters("A, B"),
+            ],
+            "order: stop the code of HEAD before the migration",
+        ),
+        // Nobody can tell if `char(2)` accepts it, so the first type counts.
+        (
+            "postgres",
+            [
+                "CREATE TABLE orders (status varchar(4));".to_owned(),
+                insert("(status) VALUES ('paid')"),
+            ],
+            [
+                "CREATE TABLE orders (status varchar(2), extra int);
+                ALTER TABLE orders ALTER COLUMN status TYPE char(2);".to_owned(),
+                insert("(status, extra) VALUES ('OK', 1)"),
             ],
             "no safe order",
         ),

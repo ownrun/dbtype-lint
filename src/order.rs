@@ -25,7 +25,7 @@ pub struct Version {
 }
 
 /// What a database with this schema refuses from this code, by the column and the part of the code.
-/// If a column gets another type later, both types have to refuse it.
+/// If a column gets another type later, and that one accepts it, nobody can tell.
 fn refused(schema: &Schema, version: &Version, lines: &[KnownLine]) -> BTreeMap<String, String> {
     let mut found = refused_now(&schema.with_types(false), version, lines);
     if schema.items.values().any(|item| item.retyped.is_some()) {
@@ -53,11 +53,13 @@ fn refused_now(
             let Some(reading) = reading else {
                 continue;
             };
-            let (mut values, mut held) = (values, reading.values);
-            if item.collation.ignores_capitals {
-                (values, held) = (values.without_capitals(), held.without_capitals());
-            }
-            if let Some(example) = values.beyond_missing(&held) {
+            // A pattern can still tell capitals apart, so this only takes a refusal back.
+            let is_same = item.collation.ignores_capitals && {
+                let held = reading.values.without_capitals();
+                values.without_capitals().beyond_missing(&held).is_none()
+            };
+            let example = values.beyond_missing(&reading.values);
+            if let Some(example) = example.filter(|_| !is_same) {
                 let text = format!("{name} refuses {example}, which {} allows", ty.name);
                 found.insert(format!("{name} {}", ty.name), text);
             }

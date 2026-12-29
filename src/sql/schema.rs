@@ -202,13 +202,14 @@ impl Schema {
         }
     }
 
-    /// The same with only the first type of each column, or only the later one.
+    /// The same with only the first type of each column, or only the later one if it can be compared.
     /// shortcut: of several later types only the last one that was read, until files have an order.
     pub fn with_types(&self, is_later: bool) -> Self {
         let mut all = self.clone();
         for item in all.items.values_mut() {
             if let Some((_, later, is_array)) = item.retyped.take()
                 && is_later
+                && matches!(later, ValueType::Known(_))
             {
                 (item.data_type, item.is_array) = (later, is_array);
             }
