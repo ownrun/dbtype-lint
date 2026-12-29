@@ -125,9 +125,9 @@ fn insert(sql: &str) -> String {
     format!("const INSERT: &str = \"INSERT INTO orders {sql}\";")
 }
 
-/// The first type of `status` says nothing in the new version, so it says nothing about the order.
+/// Only the first type of a column counts for the order, not one that a later statement gives it.
 #[test]
-fn a_later_type_in_a_dump_needs_no_order() -> anyhow::Result<()> {
+fn the_order_counts_the_first_type_of_a_column() -> anyhow::Result<()> {
     let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("retyped");
     if folder.exists() {
         std::fs::remove_dir_all(&folder)?;
@@ -156,7 +156,12 @@ fn a_later_type_in_a_dump_needs_no_order() -> anyhow::Result<()> {
     std::fs::write(folder.join("db.sql"), table.replace("(3)", "(4)"))?;
     let (text, _) = run()?;
     assert!(text.contains("order: run the migration before"), "{text}");
-    let later = "ALTER TABLE orders ALTER COLUMN status TYPE varchar(2);";
+    let later = "ALTER TABLE orders ALTER COLUMN status TYPE varchar(8);";
+    let wider = table.replace("(3)", "(4)");
+    std::fs::write(folder.join("db.sql"), format!("{wider}\n{later}"))?;
+    let (text, _) = run()?;
+    assert!(text.contains("order: run the migration before"), "{text}");
+    // Both versions refuse `Paid` with their first type.
     std::fs::write(folder.join("db.sql"), format!("{table}\n{later}"))?;
     let (text, _) = run()?;
     let is_done = text.contains("unnamed: orders.status");
