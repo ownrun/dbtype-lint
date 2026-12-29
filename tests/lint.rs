@@ -635,6 +635,8 @@ fn a_file_is_only_undone_if_it_is_one_of_a_pair() -> anyhow::Result<()> {
 #[test]
 fn enums_of_sea_orm_have_the_texts_that_it_stores() -> anyhow::Result<()> {
     let expected = [
+        "match: teas.form and Form",
+        "match: teas.grade and Grade",
         "match: teas.kind and Kind",
         "match: teas.login and Login",
         "match: teas.origin and Origin",

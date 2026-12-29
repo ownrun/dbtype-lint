@@ -1,3 +1,5 @@
+use sqlx::Type;
+
 #[derive(DeriveEntityModel)]
 #[sea_orm(table_name = "teas")]
 pub struct Model {
@@ -12,6 +14,8 @@ pub struct Model {
     pub role: Role,
     pub taste: Taste,
     pub origin: Origin,
+    pub grade: Grade,
+    pub form: Form,
 }
 
 /// The names of `strum` are for people.
@@ -102,4 +106,32 @@ impl Taste {
 pub enum Origin {
     China,
     India,
+}
+
+/// The linter cannot read this `as_str`, so SeaORM does not count.
+#[derive(EnumIter, DeriveActiveEnum, strum::Display)]
+#[strum(serialize_all = "lowercase")]
+#[sea_orm(rs_type = "String", db_type = "Text", rename_all = "UPPERCASE")]
+pub enum Grade {
+    Good,
+    Best,
+}
+
+impl Grade {
+    pub fn as_str(&self) -> &'static str {
+        use Grade::*;
+        match self {
+            Good => "good",
+            Best => "best",
+        }
+    }
+}
+
+/// `Type` is the one of `sqlx`.
+#[derive(EnumIter, DeriveActiveEnum, Type, strum::Display)]
+#[strum(serialize_all = "PascalCase")]
+#[sea_orm(rs_type = "String", db_type = "Text", rename_all = "UPPERCASE")]
+pub enum Form {
+    Loose,
+    Pressed,
 }

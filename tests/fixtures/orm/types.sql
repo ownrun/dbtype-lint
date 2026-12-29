@@ -9,5 +9,7 @@ CREATE TABLE teas (
     login text NOT NULL CHECK (login IN ('o_auth', 'password')),
     role text NOT NULL CHECK (role IN ('Admin', 'User')),
     taste text NOT NULL CHECK (taste IN ('sweet', 'bitter')),
-    origin text NOT NULL CHECK (origin IN ('china', 'india'))
+    origin text NOT NULL CHECK (origin IN ('china', 'india')),
+    grade text NOT NULL CHECK (grade IN ('good', 'best')),
+    form text NOT NULL CHECK (form IN ('Loose', 'Pressed'))
 );

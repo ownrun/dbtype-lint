@@ -235,6 +235,15 @@ impl Naming {
     }
 }
 
+/// `derive(Type)` can be the one of `sqlx`.
+fn derives_type(item: &ItemEnum) -> bool {
+    let attributes = metas(&item.attrs);
+    let mut derives = attributes
+        .iter()
+        .filter(|meta| meta.path().is_ident("derive"));
+    derives.any(|meta| options(meta).iter().any(|one| one.path().is_ident("Type")))
+}
+
 fn used_variants(item: &ItemEnum) -> impl Iterator<Item = &syn::Variant> {
     let variants = item.variants.iter();
     variants.filter(|variant| !is_test(&variant.attrs))
@@ -248,6 +257,7 @@ pub(super) fn enum_rule(
     item: &ItemEnum,
     texts: Option<&BTreeMap<String, String>>,
     display: Option<&BTreeMap<String, String>>,
+    has_as_str: bool,
 ) -> Result<Rule, Unreadable> {
     let refuse = |(span, what): (Span, String)| Unreadable {
         what,
@@ -279,10 +289,10 @@ pub(super) fn enum_rule(
     let mut sources = named(true)?;
     // The code can also write to another database, without SeaORM. So what it says itself counts.
     let own = texts.and_then(|texts| written("as_str", texts).ok());
-    let is_alone = sources.len() == 1;
+    let is_alone = sources.len() == 1 && !derives_type(item);
     sources.retain(|(library, words)| {
-        let is_other = own.as_ref().is_some_and(|(_, own)| own != words);
-        *library != "sea_orm" || (is_alone && !is_other)
+        let is_same = own.as_ref().is_some_and(|(_, own)| own == words);
+        *library != "sea_orm" || (is_alone && (is_same || !has_as_str))
     });
     if sources.is_empty() {
         sources.extend(texts.map(|texts| written("as_str", texts)).transpose()?);
