@@ -65,7 +65,7 @@ jobs:
           export -f check
           ls examples/*/result.txt | cut -d / -f 2 | xargs -P 6 -I {} bash -c 'check {}'
 
-  # The pull request with a new version builds them too, so a release does not find out that it cannot.
+  # The pull request with a new version builds these too, so a release does not find out that it cannot.
   binaries:
     if: needs.test.outputs.is_new == 'true'
     needs: test
@@ -74,15 +74,13 @@ jobs:
         include:
           - { runner: ubuntu-latest, target: x86_64-unknown-linux-musl, system: Linux-x86_64 }
           - { runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, system: Linux-aarch64 }
-          - { runner: macos-latest, target: aarch64-apple-darwin, system: Darwin-arm64 }
-          - { runner: macos-latest, target: x86_64-apple-darwin, system: Darwin-x86_64 }
     runs-on: ${{ matrix.runner }}
-    env:
+    env: &binary-env
       TARGET: ${{ matrix.target }}
       # The names of `uname -s` and `uname -m`, so one command finds the right file.
       SYSTEM: ${{ matrix.system }}
       CARGO_PROFILE_RELEASE_STRIP: "true"
-    steps:
+    steps: &binary-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -113,10 +111,23 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # GitHub is often short of runners with macOS, so only a release waits for them.
+  binaries-macos:
+    if: github.event_name == 'push' && needs.test.outputs.is_new == 'true'
+    needs: test
+    strategy:
+      matrix:
+        include:
+          - { target: aarch64-apple-darwin, system: Darwin-arm64 }
+          - { target: x86_64-apple-darwin, system: Darwin-x86_64 }
+    runs-on: macos-latest
+    env: *binary-env
+    steps: *binary-steps
+
   # A new version in Cargo.toml becomes a release as soon as it is on main and the tests pass.
   release:
     if: github.event_name == 'push'
-    needs: [test, binaries]
+    needs: [test, binaries, binaries-macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
