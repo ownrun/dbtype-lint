@@ -23,6 +23,7 @@ pub mod sql;
 mod stored;
 pub mod typescript;
 mod typescript_checks;
+mod unique;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

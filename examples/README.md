@@ -46,7 +46,7 @@ a value that the database refused.
 | [windmill](https://github.com/windmill-labs/windmill), a workflow engine | A migration built `asset_kind` again without `variable` | [`affecda`](https://github.com/windmill-labs/windmill/commit/affecdad04e95e1e1fd26bd6bcdd0ec6e3c7a28e) |
 | [ai-memory](https://github.com/akitaonrails/ai-memory), a memory for coding agents | Sessions of `cursor`, `gemini-cli`, `claude-desktop` and `openclaw` were not stored | [`ef50d27`](https://github.com/akitaonrails/ai-memory/commit/ef50d27096618f9f8f2bfaed52384acab0b8f491) |
 | [lemmy](https://github.com/LemmyNet/lemmy), a link aggregator | `Controversial` was missing from `sort_type_enum`, after all migrations since 2019 | [`9785b20`](https://github.com/LemmyNet/lemmy/commit/9785b2084357fe614ec615ef15123891245d93c3) |
-| [modrinth](https://github.com/modrinth/code), a platform for Minecraft mods | `linked_server_project` was missing. `user_synced` is only in Rust on purpose | [`bf93b53`](https://github.com/modrinth/code/commit/bf93b531ce70cb1dae51b48aba278997ee289408) |
+| [modrinth](https://github.com/modrinth/code), a platform for Minecraft mods | `linked_server_project` was missing. `user_synced` is only in Rust on purpose. In the server, an `ON CONFLICT` has no unique index, and a `DELETE` compares with `= NULL` | [`bf93b53`](https://github.com/modrinth/code/commit/bf93b531ce70cb1dae51b48aba278997ee289408) |
 | [artifact-keeper](https://github.com/artifact-keeper/artifact-keeper), an artifact registry | `completed_with_errors` was missing, so partly successful jobs were stored as failed | [`cd4fb02`](https://github.com/artifact-keeper/artifact-keeper/commit/cd4fb02531ac4bc0d25557723523c4d959d7e31f) |
 
 ### Larger checks

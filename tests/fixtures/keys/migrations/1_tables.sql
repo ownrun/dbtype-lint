@@ -1,0 +1,10 @@
+CREATE TABLE users (id bigint PRIMARY KEY, email text UNIQUE, name text, team text, city text, deleted_at timestamptz);
+CREATE TABLE members (team_id bigint, user_id bigint, role text, CONSTRAINT members_id PRIMARY KEY (team_id, user_id));
+CREATE TABLE tags (id bigint PRIMARY KEY, label text, kind text, CONSTRAINT tags_label UNIQUE (label));
+CREATE TABLE notes (id bigint PRIMARY KEY, title text, place text);
+CREATE TABLE prices (id bigint PRIMARY KEY, code text);
+CREATE INDEX users_city ON users (city);
+CREATE UNIQUE INDEX users_name ON users (lower(name));
+CREATE UNIQUE INDEX users_team ON users (team) WHERE deleted_at IS NULL;
+CREATE UNIQUE INDEX notes_title ON notes (title COLLATE "C");
+CREATE UNIQUE INDEX notes_place ON notes (place);

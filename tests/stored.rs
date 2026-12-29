@@ -226,3 +226,15 @@ fn old_code_cannot_fill_a_new_column() -> anyhow::Result<()> {
     assert!(!text.contains(expected), "{text}");
     Ok(())
 }
+
+/// PostgreSQL 18 gives the same answers for the statements in `keys.go`.
+#[test]
+fn a_conflict_needs_its_unique_index() -> anyhow::Result<()> {
+    let folder = PathBuf::from(FIXTURES).with_file_name("keys");
+    let (text, _) = lint(&folder, &["--migrations", "migrations", "--go", "go"])?;
+    let expected = std::fs::read_to_string(folder.join("go.txt"))?;
+    let expected: Vec<_> = expected.lines().collect();
+    assert_eq!(found(&text), expected, "{text}");
+    assert!(text.contains("needs its `WHERE` too"), "{text}");
+    Ok(())
+}

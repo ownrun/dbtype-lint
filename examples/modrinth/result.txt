@@ -3,3 +3,10 @@ differ: instance_servers.source and ServerSource accept different values
   = value: only Rust has `linked_server_project`, `user_synced`
   = example: only Rust accepts "user_synced"
 1 match, 0 partly, 1 differ, 0 missing, 0 unnamed, 0 not checked, 0 left out, 21 known, 0 outdated
+match: delphi_severity and DelphiSeverity
+left out: attributions_exemptions: a rule over version_id, project_id (code/apps/labrinth/migrations/20260521120000_project_attribution_external_license.sql:7)
+left out: delphi_rules.on_issue_types: a list of any texts (code/apps/labrinth/migrations/20260830120001_delphi_rule_issue_types.sql:2)
+differ: `ON CONFLICT (user_id)` needs a unique index of user_limits on these columns
+differ: this SQL compares dependencies.mod_dependency_id, dependencies.dependency_id, dependencies.dependency_file_name with NULL, which is never true
+missing: the SQL type delphi_report_issue_status has no Rust type
+1 match, 0 partly, 2 differ, 1 missing, 162 unnamed, 0 not checked, 2 left out

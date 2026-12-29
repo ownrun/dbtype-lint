@@ -20,6 +20,7 @@ use sqlparser::tokenizer::{Location, Span, Token, TokenWithSpan};
 use crate::database::{Collation, Database, is_word, keyword, parts, table_collation};
 use crate::report::{Place, Unreadable};
 use crate::sql::{self, MODIFIERS, Schema, key, place, values_in};
+use crate::unique::Uniques;
 
 #[derive(Debug, Clone)]
 struct Column {
@@ -177,6 +178,7 @@ pub struct Migrations {
     ignored: BTreeSet<String>,
     left_out: Vec<(String, Place)>,
     triggered: BTreeSet<String>,
+    uniques: Uniques,
 }
 
 /// Whether the file takes a migration back.
@@ -219,16 +221,16 @@ pub fn order(path: &Path) -> Vec<(u128, String)> {
     parts
 }
 
-fn lower(name: &Ident) -> String {
+pub(crate) fn lower(name: &Ident) -> String {
     name.value.to_lowercase()
 }
 
-fn last(name: &str) -> &str {
+pub(crate) fn last(name: &str) -> &str {
     name.rsplit('.').next().unwrap_or(name)
 }
 
 /// The name with the schema of the other one.
-fn beside(other: &str, name: &str) -> String {
+pub(crate) fn beside(other: &str, name: &str) -> String {
     match other.rsplit_once('.') {
         Some((schema, _)) => format!("{schema}.{name}"),
         None => name.to_owned(),
@@ -236,7 +238,7 @@ fn beside(other: &str, name: &str) -> String {
 }
 
 /// `public` is where a name without a schema goes.
-fn known(name: &ObjectName) -> String {
+pub(crate) fn known(name: &ObjectName) -> String {
     let name = key(name);
     name.strip_prefix("public.").unwrap_or(&name).to_owned()
 }
@@ -246,7 +248,7 @@ fn object(name: &str) -> ObjectName {
 }
 
 /// The key of a name, which can leave out the schema if only one has the name.
-fn find<T>(all: &BTreeMap<String, T>, name: &str) -> Option<String> {
+pub(crate) fn find<T>(all: &BTreeMap<String, T>, name: &str) -> Option<String> {
     if all.contains_key(name) {
         return Some(name.to_owned());
     }
@@ -476,7 +478,10 @@ impl Migrations {
         };
         tokens
             .split(|token| token.token == Token::SemiColon)
-            .for_each(|statement| self.read_statement(path, statement));
+            .for_each(|statement| {
+                self.uniques.read(self.database, statement);
+                self.read_statement(path, statement);
+            });
     }
 
     /// MySQL has no conditions outside of procedures, so many migrations make one, call it and drop
@@ -1951,6 +1956,7 @@ impl Migrations {
         });
         schema.left_out.extend(self.left_out);
         schema.triggered.extend(self.triggered);
+        schema.uniques.extend(self.uniques);
     }
 }
 

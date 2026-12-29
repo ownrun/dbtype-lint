@@ -25,6 +25,7 @@ use crate::database::{Collation, Database, mysql_pattern, table_collation};
 use crate::pattern::{Pattern, character};
 use crate::report::{Finding, Kind, Place, Unreadable};
 use crate::rule::{Rule, Set};
+use crate::unique::Uniques;
 
 /// An SQL type or a column.
 #[derive(Debug)]
@@ -140,6 +141,7 @@ pub struct Schema {
     pub is_followed: bool,
     /// The last names of tables with a trigger, which can fill any column.
     pub triggered: BTreeSet<String>,
+    pub uniques: Uniques,
     /// The columns that `ON DELETE SET NULL` empties.
     pub emptied: Vec<String>,
     /// Rules that no type can hold: over several columns, or about other kinds of values.
@@ -238,7 +240,10 @@ impl Schema {
         self.triggered.extend(triggered(&tokens));
         tokens
             .split(|token| token.token == Token::SemiColon)
-            .for_each(|statement| self.read_statement(&file, statement));
+            .for_each(|statement| {
+                self.uniques.read(self.database, statement);
+                self.read_statement(&file, statement);
+            });
     }
 
     fn refuse(&mut self, place: Place, what: &str, why: &str) {

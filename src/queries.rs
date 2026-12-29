@@ -1,5 +1,6 @@
 //! Values that SQL compares with a column, or writes to it, and that the column can never hold: in
-//! the queries of the code, in partial indexes and in rules over several columns.
+//! the queries of the code, in partial indexes and in rules over several columns. Also SQL that always
+//! fails.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
@@ -9,9 +10,9 @@ use std::sync::Arc;
 use proc_macro2::{TokenStream, TokenTree};
 use quote::ToTokens as _;
 use sqlparser::ast::{
-    Assignment, AssignmentTarget, BinaryOperator, Expr, Ident, InTarget, Insert, ObjectName,
-    OnConflictAction, OnInsert, Query, Select, SelectItem, SetExpr, Spanned as _, Statement,
-    TableFactor, TableObject, Value, Visit as _, Visitor,
+    Assignment, AssignmentTarget, BinaryOperator, ConflictTarget, Expr, Ident, InTarget, Insert,
+    ObjectName, OnConflictAction, OnInsert, Query, Select, SelectItem, SetExpr, Spanned as _,
+    Statement, TableFactor, TableObject, Value, Visit as _, Visitor,
 };
 use sqlparser::tokenizer::{Location, Span, Token};
 use tree_sitter::Node;
@@ -41,6 +42,8 @@ struct Scope {
     /// Other sources of columns: queries, functions and tables that are not in the files.
     has_others: bool,
     used: Vec<(Expr, Expr)>,
+    /// Columns that are compared with NULL, and where.
+    nulls: Vec<(Expr, Span)>,
     /// How many of `used` write the value. They come first.
     written: usize,
     /// Every column that the statement names. Those that it writes come first.
@@ -108,8 +111,12 @@ impl Visitor for Scope {
                 op: BinaryOperator::Eq | BinaryOperator::NotEq,
                 right,
             } => {
-                self.used.push(((**left).clone(), (**right).clone()));
-                self.used.push(((**right).clone(), (**left).clone()));
+                for (one, other) in [(left, right), (right, left)] {
+                    self.used.push(((**one).clone(), (**other).clone()));
+                    if let Some(span) = null(other) {
+                        self.nulls.push(((**one).clone(), span));
+                    }
+                }
             }
             Expr::In {
                 expr,
@@ -211,6 +218,14 @@ fn literal(expr: &Expr) -> Option<(&str, Span)> {
             Value::SingleQuotedString(text) => Some((text, value.span)),
             _ => None,
         },
+        _ => None,
+    }
+}
+
+fn null(expr: &Expr) -> Option<Span> {
+    match expr {
+        Expr::Cast { expr, .. } | Expr::Nested(expr) => null(expr),
+        Expr::Value(value) if value.value == Value::Null => Some(value.span),
         _ => None,
     }
 }
@@ -420,6 +435,76 @@ fn left_out(
     needed.collect()
 }
 
+/// `ON CONFLICT (email)` without a key or a unique index for exactly these columns.
+fn unmatched(
+    known: &Known<'_>,
+    insert: &Insert,
+    place: impl Fn(Span) -> Place,
+) -> Option<(String, Finding)> {
+    let (TableObject::TableName(name), Some(OnInsert::OnConflict(conflict))) =
+        (&insert.table, &insert.on)
+    else {
+        return None;
+    };
+    let Some(ConflictTarget::Columns { columns, predicate }) = &conflict.conflict_target else {
+        return None;
+    };
+    let table = known.table(&key(name))?;
+    let named: BTreeSet<_> = columns.iter().map(|one| one.value.to_lowercase()).collect();
+    let items = &known.schema.items;
+    let is_clear = named.iter().all(|one| {
+        items.contains_key(&format!("{table}.{one}"))
+            && !known.is_changed(one, &["unique", "primary"])
+    });
+    let uniques = &known.schema.uniques;
+    if !is_clear || uniques.has(table, &named, predicate.is_some()) {
+        return None;
+    }
+    let list = columns.iter().map(|one| one.value.as_str());
+    let list = list.collect::<Vec<_>>().join(", ");
+    let notes = uniques.has(table, &named, true).then(|| {
+        "a unique index has these columns and a condition, so `ON CONFLICT` needs its `WHERE` too"
+            .to_owned()
+    });
+    let finding = Finding {
+        kind: Kind::Differ,
+        title: format!("`ON CONFLICT ({list})` needs a unique index of {table} on these columns"),
+        places: vec![(place(columns.first()?.span), "this always fails".to_owned())],
+        notes: notes.into_iter().collect(),
+    };
+    Some((format!("{table}.{list}"), finding))
+}
+
+/// An `INSERT` with more columns than values, or the other way around.
+fn uneven(
+    known: &Known<'_>,
+    insert: &Insert,
+    place: impl Fn(Span) -> Place,
+) -> Option<(String, Finding)> {
+    let TableObject::TableName(name) = &insert.table else {
+        return None;
+    };
+    let table = known.table(&key(name))?;
+    let SetExpr::Values(rows) = &*insert.source.as_ref()?.body else {
+        return None;
+    };
+    // Some libraries write a whole list in place of `(?)`.
+    let is_list = |row: &[Expr]| matches!(row, [Expr::Value(one)] if matches!(one.value, Value::Placeholder(_)));
+    let count = insert.columns.len();
+    let mut rows = rows.rows.iter().map(|row| &row.content[..]);
+    let row = rows.find(|row| count > 0 && row.len() != count && !is_list(row))?;
+    let finding = Finding {
+        kind: Kind::Differ,
+        title: format!(
+            "an INSERT into {table} names {count} columns and has {} values",
+            row.len()
+        ),
+        places: vec![(place(name.span()), "this always fails".to_owned())],
+        notes: Vec::new(),
+    };
+    Some((table.clone(), finding))
+}
+
 /// What makes a column take NULL or gives it a default, in SQL and in jOOQ.
 const NULLABLE: &[&str] = &[
     "drop not null",
@@ -520,6 +605,22 @@ fn wrong(schema: &Schema, scope: &Scope, place: impl Fn(Span) -> Place) -> Vec<(
         };
         found.push((name, finding));
     }
+    let nulls = scope.nulls.iter();
+    let nulls = nulls.filter_map(|(column, at)| Some((column_of(schema, scope, column)?, *at)));
+    let (names, spans): (Vec<_>, Vec<_>) = nulls.unzip();
+    if let Some(first) = names.first() {
+        let hint = |at| (place(at), "write `IS NULL` or `IS NOT NULL`".to_owned());
+        let finding = Finding {
+            kind: Kind::Differ,
+            title: format!(
+                "this SQL compares {} with NULL, which is never true",
+                names.join(", ")
+            ),
+            places: spans.into_iter().map(hint).collect(),
+            notes: Vec::new(),
+        };
+        found.push((first.clone(), finding));
+    }
     found
 }
 
@@ -613,7 +714,13 @@ fn changed(schema: &Schema, files: &[(Arc<Path>, String)]) -> BTreeSet<String> {
         .filter(|(path, _)| schema.is_followed || !is_migration(path));
     let texts = files.map(|(_, text)| text.to_lowercase());
     // jOOQ and others write `alterTable("orders").addColumn(...)`.
-    let changes = ["alter table", "create table", "altertable(", "createtable("];
+    let changes = [
+        "alter table",
+        "create table",
+        "create unique index",
+        "altertable(",
+        "createtable(",
+    ];
     let texts = texts.filter(|text| changes.iter().any(|one| text.contains(one)));
     let found = texts.flat_map(|text| {
         let words = text.split(|c: char| !c.is_alphanumeric() && c != '_');
@@ -654,6 +761,7 @@ fn in_text(known: &Known<'_>, text: &Text, only_writes: bool) -> Vec<(String, Fi
             let mut scope = scope(&statement);
             if only_writes {
                 scope.used.truncate(scope.written);
+                scope.nulls.clear();
             }
             let mut found = wrong(schema, &scope, at);
             if !text.is_part && !is_for_another(schema.database, &text.start.path) {
@@ -664,6 +772,8 @@ fn in_text(known: &Known<'_>, text: &Text, only_writes: bool) -> Vec<(String, Fi
                 found.extend(gone(known, &scope, &text.sql, named, at));
                 if let Statement::Insert(insert) = &statement {
                     found.extend(left_out(known, insert, at));
+                    found.extend(unmatched(known, insert, at));
+                    found.extend(uneven(known, insert, at));
                 }
             }
             found

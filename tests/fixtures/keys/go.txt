@@ -1,0 +1,10 @@
+differ: this SQL compares users.deleted_at with NULL, which is never true
+differ: this SQL compares users.deleted_at with NULL, which is never true
+differ: an INSERT into tags names 3 columns and has 2 values
+differ: `ON CONFLICT (place)` needs a unique index of pages on these columns
+differ: `ON CONFLICT (label)` needs a unique index of tags on these columns
+differ: `ON CONFLICT (user_id)` needs a unique index of members on these columns
+differ: `ON CONFLICT (team)` needs a unique index of users on these columns
+differ: `ON CONFLICT (name)` needs a unique index of users on these columns
+differ: `ON CONFLICT (city)` needs a unique index of users on these columns
+differ: `ON CONFLICT (email)` needs a unique index of users on these columns
