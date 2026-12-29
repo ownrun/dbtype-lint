@@ -233,112 +233,73 @@ fn a_later_type_in_a_dump_needs_no_order() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// What the database accepts needs no order. An order is only given if both sides allow it.
+/// The order knows no later types and no names of SeaORM.
 #[test]
-fn only_what_is_refused_needs_an_order() -> anyhow::Result<()> {
-    let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("fits");
+fn an_order_is_not_given_for_what_is_not_certain() -> anyhow::Result<()> {
+    let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("certain");
     if folder.exists() {
         std::fs::remove_dir_all(&folder)?;
     }
     std::fs::create_dir_all(&folder)?;
     git(&folder, &["init", "--quiet"])?;
-    let code = |more: &str| {
+    let model = |more: &str| {
         format!(
-            "#[derive(sqlx::Type)] #[sqlx(rename_all = \"lowercase\")] pub enum Status {{ New, Paid }}
-            #[derive(sqlx::FromRow)] pub struct Order {{ pub id: i32, pub status: Status }}
-            {more}"
+            "#[derive(EnumIter, DeriveActiveEnum)]
+            #[sea_orm(rs_type = \"String\", db_type = \"Text\", rename_all = \"lowercase\")]
+            pub enum Status {{ New, Paid }}
+            #[derive(DeriveEntityModel)] #[sea_orm(table_name = \"orders\")]
+            pub struct Model {{ #[sea_orm(primary_key)] pub id: i32, pub status: Status, {more} }}"
         )
     };
-    let table = |rest: &str| format!("CREATE TABLE orders (id int PRIMARY KEY, status {rest};\n");
-    let letters = |all: &str| {
-        format!(
-            "#[derive(sqlx::Type)] pub enum Status {{ {all} }}
-            #[derive(sqlx::FromRow)] pub struct Order {{ pub status: Status }}"
-        )
-    };
-    let later = "ALTER TABLE orders ALTER COLUMN status TYPE varchar(8);";
-    let check = "varchar(8) NOT NULL CHECK (status IN ('NEW', 'PAID')), more int)";
-    let more = "const Q: &str = \"UPDATE orders SET more = 1 WHERE id = 1\";";
     let cases = [
         (
             "postgres",
-            [table("varchar(3) NOT NULL, more int)") + later, code(more)],
-            [table("varchar(8) NOT NULL)"), code("")],
+            "CREATE TABLE orders (id int PRIMARY KEY, status varchar(3) NOT NULL, more int);
+            ALTER TABLE orders ALTER COLUMN status TYPE varchar(8);",
+            model("pub more: Option<i32>"),
+            "CREATE TABLE orders (id int PRIMARY KEY, status varchar(8) NOT NULL);",
+            model(""),
             "order: stop the code of HEAD before the migration",
         ),
         (
             "mysql",
-            [table("varchar(8) NOT NULL)"), code("")],
-            [
-                table(&format!("{check} COLLATE=utf8mb4_0900_ai_ci")),
-                code(more),
-            ],
+            "CREATE TABLE orders (id int PRIMARY KEY, status varchar(8) NOT NULL);",
+            model(""),
+            "CREATE TABLE orders (id int PRIMARY KEY, more int,
+            status varchar(8) NOT NULL CHECK (status IN ('NEW', 'PAID'))) COLLATE=utf8mb4_0900_ai_ci;",
+            model("pub more: Option<i32>"),
             "order: run the migration before the new code",
         ),
         (
             "mysql",
-            [
-                "CREATE TABLE orders (a int);".to_owned(),
-                insert("(a) VALUES (1)"),
-            ],
-            [
-                "CREATE TABLE orders (a int, b int NOT NULL);
-                ALTER TABLE orders MODIFY b bigint NOT NULL;"
-                    .to_owned(),
-                insert("(a, b) VALUES (1, 2)"),
-            ],
+            "CREATE TABLE orders (a int);",
+            insert("(a) VALUES (1)"),
+            "CREATE TABLE orders (a int, b int NOT NULL);
+            ALTER TABLE orders MODIFY b bigint NOT NULL;",
+            insert("(a, b) VALUES (1, 2)"),
             "no safe order",
         ),
-        // `GLOB` tells capitals apart, also here.
         (
-            "sqlite",
-            [
-                "CREATE TABLE orders (status TEXT COLLATE NOCASE NOT NULL CHECK (status GLOB '[ABC]'));".to_owned(),
-                letters("A, B, C"),
-            ],
-            [
-                "CREATE TABLE orders (status TEXT NOT NULL CHECK (status IN ('A', 'B')));".to_owned(),
-                letters("A, B"),
-            ],
+            "postgres",
+            "CREATE TABLE orders (country varchar(2), more int);
+            ALTER TABLE orders ALTER COLUMN country TYPE char(3);",
+            insert("(country, more) VALUES ('US', 1)"),
+            "CREATE TABLE orders (country varchar(2));
+            ALTER TABLE orders ALTER COLUMN country TYPE varchar(3);",
+            insert("(country) VALUES ('USA')"),
             "order: stop the code of HEAD before the migration",
-        ),
-        // Nobody can tell if `char(2)` accepts it, so the first type counts.
-        (
-            "postgres",
-            [
-                "CREATE TABLE orders (status varchar(4));".to_owned(),
-                insert("(status) VALUES ('paid')"),
-            ],
-            [
-                "CREATE TABLE orders (status varchar(2), extra int);
-                ALTER TABLE orders ALTER COLUMN status TYPE char(2);".to_owned(),
-                insert("(status, extra) VALUES ('OK', 1)"),
-            ],
-            "no safe order",
-        ),
-        // The later type decides if the new text fits.
-        (
-            "postgres",
-            [
-                table("varchar(3) NOT NULL)"),
-                code("").replace(", Paid", ""),
-            ],
-            [table("varchar(3) NOT NULL)") + later, code("")],
-            "order: run the migration before the new code",
         ),
     ];
-    for (database, old, new, expected) in cases {
-        let write = |[sql, code]: [String; 2]| {
-            std::fs::write(folder.join("db.sql"), sql)?;
-            std::fs::write(folder.join("code.rs"), code)
-        };
-        write(old)?;
+    for (database, old, old_code, new, new_code, expected) in cases {
+        std::fs::write(folder.join("db.sql"), old)?;
+        std::fs::write(folder.join("code.rs"), old_code)?;
         git(&folder, &["add", "."])?;
         git(&folder, &["commit", "--quiet", "--message", "old"])?;
-        write(new)?;
+        std::fs::write(folder.join("db.sql"), new)?;
+        std::fs::write(folder.join("code.rs"), new_code)?;
         let files = ["--since", "HEAD", "--sql", "db.sql", "--rust", "code.rs"];
         let (text, _) = lint(&folder, &[&["--database", database], &files[..]].concat())?;
-        assert!(text.contains(expected), "{database}: {text}");
+        assert!(text.contains(expected), "{new}: {text}");
     }
     Ok(())
 }

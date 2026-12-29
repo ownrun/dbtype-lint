@@ -82,8 +82,9 @@ impl Crate {
                 let (as_str, display) = (texts("as_str"), texts("Display::fmt"));
                 let key = (ty.name.clone(), "as_str".to_owned());
                 let has_as_str = self.functions.contains_key(&key);
+                let ignores = self.ignores_sea_orm;
                 let (as_str, display) = (as_str.as_ref(), display.as_ref());
-                let rule = enum_rule(&ty.path, item, as_str, display, has_as_str)?;
+                let rule = enum_rule(&ty.path, item, as_str, display, (has_as_str, ignores))?;
                 return Ok(Reading::exact(Values::Text(rule)));
             }
         };

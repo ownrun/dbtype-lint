@@ -17,7 +17,7 @@ use crate::values::bytes::Bytes;
 use crate::values::rule::Rule;
 
 /// An SQL type or a column.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct Item {
     pub place: Place,
     /// How the rules call the value: `value` in a type, or the name of the column.
@@ -36,9 +36,8 @@ pub struct Item {
     pub default: Option<(Expr, Place)>,
     /// A migration that could not be followed can have changed it.
     pub doubt: Option<Unreadable>,
-    /// A later statement gives it another type, so only its values are not certain. With that type,
-    /// and whether it is a list.
-    pub retyped: Option<(Unreadable, ValueType, bool)>,
+    /// A later statement gives it another type, so only its values are not certain.
+    pub retyped: Option<Unreadable>,
     /// Whether the column can be NULL, if that is known.
     pub takes_null: Option<bool>,
     /// The database can give a new row a value, such as the next number.
@@ -120,7 +119,7 @@ impl Item {
     }
 }
 
-#[derive(Debug, PartialEq, Clone)]
+#[derive(Debug, PartialEq)]
 pub enum ValueType {
     /// A built-in type, or an enum with its values.
     Known(Values),

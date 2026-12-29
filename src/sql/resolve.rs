@@ -129,8 +129,7 @@ impl Schema {
             what: what.to_owned(),
             place: item.place.clone(),
         };
-        let retyped = item.retyped.as_ref().map(|(why, ..)| why);
-        if let Some(doubt) = item.doubt.as_ref().or(retyped) {
+        if let Some(doubt) = item.doubt.as_ref().or(item.retyped.as_ref()) {
             return Err(doubt.clone());
         }
         if let ValueType::OddText(why) = &item.data_type {

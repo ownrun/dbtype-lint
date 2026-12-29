@@ -257,7 +257,7 @@ pub(super) fn enum_rule(
     item: &ItemEnum,
     texts: Option<&BTreeMap<String, String>>,
     display: Option<&BTreeMap<String, String>>,
-    has_as_str: bool,
+    (has_as_str, ignores_sea_orm): (bool, bool),
 ) -> Result<Rule, Unreadable> {
     let refuse = |(span, what): (Span, String)| Unreadable {
         what,
@@ -289,7 +289,7 @@ pub(super) fn enum_rule(
     let mut sources = named(true)?;
     // The code can also write to another database, without SeaORM. So what it says itself counts.
     let own = texts.and_then(|texts| written("as_str", texts).ok());
-    let is_alone = sources.len() == 1 && !derives_type(item);
+    let is_alone = sources.len() == 1 && !derives_type(item) && !ignores_sea_orm;
     sources.retain(|(library, words)| {
         let is_same = own.as_ref().is_some_and(|(_, own)| own == words);
         *library != "sea_orm" || (is_alone && (is_same || !has_as_str))

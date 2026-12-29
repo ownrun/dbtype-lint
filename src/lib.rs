@@ -73,7 +73,7 @@ pub fn check(
 ) -> anyhow::Result<Report> {
     let mut sources = BTreeMap::new();
     let paths = (sql, migrations, code);
-    let new = read(database, paths, language, &mut |path, extensions, skips| {
+    let mut new = read(database, paths, language, &mut |path, extensions, skips| {
         files(path, extensions, skips)?
             .into_iter()
             .map(|path| {
@@ -104,6 +104,7 @@ pub fn check(
         source,
         code,
     } = &new;
+    let left_out = left_out(schema);
     let mut findings = [&schema.findings[..], &source.findings[..]].concat();
     let mut unnamed = unnamed(schema);
     let mut lines = Vec::new();
@@ -146,7 +147,9 @@ pub fn check(
     findings.extend(refused_defaults(schema));
     let mut order = Vec::new();
     if let Some(since) = since {
-        let old = old_version(database, paths, language, since)?;
+        let mut old = old_version(database, paths, language, since)?;
+        old.for_order();
+        new.for_order();
         let (lines, finding) = order::order(&old, &new, &links, since);
         order = lines;
         findings.extend(finding);
@@ -157,7 +160,7 @@ pub fn check(
         partly: pairs.partly,
         findings,
         known,
-        left_out: left_out(schema),
+        left_out,
         coverage,
         order,
         sources,
