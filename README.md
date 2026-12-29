@@ -164,7 +164,9 @@ differ: users.status and Status accept different values
   `diesel(column_name)`. `Option` does not count.
 - **Structs in the struct** count too, with `sqlx(flatten)` or `diesel(embed)`: a column without a field in `User`
   can be in the struct that it embeds. Go and TypeScript work in the same way, with embedded structs and `extends`.
-  The table must have all columns of the inner struct, as a query with a `JOIN` often fills others.
+  The table must have all columns of the inner struct, as a query with a `JOIN` often fills others. That does not
+  matter for the base of a TypeORM entity. In Go it does not matter if GORM or Bun writes the fields, only one struct
+  is for the table, and at least half of the columns are there.
 
 The column is `not checked`, with the reason, if it is unclear what to compare:
 
@@ -259,7 +261,8 @@ These checks need no rule in the database and no type with a name. They are abou
   not count, and neither does one that the code reads with `COALESCE` or `IFNULL`, or that the database
   computes.
 - **A missing column** is only reported if the code names the table, as Diesel, SeaORM, GORM, Bun, Drizzle,
-  Prisma, TypeORM, JPA and Exposed do, and if every migration of the table could be followed.
+  Prisma, TypeORM, JPA and Exposed do, and if every migration of the table could be followed. With GORM, Bun
+  and TypeORM, fields of embedded structs and base classes count too.
 - **Values in SQL** are looked for in the texts of the code, in partial indexes, and in rules over several
   columns. `"SELECT id " + "FROM orders"` is read as one text, and `?`, `{}`, `%s` and `${id}` as a value
   where nothing else can stand, as in `WHERE id = ${id}`. A query with other parts, such as `FROM ${table}`,

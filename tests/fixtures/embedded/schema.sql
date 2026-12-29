@@ -49,3 +49,20 @@ CREATE TABLE order_items (
   quantity bigint NOT NULL,
   state text NOT NULL CHECK (state IN ('reserved', 'shipped'))
 );
+-- The structs name this table, and embed one with a column that it does not have.
+CREATE TABLE tickets (
+  id bigint PRIMARY KEY,
+  status text NOT NULL CHECK (status IN ('new', 'paid')),
+  -- An own field without a column hides the one of the embedded struct.
+  dropped text NOT NULL CHECK (dropped IN ('a', 'b')),
+  -- An embedded type with the name of a column is that column.
+  size text NOT NULL CHECK (size IN ('big', 'small')),
+  author_id bigint NOT NULL
+);
+-- `VisitItem` for the result of a query is the only struct that names this table.
+CREATE TABLE visits (
+  id bigint PRIMARY KEY,
+  state text NOT NULL CHECK (state IN ('a', 'b')),
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL
+);

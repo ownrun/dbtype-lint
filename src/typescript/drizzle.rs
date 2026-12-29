@@ -43,6 +43,7 @@ pub(super) fn drizzle_table(file: File<'_>, name: Node<'_>, value: Node<'_>) -> 
         columns: columns.collect(),
         checks: BTreeMap::new(),
         bases: Vec::new(),
+        covers: Vec::new(),
     })
 }
 
@@ -100,6 +101,7 @@ fn drizzle_native(file: File<'_>, table: Node<'_>, node: Node<'_>) -> Native {
         .iter()
         .any(|part| text.contains(part));
     Native {
+        is_written: false,
         takes_null: is_known.then_some(!is_filled),
         basic,
         is_column: is_known,

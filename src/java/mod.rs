@@ -100,11 +100,12 @@ impl Java {
                 }
             }
             // The columns are complete, also with those of base classes.
-            let embeds = Vec::new();
+            let (embeds, covers) = (Vec::new(), Vec::new());
             let definition = Definition::Row {
                 table,
                 columns,
                 embeds,
+                covers,
             };
             let ty = RustType::new(class.name.clone(), class.place.clone(), definition);
             found.push(ty);

@@ -71,6 +71,8 @@ struct Row {
     checks: BTreeMap<usize, Vec<Check>>,
     /// What comes after `extends`.
     bases: Vec<Embed>,
+    /// The names of getters, setters and fields in the constructor.
+    covers: Vec<String>,
 }
 
 /// `z.enum([...]).options` and `pgEnum('state', [...]).enumValues`

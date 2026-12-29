@@ -33,6 +33,8 @@ pub enum Definition {
         table: Option<String>,
         columns: Vec<Column>,
         embeds: Vec<Embed>,
+        /// Fields that are no columns, but hide one of the same name in the structs that it embeds.
+        covers: Vec<String>,
     },
 }
 

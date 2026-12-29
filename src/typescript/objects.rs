@@ -107,13 +107,14 @@ impl<'a> TypeScript<'a> {
         }
         let table = self.tables.get(name).cloned();
         let place = file.place(part(node, "name")?);
-        let embeds = Vec::new();
+        let (embeds, covers) = (Vec::new(), Vec::new());
         Some((
             place,
             Definition::Row {
                 table,
                 columns,
                 embeds,
+                covers,
             },
         ))
     }

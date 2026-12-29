@@ -16,7 +16,7 @@ use crate::go::body::{Body, Returns};
 use crate::go::constants::Constant;
 use crate::go::fields::{Imports, Struct, fields, imports};
 use crate::report::{Finding, Place, Unreadable};
-use crate::rust::{Definition, Holds, Reading, RustType};
+use crate::rust::{Column, Definition, Holds, Reading, RustType};
 use crate::values::amount::Amounts;
 use crate::values::bytes::Bytes;
 use crate::values::checks;
@@ -294,12 +294,23 @@ impl<'a> Package<'a> {
                 let text = method?.strip_prefix("{return\"")?.strip_suffix("\"}")?;
                 Some(text.to_owned())
             });
+            // A struct has several columns, such as `status.code`.
+            let is_column = |one: &&Column| match &one.holds {
+                _ if !row.unnamed.contains(&one.field) => true,
+                Holds::Named {
+                    name,
+                    package: None,
+                } => self.types.iter().any(|(own, ..)| own == name),
+                _ => false,
+            };
+            let columns = row.columns.iter().filter(is_column);
             let definition = match self.wrapper(row) {
                 Some(definition) if table.is_none() => definition,
                 _ => Definition::Row {
                     table,
-                    columns: row.columns.clone(),
+                    columns: columns.cloned().collect(),
                     embeds: row.embeds.clone(),
+                    covers: row.covers.clone(),
                 },
             };
             found.push(RustType::new(
