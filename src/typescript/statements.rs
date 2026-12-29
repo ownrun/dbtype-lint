@@ -6,7 +6,7 @@ use std::sync::Arc;
 use tree_sitter::Node;
 
 use crate::code::{File, Language, Literal, Source, children};
-use crate::rust::{Column, Holds};
+use crate::rust::{Column, Embed, Holds};
 use crate::stored::Native;
 use crate::typescript::body::Returns;
 use crate::typescript::drizzle::drizzle_table;
@@ -50,6 +50,7 @@ impl<'a> TypeScript<'a> {
                     let (name, body) = (part(node, "name"), part(node, "body"));
                     if let Some((name, body)) = name.zip(body) {
                         self.read_row(file, (name, body), None, false);
+                        self.add_bases(file, node);
                     }
                 }
                 "class_declaration" | "abstract_class_declaration" => {
@@ -61,6 +62,7 @@ impl<'a> TypeScript<'a> {
                     if let Some((name, body)) = name.zip(body) {
                         self.read_methods(file, node, (name, body));
                         self.read_row(file, (name, body), table, is_entity);
+                        self.add_bases(file, node);
                     }
                 }
                 "function_declaration" => {
@@ -188,7 +190,56 @@ impl<'a> TypeScript<'a> {
             table,
             columns,
             checks,
+            bases: Vec::new(),
         });
+    }
+
+    /// `interface A extends B, C` and `class A extends B`. Not `Omit<B, 'id'>`, which has other fields.
+    fn add_bases(&mut self, file: File<'_>, node: Node<'_>) {
+        // shortcut: these can narrow a field of the base. Read their types if projects need that.
+        let has_other_fields = |member: Node<'_>| {
+            let text = file.text(member);
+            let name = part(member, "name").map(|name| file.text(name));
+            let words: Vec<_> = text.split_whitespace().collect();
+            let is_accessor = words
+                .iter()
+                .take(4)
+                .any(|word| ["get", "set"].contains(word));
+            let inputs = part(member, "parameters").map(children).unwrap_or_default();
+            let has_modifier = |input: &Node<'_>| {
+                let marks = ["public ", "private ", "protected ", "readonly "];
+                marks.iter().any(|mark| file.text(*input).starts_with(mark))
+            };
+            member.kind() == "method_definition"
+                && (is_accessor || name == Some("constructor") && inputs.iter().any(has_modifier))
+        };
+        let members = part(node, "body").map(children).unwrap_or_default();
+        if members.into_iter().any(has_other_fields) {
+            return;
+        }
+        let parts = children(node).into_iter().flat_map(|one| match one.kind() {
+            "class_heritage" => children(one),
+            _ => vec![one],
+        });
+        let clauses = parts.filter(|one| {
+            let has_arguments = part(*one, "type_arguments").is_some();
+            ["extends_type_clause", "extends_clause"].contains(&one.kind()) && !has_arguments
+        });
+        let names = clauses.flat_map(children);
+        let names = names.filter(|one| ["type_identifier", "identifier"].contains(&one.kind()));
+        let bases = names.map(|one| {
+            let (name, package) = imported(file, node, file.text(one));
+            Embed {
+                name,
+                package,
+                prefix: String::new(),
+                is_optional: false,
+            }
+        });
+        let bases: Vec<_> = bases.collect();
+        if let Some(row) = self.rows.last_mut() {
+            row.bases = bases;
+        }
     }
 
     /// `whole` is what the parser can read again.
@@ -261,6 +312,31 @@ impl<'a> TypeScript<'a> {
         let found = self.constants.entry(own).or_default();
         found.push((Arc::clone(file.path), constant));
     }
+}
+
+/// The name of a type in the file that has it, and the import, if that is another file.
+fn imported(file: File<'_>, mut node: Node<'_>, name: &str) -> (String, Option<String>) {
+    while let Some(parent) = node.parent() {
+        node = parent;
+    }
+    let imports = children(node).into_iter();
+    for import in imports.filter(|one| one.kind() == "import_statement") {
+        let from = || part(import, "source").and_then(|source| string(file, source));
+        let clauses = children(import).into_iter().flat_map(children);
+        for one in clauses.flat_map(|one| match one.kind() {
+            "named_imports" => children(one),
+            _ => vec![one],
+        }) {
+            // `{ Audit as Base }`
+            let own = part(one, "name").unwrap_or(one);
+            if file.text(part(one, "alias").unwrap_or(own)) == name {
+                // Without braces, the name can be another one than in its file.
+                let from = from().filter(|_| one.kind() == "import_specifier");
+                return (file.text(own).to_owned(), Some(from.unwrap_or_default()));
+            }
+        }
+    }
+    (name.to_owned(), None)
 }
 
 const FIELDS: &[&str] = &[

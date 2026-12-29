@@ -1,9 +1,11 @@
 //! Read attributes, such as `sqlx(rename = "...")` and `diesel(table_name = ...)`.
 
+use quote::ToTokens;
 use syn::punctuated::Punctuated;
-use syn::{Attribute, Expr, ItemStruct, Lit, Meta, Token};
+use syn::{Attribute, Expr, ItemStruct, Lit, Meta, Token, Type};
 
-use super::syntax::last_segment;
+use super::model::Embed;
+use super::syntax::{flat, last_segment, without_option};
 
 /// The traits of structs that a query fills, from sqlx, Diesel and SeaORM.
 pub(super) const READ: &[&str] = &[
@@ -48,6 +50,43 @@ pub(super) fn is_converted(attributes: &[Attribute]) -> bool {
         all.flat_map(|meta| options(&meta)).collect::<Vec<_>>()
     });
     options.any(|one| !known.iter().any(|name| one.path().is_ident(name)))
+}
+
+/// Whether a struct derives one of these traits.
+pub(super) fn derives(item: &ItemStruct, names: &[&str]) -> bool {
+    let derives = metas(&item.attrs).into_iter();
+    let mut derives = derives
+        .filter(|meta| meta.path().is_ident("derive"))
+        .flat_map(|meta| flat(meta.to_token_stream()));
+    derives.any(|one| names.contains(&one.as_str()))
+}
+
+/// `#[sqlx(flatten)] audit: Audit` and `#[diesel(embed)]`. Not if another type reads the columns.
+pub(super) fn embedded(field: &syn::Field) -> Option<Embed> {
+    let has = |library, option| !found(&field.attrs, (library, option)).is_empty();
+    let is_embedded = has("sqlx", "flatten") || has("diesel", "embed");
+    let others = [
+        ("sqlx", "skip"),
+        ("sqlx", "try_from"),
+        ("diesel", "deserialize_as"),
+        ("diesel", "serialize_as"),
+    ];
+    let is_other = others.iter().any(|(library, option)| has(library, option));
+    if !is_embedded || is_other || is_computed(&field.attrs) {
+        return None;
+    }
+    let inner = without_option(&field.ty);
+    let Type::Path(path) = inner else {
+        return None;
+    };
+    let last = path.path.segments.last()?;
+    let first = path.path.segments.first()?.ident.to_string();
+    last.arguments.is_none().then(|| Embed {
+        name: last.ident.to_string(),
+        package: (path.path.segments.len() > 1).then_some(first),
+        prefix: String::new(),
+        is_optional: !std::ptr::eq(inner, &field.ty),
+    })
 }
 
 /// The column of a field, and whether Diesel stores another type. Nothing if it has no column.

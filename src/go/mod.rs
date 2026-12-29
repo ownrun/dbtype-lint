@@ -46,10 +46,51 @@ pub struct Package<'a> {
     rows: Vec<Struct>,
 }
 
+/// The module that a `go.mod` names, to find the folder of an import.
+#[derive(Debug)]
+struct Module {
+    name: String,
+    folder: PathBuf,
+}
+
+impl Module {
+    fn of(folder: &Path) -> Option<Self> {
+        let folder = folder.canonicalize().ok()?;
+        let mut above = folder.ancestors();
+        let (folder, text) = above.find_map(|folder| {
+            let text = std::fs::read_to_string(folder.join("go.mod")).ok()?;
+            Some((folder.to_owned(), text))
+        })?;
+        let name = text.lines().find_map(|line| line.strip_prefix("module "))?;
+        let name = name.split("//").next()?.trim().trim_matches('"').to_owned();
+        Some(Self { name, folder })
+    }
+
+    /// The folder of an import, if it is in this module.
+    fn folder(&self, import: &str) -> Option<String> {
+        let rest = import.strip_prefix(&self.name)?;
+        let rest = match rest.strip_prefix('/') {
+            Some(rest) => rest,
+            None if rest.is_empty() => rest,
+            None => return None,
+        };
+        Some(
+            self.folder
+                .join(rest)
+                .components()
+                .as_path()
+                .to_str()?
+                .to_owned(),
+        )
+    }
+}
+
 /// A folder is a package.
 #[derive(Debug, Default)]
 pub struct Go<'a> {
     packages: BTreeMap<PathBuf, Package<'a>>,
+    /// By folder.
+    modules: BTreeMap<PathBuf, Option<Module>>,
     pub findings: Vec<Finding>,
 }
 
@@ -99,7 +140,10 @@ impl<'a> Go<'a> {
         };
         let imports = imports(file, tree.root_node());
         let folder = path.parent().unwrap_or(path).to_owned();
+        let module = self.modules.entry(folder.clone());
+        let module = module.or_insert_with(|| Module::of(&folder)).as_ref();
         let package = self.packages.entry(folder).or_default();
+        let known = package.rows.len();
         for node in children(tree.root_node()) {
             if node.has_error() {
                 let is_about_types = match node.kind() {
@@ -124,6 +168,14 @@ impl<'a> Go<'a> {
                 "method_declaration" | "function_declaration" => package.read_function(file, node),
                 _ => {}
             }
+        }
+        let rows = package.rows.iter_mut().skip(known);
+        for import in rows.flat_map(|row| &mut row.embeds) {
+            let import = &mut import.package;
+            *import = import.take().map(|import| {
+                let folder = module.and_then(|module| module.folder(&import));
+                folder.unwrap_or_default()
+            });
         }
     }
 
@@ -247,6 +299,7 @@ impl<'a> Package<'a> {
                 _ => Definition::Row {
                     table,
                     columns: row.columns.clone(),
+                    embeds: row.embeds.clone(),
                 },
             };
             found.push(RustType::new(

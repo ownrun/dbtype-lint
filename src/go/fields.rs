@@ -5,7 +5,7 @@ use tree_sitter::Node;
 use crate::code::{File, children, unescaped};
 use crate::go::{basic, body};
 use crate::report::{Place, Unreadable};
-use crate::rust::{Column, Holds, Reading};
+use crate::rust::{Column, Embed, Holds, Reading};
 use crate::stored::{Basic, Native};
 
 #[derive(Debug, Clone)]
@@ -14,6 +14,7 @@ pub(super) struct Struct {
     pub(super) place: Place,
     pub(super) table: Option<String>,
     pub(super) columns: Vec<Column>,
+    pub(super) embeds: Vec<Embed>,
     /// The fields with a rule in a tag, as types of their own.
     pub(super) ruled: Vec<(Column, Result<Reading, Unreadable>)>,
 }
@@ -68,6 +69,16 @@ fn folder_of<'b>(imports: &'b Imports, package: &'b str) -> &'b str {
         .unwrap_or(package)
 }
 
+/// The path of a package. Nothing if its name is not the last part of a path.
+fn import_of<'b>(imports: &'b Imports, package: &str) -> &'b str {
+    let is_meant = |(name, path): &&(Option<String>, String)| match name {
+        Some(name) => name == package,
+        None => path.rsplit('/').next() == Some(package),
+    };
+    let path = imports.iter().find(is_meant);
+    path.map_or("", |(_, path)| path)
+}
+
 /// The table that a tag names, and the columns.
 pub(super) fn fields(
     file: File<'_>,
@@ -76,7 +87,7 @@ pub(super) fn fields(
     node: Node<'_>,
 ) -> Struct {
     let mut table = None;
-    let (mut columns, mut ruled) = (Vec::new(), Vec::new());
+    let (mut columns, mut embeds, mut ruled) = (Vec::new(), Vec::new(), Vec::new());
     let lists = children(node).into_iter();
     let all = lists.flat_map(children);
     for field in all.filter(|node| node.kind() == "field_declaration") {
@@ -98,6 +109,10 @@ pub(super) fn fields(
         };
         let explicit = column_name(tag);
         if explicit == Some("-") {
+            continue;
+        }
+        if let Some(embed) = embedded(file, imports, (field, ty), (tag, explicit)) {
+            embeds.push(embed);
             continue;
         }
         for name in field.children_by_field_name("name", &mut field.walk()) {
@@ -135,8 +150,48 @@ pub(super) fn fields(
         place,
         table,
         columns,
+        embeds,
         ruled,
     }
+}
+
+/// `Audit` or `*models.Audit` without a name, and a field that GORM or Bun spreads out.
+fn embedded(
+    file: File<'_>,
+    imports: &Imports,
+    (field, ty): (Node<'_>, Node<'_>),
+    (tag, explicit): (&str, Option<&str>),
+) -> Option<Embed> {
+    let gorm = option(tag, "gorm").unwrap_or_default();
+    let gorm = |wanted: &str| {
+        let mut parts = gorm
+            .split(';')
+            .map(|part| part.split_once(':').unwrap_or((part, "")));
+        let part = parts.find(|(key, _)| key.trim().eq_ignore_ascii_case(wanted));
+        part.map(|(_, value)| value)
+    };
+    let bun = option(tag, "bun").and_then(|tag| tag.strip_prefix("embed:"));
+    let is_named = field.child_by_field_name("name").is_some();
+    // sqlx reads `Audit `db:"audit"`` from columns such as `audit.name`.
+    let is_embedded = !is_named && explicit.is_none();
+    if !is_embedded && gorm("embedded").is_none() && bun.is_none() {
+        return None;
+    }
+    let is_pointer = ty.kind() == "pointer_type" || file.text(field).starts_with('*');
+    let text = file.text(ty).trim_start_matches('*');
+    let (package, name) = match text.split_once('.') {
+        Some((package, name)) => (Some(import_of(imports, package).to_owned()), name),
+        None => (None, text),
+    };
+    Some(Embed {
+        name: name.to_owned(),
+        package,
+        prefix: bun
+            .or_else(|| gorm("embeddedPrefix"))
+            .unwrap_or_default()
+            .to_owned(),
+        is_optional: is_pointer,
+    })
 }
 
 /// GORM, Bun and go-pg read NULL as an empty value. Those with the tag `db` fail.
@@ -162,7 +217,7 @@ fn native(tag: &str, ty: &str, column: &Column) -> Native {
 /// `db` is for sqlx, scany and pgx.
 fn column_name(tag: &str) -> Option<&str> {
     let gorm = option(tag, "gorm").and_then(|tag| {
-        if tag == "-" {
+        if ["-", "-:all"].contains(&tag) {
             return Some("-");
         }
         let mut parts = tag.split(';');

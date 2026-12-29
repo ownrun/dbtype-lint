@@ -21,7 +21,7 @@ use tree_sitter::Node;
 
 use crate::code::{File, Literal, Source};
 use crate::report::{Finding, Place};
-use crate::rust::Column;
+use crate::rust::{Column, Embed};
 use crate::typescript::body::Returns;
 use crate::typescript::class_validator::Check;
 
@@ -69,6 +69,8 @@ struct Row {
     columns: Vec<(Column, Shape)>,
     /// By the position of the column.
     checks: BTreeMap<usize, Vec<Check>>,
+    /// What comes after `extends`.
+    bases: Vec<Embed>,
 }
 
 /// `z.enum([...]).options` and `pgEnum('state', [...]).enumValues`

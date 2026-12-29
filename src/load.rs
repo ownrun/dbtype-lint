@@ -130,8 +130,10 @@ pub(super) fn read(
             Err(_) => schema.dropped.tables.clear(),
         }
     }
+    let mut source = read_code(language, &all);
+    source.tables = rust::Tables::new(&schema.tables, schema.items.keys());
     Ok(order::Version {
-        source: read_code(language, &all),
+        source,
         schema,
         code: all,
     })

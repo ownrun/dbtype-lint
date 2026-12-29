@@ -192,7 +192,7 @@ impl Pairs {
         let (table, column) = name.rsplit_once('.')?;
         let fields = source.fields(table, column);
         let Some(first) = fields.first() else {
-            // Structs that hold others, or have another name, are not followed.
+            // Structs with another name are not followed.
             let why = match source.rows_of(table).next() {
                 Some(row) => format!("the linter found no field for it in {}", row.name),
                 None => format!("the linter found no {} type for its table", self.code),

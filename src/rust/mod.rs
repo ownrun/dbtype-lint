@@ -3,6 +3,7 @@
 
 mod accepted;
 mod attributes;
+mod embedded;
 mod enums;
 mod fields;
 mod model;
@@ -10,5 +11,6 @@ mod reader;
 mod source;
 mod syntax;
 
-pub use model::{Column, Definition, Field, Held, Holds, Reading, RustType};
+pub use embedded::Tables;
+pub use model::{Column, Definition, Embed, Field, Held, Holds, Reading, RustType};
 pub use source::Crate;

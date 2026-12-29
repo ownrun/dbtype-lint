@@ -1,12 +1,15 @@
 //! The fields of structs that hold the columns of a table.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use quote::ToTokens;
 use syn::{ItemEnum, ItemStruct, Type};
 
 use super::accepted::integer;
-use super::attributes::{NAMED, READ, column_name, found, is_computed, is_converted, metas};
+use super::attributes::{
+    NAMED, READ, column_name, derives, found, is_computed, is_converted, metas,
+};
 use super::model::{Column, Definition, Field, Held, Holds, RustType, is_same_or_plural};
 use super::source::Crate;
 use super::syntax::{flat, place, without_option};
@@ -17,12 +20,13 @@ use crate::typescript::prisma::{PRISMA, is_prisma};
 
 impl RustType {
     /// The fields that hold the column of its table. Several only if the code is wrong.
-    fn fields<'a>(&'a self, source: &'a Crate, column: &str) -> Vec<Field<'a>> {
+    pub(super) fn fields<'a>(&'a self, source: &'a Crate, column: &str) -> Vec<Field<'a>> {
         let item = match &self.definition {
             Definition::Struct(item) => item,
             Definition::Row {
                 table: own,
                 columns,
+                ..
             } => {
                 let is_meant = |one: &&Column| match one.is_explicit {
                     true => one.name.to_lowercase() == column,
@@ -58,13 +62,7 @@ impl RustType {
         is_certain: bool,
     ) -> Vec<Field<'a>> {
         // Others can be only written, or filled by hand.
-        let derives = metas(&item.attrs).into_iter();
-        let derives: Vec<_> = derives
-            .filter(|meta| meta.path().is_ident("derive"))
-            .flat_map(|meta| flat(meta.to_token_stream()))
-            .collect();
-        let has = |names: &[&str]| derives.iter().any(|one| names.contains(&one.as_str()));
-        let (is_read, is_named) = (has(READ), has(NAMED));
+        let (is_read, is_named) = (derives(item, READ), derives(item, NAMED));
         let checked = |field: &str| {
             let name = format!("{}.{field}", self.name);
             let mut all = source.types.iter();
@@ -125,7 +123,22 @@ impl Crate {
     /// The fields that hold a column of a table. If Diesel names the table of some, only those.
     pub fn fields(&self, table: &str, column: &str) -> Vec<Field<'_>> {
         let types = self.rows_of(table);
-        let all: Vec<_> = types.flat_map(|ty| ty.fields(self, column)).collect();
+        let mut all: Vec<_> = types.flat_map(|ty| ty.fields(self, column)).collect();
+        if all.is_empty() {
+            let types = self.rows_of(table);
+            all.extend(types.filter_map(|ty| self.embedded(ty, table, column)));
+            // Two structs of one table can embed the same one.
+            let mut places = BTreeSet::new();
+            all.retain(|field| places.insert((field.place.clone(), field.name.clone())));
+            // If they do not agree, the name of the column can still lead to a type.
+            let differs = |two: &[Field<'_>]| match (two[0].held, two[1].held) {
+                (Held::Type(one), Held::Type(other)) => !std::ptr::eq(one, other),
+                (one, other) => std::mem::discriminant(&one) != std::mem::discriminant(&other),
+            };
+            if all.windows(2).any(differs) {
+                all.clear();
+            }
+        }
         let has_certain = all.iter().any(|field| field.is_certain);
         all.into_iter()
             .filter(|field| field.is_certain || !has_certain)
@@ -138,6 +151,7 @@ impl Crate {
             Definition::Row {
                 table: Some(table),
                 columns,
+                ..
             } => {
                 let columns = columns.iter().filter(|one| one.native.is_column);
                 let fields = columns.map(|one| Field {
@@ -197,6 +211,29 @@ impl Crate {
         }
     }
 
+    /// The type that a file means with this name. Nothing if several could be meant.
+    fn find(&self, name: &str, package: Option<&str>, path: &Path) -> Option<&RustType> {
+        // A folder is a package, and most have its name.
+        let is_near = |ty: &RustType| match (self.language, package) {
+            (Language::Go, Some(package)) => {
+                let folder = ty.path.parent().and_then(Path::file_name);
+                folder.is_some_and(|folder| folder == package)
+            }
+            (Language::TypeScript, Some(PRISMA)) => is_prisma(&ty.path),
+            (Language::Go, None) => ty.path.parent() == path.parent(),
+            (Language::Java | Language::Kotlin, Some(path)) => *ty.path == *Path::new(path),
+            _ => *ty.path == *path,
+        };
+        let all: Vec<_> = self.types.iter().filter(|ty| ty.name == name).collect();
+        let near: Vec<_> = all.iter().copied().filter(|ty| is_near(ty)).collect();
+        match (&all[..], &near[..]) {
+            (_, [only]) => Some(*only),
+            // A type of another package only counts if its folder has the name of the package.
+            ([only], _) if package.is_none() || self.language != Language::Go => Some(*only),
+            _ => None,
+        }
+    }
+
     /// The type of a field in another language.
     fn held_in<'a>(&'a self, holds: &Holds, owner: &RustType) -> Held<'a> {
         let (name, package) = match holds {
@@ -205,27 +242,7 @@ impl Crate {
             Holds::Bool => return Held::Bool,
             Holds::Unclear(why) => return Held::Unclear(why),
         };
-        // A folder is a package, and most have its name.
-        let is_near = |ty: &RustType| match (self.language, package) {
-            (Language::Go, Some(package)) => {
-                let folder = ty.path.parent().and_then(Path::file_name);
-                folder.is_some_and(|folder| folder == package)
-            }
-            (Language::TypeScript, Some(PRISMA)) => is_prisma(&ty.path),
-            (Language::Go, None) => ty.path.parent() == owner.path.parent(),
-            (Language::Java | Language::Kotlin, Some(path)) => *ty.path == *Path::new(path),
-            _ => ty.path == owner.path,
-        };
-        let find = |name: &str| {
-            let all: Vec<_> = self.types.iter().filter(|ty| ty.name == name).collect();
-            let near: Vec<_> = all.iter().copied().filter(|ty| is_near(ty)).collect();
-            match (&all[..], &near[..]) {
-                (_, [only]) => Some(*only),
-                // A type of another package only counts if its folder has the name of the package.
-                ([only], _) if package.is_none() || self.language != Language::Go => Some(*only),
-                _ => None,
-            }
-        };
+        let find = |name: &str| self.find(name, package, &owner.path);
         // sqlc writes a struct `NullStatus` for a `Status` that can be missing.
         let wrapped = || find(name.strip_prefix("Null")?).filter(|ty| !ty.is_row());
         match find(name) {

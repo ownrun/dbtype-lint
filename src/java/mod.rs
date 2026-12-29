@@ -99,7 +99,13 @@ impl Java {
                     self.columns(base, member, &names, &mut (&mut columns, &mut found));
                 }
             }
-            let definition = Definition::Row { table, columns };
+            // The columns are complete, also with those of base classes.
+            let embeds = Vec::new();
+            let definition = Definition::Row {
+                table,
+                columns,
+                embeds,
+            };
             let ty = RustType::new(class.name.clone(), class.place.clone(), definition);
             found.push(ty);
         }

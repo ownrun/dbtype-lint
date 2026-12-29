@@ -162,6 +162,9 @@ differ: users.status and Status accept different values
   `diesel(table_name = users)`. If Diesel names the table, other structs do not count.
 - **The field** has the name of the column, or gives it with `sqlx(rename)` or
   `diesel(column_name)`. `Option` does not count.
+- **Structs in the struct** count too, with `sqlx(flatten)` or `diesel(embed)`: a column without a field in `User`
+  can be in the struct that it embeds. Go and TypeScript work in the same way, with embedded structs and `extends`.
+  The table must have all columns of the inner struct, as a query with a `JOIN` often fills others.
 
 The column is `not checked`, with the reason, if it is unclear what to compare:
 
@@ -380,7 +383,8 @@ in Rust. The linter reads lists of values, and the functions that check one.
   `utf8.RuneCountInString`, and the common functions of `strings`, `slices` and `unicode`.
 - **Columns:** the fields of a struct such as `Order`, or of one with a `TableName` method. The tags
   `db`, `gorm`, `bun`, `boil` and `pg` name a column. Pointers, `sql.Null[Status]` and the
-  `NullStatus` of sqlc work too.
+  `NullStatus` of sqlc work too. So do embedded structs, also from other packages of the same `go.mod`, and
+  `gorm:"embedded;embeddedPrefix:author_"` and `bun:"embed:author_"`.
 - **Tags of `validator`:** `validate:"oneof=new paid"` or `binding:"max=20"`, if another tag of the same
   field names the column. Only `required` is no rule.
 - **Free texts:** Go can turn any text into a `Status`. If the column has no list of values either, only
@@ -397,7 +401,8 @@ in Rust. The linter reads lists of values, and the functions that check one.
   value and a check in the constructor or in a static method.
 - **Columns:** the properties of an interface, type or class such as `Order`, `OrderRow` or
   `OrdersTable`, the tables of Drizzle, `@Entity('orders')` of TypeORM, and the `Database` interface of
-  Kysely. `roleName` fits the column `role_name`.
+  Kysely. `roleName` fits the column `role_name`. `extends Audit` adds the properties of `Audit`, but
+  `extends Omit<Audit, 'id'>` adds nothing.
 - **`z.object`:** its fields are columns if the type has the name of the table:
   `type Order = z.infer<typeof orderSchema>`. Without any type for the schema, `orderSchema` counts as the
   type `Order`, unless the code has another one for the table.
