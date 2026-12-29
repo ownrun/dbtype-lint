@@ -59,7 +59,7 @@ const second = "SELECT id FROM logs"
 // Only the running code knows what these are.
 const template = "SELECT u.id FROM users u JOIN {{.Table}} ON true"
 
-var built = "SELECT id FROM users WHERE" + " AND name = $1"
+var built = "SELECT id FROM users WHERE" + filter + " AND name = $1"
 
 const names = "SELECT id FROM users WHERE name > :from AND name < @order AND city = 'a'"
 

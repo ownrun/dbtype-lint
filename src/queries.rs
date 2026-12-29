@@ -21,21 +21,84 @@ use crate::Values;
 use crate::broken::broken;
 use crate::code::{File, Language, children, unescaped};
 use crate::database::Database;
+use crate::filled::filled;
 use crate::java;
 use crate::migrations::{known, last};
 use crate::report::{Finding, Kind, Place};
 use crate::sql::{Schema, key, place};
 
-/// A text with SQL, and where its first character is.
-struct Text {
-    sql: String,
+/// One literal of the code.
+struct Piece {
+    /// Its first character in the whole text.
+    at: Location,
     start: Place,
     /// Lines and columns are the same in the file. Escapes can move them.
     is_exact: bool,
+}
+
+/// A text with SQL.
+struct Text {
+    sql: String,
+    /// More than one for `"SELECT id " + "FROM orders"`.
+    pieces: Vec<Piece>,
     /// The code adds more to it.
     is_part: bool,
     /// The code gives it to `query(...)` or the like as it is.
     is_run: bool,
+}
+
+impl Text {
+    fn place(&self, span: Span) -> Option<Place> {
+        let mut before = self.pieces.iter().rev();
+        let piece = before
+            .find(|piece| piece.at <= span.start)
+            .or(self.pieces.first())?;
+        let start = &piece.start;
+        if !piece.is_exact {
+            return Some(start.clone());
+        }
+        let moved = |at: Location| match at.line.saturating_sub(piece.at.line) {
+            0 => Location::new(
+                start.line as u64,
+                (start.column as u64 + at.column).saturating_sub(piece.at.column),
+            ),
+            lines => Location::new(start.line as u64 + lines, at.column),
+        };
+        Some(place(
+            &start.path,
+            Span::new(moved(span.start), moved(span.end)),
+        ))
+    }
+}
+
+/// How much of the SQL in the code was checked.
+#[derive(Debug, Default)]
+pub struct Coverage {
+    pub checked: usize,
+    /// Why, and where.
+    pub skipped: Vec<(&'static str, Place)>,
+}
+
+/// Whether a text that nobody can read is SQL at all, and not something like `Select a color`.
+fn is_sql(text: &str) -> bool {
+    let is_heading = |word: &str| {
+        let mut chars = word.chars();
+        chars.next().is_some_and(char::is_uppercase) && chars.all(char::is_lowercase)
+    };
+    if text.split_whitespace().next().is_none_or(is_heading) {
+        return false;
+    }
+    let lower = text.to_lowercase();
+    let words: Vec<_> = lower.split_whitespace().collect();
+    let is_verb = match words[..] {
+        ["select" | "with", ..] => words.contains(&"from"),
+        ["insert", next, ..] => ["into", "ignore", "or"].contains(&next),
+        ["replace", next, ..] => next == "into",
+        ["update", ..] => words.contains(&"set"),
+        ["delete", next, ..] => next == "from",
+        _ => false,
+    };
+    is_verb && text.contains(['=', '(', '*', '?', '$', '_', '{', '%'])
 }
 
 /// The tables that a statement names.
@@ -869,7 +932,7 @@ pub fn in_code(
     language: Language,
     files: &[(Arc<Path>, String)],
     only_writes: bool,
-) -> Vec<(String, Finding)> {
+) -> (Vec<(String, Finding)>, Coverage) {
     let unsure = changed(schema, files);
     let migrations = files
         .iter()
@@ -879,7 +942,7 @@ pub fn in_code(
         unsure: &unsure,
         migrations: migrations.map(|(_, text)| text.to_lowercase()).collect(),
     };
-    let mut found = Vec::new();
+    let (mut found, mut coverage) = (Vec::new(), Coverage::default());
     for (path, text) in files {
         // A migration in code runs with the schema of its time.
         if is_migration(path) {
@@ -891,10 +954,10 @@ pub fn in_code(
             continue;
         }
         for text in texts(language, File { path, text }) {
-            found.extend(in_text(&known, &text, only_writes));
+            found.extend(in_text(&known, &text, only_writes, &mut coverage));
         }
     }
-    found
+    (found, coverage)
 }
 
 /// Whether a folder or the file has the name of another database, as in `store/cassandra/orders.go`.
@@ -915,6 +978,7 @@ fn is_for_another(database: Database, path: &Path) -> bool {
         ("duckdb", false),
         ("snowflake", false),
         ("bigquery", false),
+        ("salesforce", false),
     ];
     let text = path.to_string_lossy().to_lowercase();
     let words: BTreeSet<_> = text.split(|c: char| !c.is_alphanumeric()).collect();
@@ -966,66 +1030,115 @@ fn changed(schema: &Schema, files: &[(Arc<Path>, String)]) -> BTreeSet<String> {
 
 const VERBS: &[&str] = &["select", "insert", "update", "delete", "with", "replace"];
 
-fn in_text(known: &Known<'_>, text: &Text, only_writes: bool) -> Vec<(String, Finding)> {
+fn in_text(
+    known: &Known<'_>,
+    text: &Text,
+    only_writes: bool,
+    coverage: &mut Coverage,
+) -> Vec<(String, Finding)> {
     let schema = known.schema;
     let first = text.sql.split_whitespace().next().unwrap_or_default();
+    let Some(start) = text.pieces.first().map(|piece| &piece.start) else {
+        return Vec::new();
+    };
     if !VERBS.contains(&first.to_lowercase().as_str()) {
         return Vec::new();
     }
+    let at = |span: Span| text.place(span).unwrap_or_else(|| start.clone());
+    let mut skip = |why: &'static str| {
+        if is_sql(&text.sql) {
+            coverage.skipped.push((why, start.clone()));
+        }
+    };
     let Ok(tokens) = schema.database.tokens(&text.sql) else {
+        skip(if text.is_part { PARTS } else { UNREAD });
         return Vec::new();
     };
-    let at = |span: Span| {
-        let start = &text.start;
-        if !text.is_exact {
-            return start.clone();
+    let filled = filled(schema.database, &tokens);
+    let is_part = text.is_part || filled.has_rest;
+    let is_other = is_for_another(schema.database, &start.path);
+    let is_whole = !is_part && !is_other;
+    let (mut is_read, mut is_ours) = (true, false);
+    let mut found = Vec::new();
+    for tokens in filled.tokens.split(|token| token.token == Token::SemiColon) {
+        if tokens
+            .iter()
+            .all(|one| matches!(one.token, Token::Whitespace(_)))
+        {
+            continue;
         }
-        let first = |at: Location| match at.line {
-            1 => Location::new(start.line as u64, at.column + start.column as u64 - 1),
-            line => Location::new(start.line as u64 + line - 1, at.column),
+        // The parser takes some of these words as names, so this comes first.
+        let is_checked = is_whole && !only_writes;
+        if let Some(one) = is_checked.then(|| unreadable(known, tokens, at)).flatten() {
+            is_ours = true;
+            found.push(one);
+            continue;
+        }
+        let Ok(statement) = schema.database.parse(tokens) else {
+            is_read = false;
+            continue;
         };
-        place(&start.path, Span::new(first(span.start), first(span.end)))
+        // One `{}` can be a list of values.
+        if filled.has_values && !is_even(&statement) {
+            is_read = false;
+            continue;
+        }
+        let mut scope = scope(&statement);
+        let mut tables = scope
+            .tables
+            .values()
+            .flatten()
+            .chain(scope.relations.keys());
+        is_ours |= tables.any(|name| table_of(schema, name).is_some());
+        if only_writes {
+            scope.used.truncate(scope.written);
+            scope.nulls.clear();
+        }
+        found.extend(wrong(schema, &scope, at));
+        if !is_whole {
+            continue;
+        }
+        let named = match only_writes {
+            true => scope.writes,
+            false => scope.named.len(),
+        };
+        found.extend(gone(known, &scope, &text.sql, named, at));
+        found.extend(dropped(known, &scope, at));
+        if text.is_run && !only_writes {
+            found.extend(unnamed_owner(known, &scope, at));
+        }
+        found.extend(refused(known, &scope, &statement, at));
+        if let Statement::Insert(insert) = &statement {
+            found.extend(left_out(known, insert, at));
+            found.extend(unmatched(known, insert, at));
+            found.extend(uneven(known, insert, at));
+        }
+    }
+    match (is_other, is_part, is_read, is_ours) {
+        (true, ..) => skip("for another database"),
+        (_, true, ..) => skip(PARTS),
+        (_, _, false, _) => skip(UNREAD),
+        (_, _, _, false) => skip("about tables that are not in the SQL files"),
+        _ => coverage.checked += 1,
+    }
+    found
+}
+
+const PARTS: &str = "put together from parts";
+const UNREAD: &str = "not known to the parser";
+
+/// Whether every row of an `INSERT` has as many values as columns.
+fn is_even(statement: &Statement) -> bool {
+    let Statement::Insert(insert) = statement else {
+        return true;
     };
-    let is_whole = !text.is_part && !is_for_another(schema.database, &text.start.path);
-    // Only the running code knows what stands in place of `{{ .Table }}`.
-    let is_filled = text.sql.contains('{');
-    let statements = tokens.split(|token| token.token == Token::SemiColon);
-    statements
-        .flat_map(|tokens| {
-            let is_checked = is_whole && !is_filled && !only_writes;
-            // The parser takes some of these words as names, so this comes first.
-            if let Some(found) = is_checked.then(|| unreadable(known, tokens, at)).flatten() {
-                return vec![found];
-            }
-            let Ok(statement) = schema.database.parse(tokens) else {
-                return Vec::new();
-            };
-            let mut scope = scope(&statement);
-            if only_writes {
-                scope.used.truncate(scope.written);
-                scope.nulls.clear();
-            }
-            let mut found = wrong(schema, &scope, at);
-            if is_whole {
-                let named = match only_writes {
-                    true => scope.writes,
-                    false => scope.named.len(),
-                };
-                found.extend(gone(known, &scope, &text.sql, named, at));
-                found.extend(dropped(known, &scope, at));
-                if text.is_run && !is_filled && !only_writes {
-                    found.extend(unnamed_owner(known, &scope, at));
-                }
-                found.extend(refused(known, &scope, &statement, at));
-                if let Statement::Insert(insert) = &statement {
-                    found.extend(left_out(known, insert, at));
-                    found.extend(unmatched(known, insert, at));
-                    found.extend(uneven(known, insert, at));
-                }
-            }
-            found
-        })
-        .collect()
+    match insert.source.as_ref().map(|query| &*query.body) {
+        Some(SetExpr::Values(rows)) => {
+            let mut rows = rows.rows.iter();
+            rows.all(|row| row.content.len() == insert.columns.len())
+        }
+        _ => true,
+    }
 }
 
 /// Every text in the code, without the tests.
@@ -1114,8 +1227,11 @@ fn rust_texts(tokens: TokenStream, path: &Arc<Path>, is_run: bool, found: &mut V
                     };
                     found.push(Text {
                         sql: text.value(),
-                        start,
-                        is_exact: raw.starts_with('r') || !raw.contains('\\'),
+                        pieces: vec![Piece {
+                            at: Location::new(1, 1),
+                            start,
+                            is_exact: raw.starts_with('r') || !raw.contains('\\'),
+                        }],
                         is_part: false,
                         is_run,
                     });
@@ -1227,52 +1343,93 @@ fn is_only_run(file: File<'_>, name: Node<'_>) -> bool {
     !uses.is_empty() && uses.iter().all(|is_run| *is_run)
 }
 
+/// The literals of `"SELECT id " + "FROM orders"`, if it has nothing else.
+fn literals<'tree>(node: Node<'tree>) -> Option<Vec<Node<'tree>>> {
+    const TEXTS: &[&str] = &[
+        "interpreted_string_literal",
+        "raw_string_literal",
+        "string",
+        "template_string",
+        "string_literal",
+        "multiline_string_literal",
+    ];
+    match node.kind() {
+        kind if TEXTS.contains(&kind) => return Some(vec![node]),
+        "parenthesized_expression" => {}
+        "binary_expression" | "additive_expression" => {
+            let is_sum = node.children(&mut node.walk()).any(|one| one.kind() == "+");
+            if !is_sum {
+                return None;
+            }
+        }
+        _ => return None,
+    }
+    let all: Option<Vec<_>> = children(node).into_iter().map(literals).collect();
+    all.map(|all| all.concat()).filter(|all| !all.is_empty())
+}
+
+/// What a literal says, with `{ }` in place of `${id}`, so that everything stays where it is.
+fn said(file: File<'_>, node: Node<'_>) -> Option<(String, Place, bool)> {
+    // shortcut: a text of Kotlin with `$id` is skipped. Read it when a project has many.
+    if java::has_variable(file, node) {
+        return None;
+    }
+    let raw = file.text(node);
+    let quotes = if raw.starts_with("\"\"\"") { 3 } else { 1 };
+    let mut inner = raw.get(quotes..raw.len().checked_sub(quotes)?)?.to_owned();
+    let open = children(node).into_iter().rev();
+    for one in open.filter(|one| one.kind() == "template_substitution") {
+        let from = one.start_byte() - node.start_byte() - quotes;
+        let to = one.end_byte() - node.start_byte() - quotes;
+        let hidden = inner.get(from + 2..to.checked_sub(1)?)?;
+        let blank = hidden.chars().map(|c| if c == '\n' { c } else { ' ' });
+        let blank = format!("{{ {}}}", blank.collect::<String>());
+        inner.replace_range(from..to, &blank);
+    }
+    let mut start = file.place(node);
+    start.column += quotes;
+    let is_raw = ["raw_string_literal", "multiline_string_literal"].contains(&node.kind());
+    let is_exact = is_raw || !inner.contains('\\');
+    let sql = if is_raw { inner } else { unescaped(&inner)? };
+    Some((sql, start, is_exact))
+}
+
+fn joined(file: File<'_>, all: &[Node<'_>]) -> Option<(String, Vec<Piece>)> {
+    let (mut sql, mut pieces) = (String::new(), Vec::new());
+    for node in all {
+        let (text, start, is_exact) = said(file, *node)?;
+        let line = sql.matches('\n').count() + 1;
+        let column = sql
+            .rsplit('\n')
+            .next()
+            .map_or(0, |last| last.chars().count())
+            + 1;
+        let at = Location::new(line as u64, column as u64);
+        pieces.push(Piece {
+            at,
+            start,
+            is_exact,
+        });
+        sql.push_str(&text);
+    }
+    Some((sql, pieces))
+}
+
 fn tree_texts(file: File<'_>, node: Node<'_>, found: &mut Vec<Text>) {
     let mut open = vec![node];
     while let Some(node) = open.pop() {
-        let is_text = [
-            "interpreted_string_literal",
-            "raw_string_literal",
-            "string",
-            "template_string",
-            "string_literal",
-            "multiline_string_literal",
-        ];
         if is_jpql(file, node) {
             continue;
         }
-        if !is_text.contains(&node.kind()) {
+        let Some(all) = literals(node) else {
             open.extend(children(node));
             continue;
-        }
-        let raw = file.text(node);
-        let quotes = if raw.starts_with("\"\"\"") { 3 } else { 1 };
-        let end = raw.len().saturating_sub(quotes);
-        let inner = raw.get(quotes..end).unwrap_or_default();
-        let is_raw = ["raw_string_literal", "multiline_string_literal"].contains(&node.kind());
-        // `${status}` is a value that only the running code knows.
-        let has_parts = java::has_variable(file, node)
-            || children(node)
-                .iter()
-                .any(|one| one.kind() == "template_substitution");
-        let sql = match is_raw {
-            _ if has_parts => None,
-            true => Some(inner.to_owned()),
-            false => unescaped(inner),
         };
-        let mut start = file.place(node);
-        start.column += quotes;
-        found.extend(sql.map(|sql| {
-            Text {
-                sql,
-                start,
-                is_exact: is_raw || !inner.contains('\\'),
-                is_run: is_run(file, node),
-                is_part: is_part(node)
-                    || ["%s", "%d", "%v", "%q"]
-                        .iter()
-                        .any(|one| inner.contains(one)),
-            }
+        found.extend(joined(file, &all).map(|(sql, pieces)| Text {
+            sql,
+            pieces,
+            is_run: is_run(file, node),
+            is_part: is_part(node),
         }));
     }
 }

@@ -226,8 +226,11 @@ These checks need no rule and no type with a name. They are about fields that ma
 - **A missing column** is only reported if the code names the table, as Diesel, SeaORM, GORM, Bun, Drizzle,
   Prisma, TypeORM, JPA and Exposed do, and if every migration of the table could be followed.
 - **Values in SQL** are looked for in the texts of the code, in partial indexes, and in rules over several
-  columns. A query that is put together from parts, or whose columns are not clear, is skipped. So are
-  tests, and code in a folder of migrations.
+  columns. `"SELECT id " + "FROM orders"` is read as one text, and `?`, `{}`, `%s` and `${id}` as a value
+  where nothing else can stand, as in `WHERE id = ${id}`. A query with other parts, such as `FROM ${table}`,
+  or whose columns are not clear, is skipped. So are tests, and code in a folder of migrations.
+- **How much was read** is in the last line, such as `SQL in the code: 120 checked, 9 skipped, 9 put together
+  from parts`. `--verbose` says where the skipped ones are.
 - **SQL that always fails:** a query that names a column its table does not have, an `INSERT` without a
   column that needs a value or with the wrong number of values, `ON CONFLICT` without its unique index, a
   table that a migration dropped, a value that its column refuses, a column of a table that the query does

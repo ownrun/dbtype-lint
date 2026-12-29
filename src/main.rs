@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::io::IsTerminal as _;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -126,6 +127,31 @@ fn main() -> anyhow::Result<ExitCode> {
         count(Kind::NotChecked),
         report.left_out.len(),
     );
+    let skipped = &report.coverage.skipped;
+    if arguments.verbose {
+        for (why, place) in skipped {
+            println!(
+                "SQL skipped: {why} ({}:{})",
+                place.path.display(),
+                place.line
+            );
+        }
+    }
+    if report.coverage.checked + skipped.len() > 0 {
+        let mut reasons = BTreeMap::new();
+        for (why, _) in skipped {
+            *reasons.entry(*why).or_insert(0) += 1;
+        }
+        let reasons = reasons
+            .iter()
+            .map(|(why, count)| format!(", {count} {why}"));
+        println!(
+            "SQL in the code: {} checked, {} skipped{}",
+            report.coverage.checked,
+            skipped.len(),
+            reasons.collect::<String>()
+        );
+    }
     Ok(if report.findings.is_empty() {
         ExitCode::SUCCESS
     } else {
