@@ -118,7 +118,7 @@ unnamed: public.orders.code needs a type of its own
   --> schema.sql:14:5
    |
 14 |     code text NOT NULL CHECK (length(code) <= 2)
-   |     ^^^^ this column has a rule of its own, and Order has no field for it
+   |     ^^^^ this column has a rule of its own, and the linter found no field for it in Order
 
 unnamed: public.orders.label needs a type of its own
  --> schema.sql:9:5
@@ -128,7 +128,7 @@ unnamed: public.orders.label needs a type of its own
   --> java/shop/Order.java:23:20
    |
 23 |     private String label;
-   |                    ^^^^^ Order.label holds Order.label, so only the code has a rule
+   |                    ^^^^^ Order.label holds Order.label, which has a rule
 
 unnamed: public.orders.note needs a type of its own
  --> schema.sql:8:5
@@ -138,13 +138,13 @@ unnamed: public.orders.note needs a type of its own
   --> java/shop/Order.java:21:20
    |
 21 |     private String remark;
-   |                    ^^^^^^ Order.remark holds Order.remark, so only the code has a rule
+   |                    ^^^^^^ Order.remark holds Order.remark, which has a rule
 
 unnamed: public.orders.unit needs a type of its own
   --> schema.sql:13:5
    |
 13 |     unit text NOT NULL CHECK (length(unit) <= 2),
-   |     ^^^^ this column has a rule of its own, and Order has no field for it
+   |     ^^^^ this column has a rule of its own, and the linter found no field for it in Order
 
 unnamed: public.people.digest needs a type of its own
   --> schema.sql:29:5
@@ -160,43 +160,43 @@ unnamed: public.people.nick needs a type of its own
   --> schema.sql:26:5
    |
 26 |     nick varchar(20) NOT NULL,
-   |     ^^^^ this column takes any text, and Person has no field for it
+   |     ^^^^ this column takes any text, and the linter found no field for it in Person
 
 unnamed: public.people.phone needs a type of its own
   --> schema.sql:33:5
    |
 33 |     phone text NOT NULL CHECK (length(phone) <= 15)
-   |     ^^^^^ this column has a rule of its own, and Person has no field for it
+   |     ^^^^^ this column has a rule of its own, and the linter found no field for it in Person
 
 unnamed: public.people.state needs a type of its own
   --> schema.sql:31:5
    |
 31 |     state text NOT NULL CHECK (state IN ('on', 'off')),
-   |     ^^^^^ this column has a rule of its own, and Person has no field for it
+   |     ^^^^^ this column has a rule of its own, and the linter found no field for it in Person
 
 unnamed: public.user_accounts.plan needs a type of its own
   --> schema.sql:19:5
    |
 19 |     plan text NOT NULL CHECK ("user_accounts"."plan" IN ('free', 'pro')),
-   |     ^^^^ this column has a rule of its own, and UserAccount has no field for it
+   |     ^^^^ this column has a rule of its own, and the linter found no field for it in UserAccount
 
 unnamed: public.user_accounts.state needs a type of its own
   --> schema.sql:20:5
    |
 20 |     state text NOT NULL CHECK (state IN ('on', 'off')),
-   |     ^^^^^ this column has a rule of its own, and UserAccount has no field for it
+   |     ^^^^^ this column has a rule of its own, and the linter found no field for it in UserAccount
 
 unnamed: public.user_accounts.theme needs a type of its own
   --> schema.sql:21:5
    |
 21 |     theme text CHECK (theme IN ('dark', 'light')),
-   |     ^^^^^ this column has a rule of its own, and UserAccount has no field for it
+   |     ^^^^^ this column has a rule of its own, and the linter found no field for it in UserAccount
 
 unnamed: public.user_accounts.tier needs a type of its own
   --> schema.sql:22:5
    |
 22 |     tier integer NOT NULL CHECK (tier IN (1, 2))
-   |     ^^^^ this column has a rule of its own, and UserAccount has no field for it
+   |     ^^^^ this column has a rule of its own, and the linter found no field for it in UserAccount
 
 not checked: cannot compare public.orders.kind: cannot read the rule of Order$Kind
   --> java/shop/Order.java:43:10

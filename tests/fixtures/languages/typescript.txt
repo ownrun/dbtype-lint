@@ -80,7 +80,7 @@ unnamed: public.orders.code needs a type of its own
   --> schema.sql:14:5
    |
 14 |     code text NOT NULL CHECK (length(code) <= 2)
-   |     ^^^^ this column has a rule of its own, and OrderRow has no field for it
+   |     ^^^^ this column has a rule of its own, and the linter found no field for it in OrderRow
 
 unnamed: public.orders.flags needs a type of its own
   --> schema.sql:10:5
@@ -100,19 +100,19 @@ unnamed: public.orders.label needs a type of its own
   --> typescript/order.ts:23:3
    |
 23 |   label: "abc" | "long";
-   |   ^^^^^ OrderRow.label holds OrderRow["label"], so only the code has a rule
+   |   ^^^^^ OrderRow.label holds OrderRow["label"], which has a rule
 
 unnamed: public.orders.note needs a type of its own
  --> schema.sql:8:5
   |
 8 |     note varchar(5) NOT NULL,
-  |     ^^^^ this column takes any text, and OrderRow.note has no rule either
+  |     ^^^^ this column takes any text, and the linter found no rule for OrderRow.note
 
 unnamed: public.orders.unit needs a type of its own
   --> schema.sql:13:5
    |
 13 |     unit text NOT NULL CHECK (length(unit) <= 2),
-   |     ^^^^ this column has a rule of its own, and OrderRow has no field for it
+   |     ^^^^ this column has a rule of its own, and the linter found no field for it in OrderRow
 
 unnamed: public.people.digest needs a type of its own
   --> schema.sql:29:5
@@ -132,7 +132,7 @@ unnamed: public.people.nick needs a type of its own
   --> typescript/person.ts:47:3
    |
 47 |   nick: Nick;
-   |   ^^^^ Person.nick holds Nick, so only the code has a rule
+   |   ^^^^ Person.nick holds Nick, which has a rule
 
 not checked: cannot compare public.orders.source: the type of its field is unclear
   --> schema.sql:11:5

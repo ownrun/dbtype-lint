@@ -752,13 +752,49 @@ fn a_column_without_a_type_says_why() -> anyhow::Result<()> {
     let folder = PathBuf::from(FIXTURES).with_file_name("guessed");
     let (text, _) = lint(&folder, &["--sql", "schema.sql", "--rust", "rust"])?;
     for why in [
-        "has a rule of its own, and Order has no field for it",
-        "has a rule of its own, and nothing in the Rust code was found for its table",
-        "takes any text, and Order.note has no rule either",
-        "Order.phase holds OrderPhase, so only the code has a rule",
+        "has a rule of its own, and the linter found no field for it in Order",
+        "has a rule of its own, and the linter found no Rust type for its table",
+        "takes any text, and the linter found no rule for Order.note",
+        "Order.phase holds OrderPhase, which has a rule",
         "Order.size has a type without a rule",
     ] {
         assert!(text.contains(why), "{why}\n{text}");
+    }
+    let folder = folder.join("others");
+    let (text, _) = lint(&folder, &["--sql", "schema.sql", "--rust", "rust"])?;
+    for why in [
+        "Order.role holds Role, which has a rule",
+        "Order.title holds Title, which takes any text too",
+        "Order.body holds Body, ",
+    ] {
+        assert!(text.contains(why), "{why}\n{text}");
+    }
+    Ok(())
+}
+
+/// The names of a field, of its struct or of another table are no reason to guess.
+#[test]
+fn names_of_others_lead_to_no_type() -> anyhow::Result<()> {
+    let folder = PathBuf::from(FIXTURES).with_file_name("guessed/others");
+    let cases = [
+        ("go", vec![]),
+        ("typescript", vec![]),
+        ("rust", vec!["match: orders.status and OrderStatus"]),
+    ];
+    for (language, expected) in cases {
+        let code = format!("--{language}");
+        let arguments = [
+            "--verbose",
+            "--maybe",
+            "--sql",
+            "schema.sql",
+            &code,
+            language,
+        ];
+        let (text, _) = lint(&folder, &arguments)?;
+        let is_pair = |line: &&str| line.starts_with("match: ") || line.starts_with("maybe: ");
+        let pairs: Vec<_> = text.lines().filter(is_pair).collect();
+        assert_eq!(pairs, expected, "{text}");
     }
     Ok(())
 }

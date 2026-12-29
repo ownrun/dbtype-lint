@@ -175,7 +175,7 @@ can still lead to a type: `orders.status` to `OrderStatus`, and `secret_proposal
 It must be the only type with that name. If both accept the same values, that is a `match`. If not, the names
 can be a coincidence, so it is only a [`maybe`](#findings-that-you-do-not-want) with the rule `guessed-type`.
 
-Any other column stays `unnamed`, and the finding says why, for example that only the code has a rule.
+Any other column stays `unnamed`, and the finding says why, for example that only the type of the field has a rule.
 `--known` accepts both `unnamed` and `not checked` columns, but not those that differ.
 
 ### Name the type of a column
@@ -278,8 +278,9 @@ These checks need no rule in the database and no type with a name. They are abou
 ### Findings that you do not want
 
 The checks of SQL in the code, of lengths and of guessed types have a rule, which is also printed with each
-finding. Put it into a comment on the line of the finding, above it, or above the start of the SQL. For a length
-or a guessed type, that is the line with the name of the column, the field or the type:
+finding. Put it into a comment on the line of the finding, above it, or above the start of the SQL. For a length,
+that is the line with the name of the column or of the field, and for a guessed type, the one of the column or
+of the type:
 
 ```go
 // dbtype-lint: ignore unknown-column the old database still has it

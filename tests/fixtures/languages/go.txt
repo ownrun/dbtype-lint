@@ -116,7 +116,7 @@ unnamed: public.orders.label needs a type of its own
    --> go/models/order.go:100:2
     |
 100 | 	Label  Label
-    |  ^^^^^ Order.Label holds Label, and only the code names values
+    |  ^^^^^ Order.Label holds Label, which names values
 
 unnamed: public.orders.note needs a type of its own
  --> schema.sql:8:5
@@ -126,7 +126,7 @@ unnamed: public.orders.note needs a type of its own
   --> go/models/order.go:99:2
    |
 99 | 	Note   Note
-   |  ^^^^ Order.Note holds Note, and only the code names values
+   |  ^^^^ Order.Note holds Note, which names values
 
 unnamed: public.people.nick needs a type of its own
   --> schema.sql:26:5
@@ -136,7 +136,7 @@ unnamed: public.people.nick needs a type of its own
   --> go/people/person.go:76:2
    |
 76 | 	Nick   *Nick        `db:"nick"`
-   |  ^^^^ Person.Nick holds Nick, so only the code has a rule
+   |  ^^^^ Person.Nick holds Nick, which has a rule
 
 unnamed: public.user_accounts.plan needs a type of its own
   --> schema.sql:19:5

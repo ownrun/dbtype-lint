@@ -192,37 +192,15 @@ impl Pairs {
         let (table, column) = name.rsplit_once('.')?;
         let fields = source.fields(table, column);
         let Some(first) = fields.first() else {
+            // Structs that hold others, or have another name, are not followed.
             let why = match source.rows_of(table).next() {
-                Some(row) => format!("{} has no field for it", row.name),
-                None => format!("nothing in the {} code was found for its table", self.code),
+                Some(row) => format!("the linter found no field for it in {}", row.name),
+                None => format!("the linter found no {} type for its table", self.code),
             };
             return Some(because(unnamed, &why));
         };
         if !item.has_rule() {
-            return Some(match first.held {
-                Held::Type(ty) => {
-                    let any = Values::Text(Rule::any());
-                    let reading = source.values_beside(ty, &any).ok();
-                    // `is_limited` takes minutes for a limit of a million characters.
-                    let is_text = |one: &rust::Reading| matches!(one.values, Values::Text(_));
-                    let has_rule = reading.filter(is_text).is_some_and(|one| one.values != any);
-                    let what = match has_rule {
-                        true if ty.is_open() => "and only the code names values",
-                        true => "so only the code has a rule",
-                        false => "whose rule is not clear",
-                    };
-                    let label = format!("{} holds {}, {what}", first.name, ty.name);
-                    let mut unnamed = unnamed;
-                    unnamed.places.push((first.place.clone(), label));
-                    unnamed
-                }
-                Held::Plain | Held::Bool => {
-                    because(unnamed, &format!("{} has no rule either", first.name))
-                }
-                Held::Unclear(_) => {
-                    because(unnamed, &format!("the type of {} is unclear", first.name))
-                }
-            });
+            return Some(without_rule(source, &fields, unnamed));
         }
         let places = || {
             let labels = fields.iter().map(|field| match field.held {
@@ -418,6 +396,34 @@ fn without_line_end(
         .ascii
         .filter(|ascii| !strict.differences(ascii, code).is_empty());
     reading
+}
+
+/// Say what the code has for a column without a rule.
+fn without_rule(source: &rust::Crate, fields: &[Field<'_>], mut unnamed: Finding) -> Finding {
+    let types = fields.iter().filter_map(|field| match field.held {
+        Held::Type(ty) => Some((field, ty)),
+        _ => None,
+    });
+    if let Some((field, ty)) = types.into_iter().next() {
+        let any = Values::Text(Rule::any());
+        let what = match source.values_beside(ty, &any) {
+            Ok(one) if one.values != any && ty.is_open() => "which names values",
+            Ok(one) if one.values != any => "which has a rule",
+            Ok(one) if one.unread.is_none() => "which takes any text too",
+            _ => "whose rule is not clear",
+        };
+        let label = format!("{} holds {}, {what}", field.name, ty.name);
+        unnamed.places.push((field.place.clone(), label));
+        return unnamed;
+    }
+    let Some(first) = fields.first() else {
+        return unnamed;
+    };
+    let why = match first.held {
+        Held::Unclear(_) => format!("the type of {} is unclear", first.name),
+        _ => format!("the linter found no rule for {}", first.name),
+    };
+    because(unnamed, &why)
 }
 
 /// Say why there is nothing to compare the column with.

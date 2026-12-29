@@ -147,7 +147,7 @@ pub struct Field<'a> {
 }
 
 /// `user` and `users`, `box` and `boxes`, or `city` and `cities`.
-fn is_same_or_plural(name: &str, table: &str) -> bool {
+pub(super) fn is_same_or_plural(name: &str, table: &str) -> bool {
     let is_plural = |ending: &str, plural: &str| {
         let start = name.strip_suffix(ending);
         start.is_some_and(|start| table.strip_prefix(start) == Some(plural))
@@ -210,6 +210,15 @@ impl RustType {
 
     /// Whether the name is the one of the table and the column: `OrderStatus` for `orders.status`.
     pub fn is_named_after_both(&self, table: &str, column: &str) -> bool {
+        // `Webhook.OrderStatus` is only the rule of that field.
+        if self.name.contains('.') {
+            return false;
+        }
+        // `Order$PaymentStatus` and `Order["paymentStatus"]` are for `orders`, not `order_payments`.
+        let own = self.name.split_once(['$', '[']).map(|(_, own)| own);
+        if own.is_some_and(|own| plain(own) != plain(column)) {
+            return false;
+        }
         let name = plain(&self.name);
         let start = name.strip_suffix(&plain(column));
         start.is_some_and(|start| !start.is_empty() && is_same_or_plural(start, &plain(table)))

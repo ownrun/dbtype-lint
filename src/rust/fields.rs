@@ -7,7 +7,7 @@ use syn::{ItemEnum, ItemStruct, Type};
 
 use super::accepted::integer;
 use super::attributes::{NAMED, READ, column_name, found, is_computed, is_converted, metas};
-use super::model::{Column, Definition, Field, Held, Holds, RustType};
+use super::model::{Column, Definition, Field, Held, Holds, RustType, is_same_or_plural};
 use super::source::Crate;
 use super::syntax::{flat, place, without_option};
 use crate::code::Language;
@@ -276,7 +276,11 @@ impl Crate {
         let starts = last
             .match_indices('_')
             .filter_map(|(at, _)| last.get(at + 1..));
-        let is_free = |name: &&str| tables.iter().all(|other| plain(other) != plain(name));
+        let is_free = |name: &&str| {
+            let name = plain(name);
+            let mut others = tables.iter().map(|other| plain(other));
+            others.all(|one| !is_same_or_plural(&one, &name) && !is_same_or_plural(&name, &one))
+        };
         std::iter::once(last)
             .chain(starts.filter(is_free))
             .map(|name| {

@@ -63,7 +63,7 @@ unnamed: public.orders.code needs a type of its own
   --> schema.sql:14:5
    |
 14 |     code text NOT NULL CHECK (length(code) <= 2)
-   |     ^^^^ this column has a rule of its own, and Orders has no field for it
+   |     ^^^^ this column has a rule of its own, and the linter found no field for it in Orders
 
 unnamed: public.orders.flags needs a type of its own
   --> schema.sql:10:5
@@ -79,73 +79,73 @@ unnamed: public.orders.label needs a type of its own
  --> schema.sql:9:5
   |
 9 |     label varchar(3) NOT NULL,
-  |     ^^^^^ this column takes any text, and Orders has no field for it
+  |     ^^^^^ this column takes any text, and the linter found no field for it in Orders
 
 unnamed: public.orders.note needs a type of its own
  --> schema.sql:8:5
   |
 8 |     note varchar(5) NOT NULL,
-  |     ^^^^ this column takes any text, and Orders.note has no rule either
+  |     ^^^^ this column takes any text, and the linter found no rule for Orders.note
 
 unnamed: public.orders.source needs a type of its own
   --> schema.sql:11:5
    |
 11 |     source text NOT NULL CHECK (source IN ('web', 'app')),
-   |     ^^^^^^ this column has a rule of its own, and Orders has no field for it
+   |     ^^^^^^ this column has a rule of its own, and the linter found no field for it in Orders
 
 unnamed: public.people.age needs a type of its own
   --> schema.sql:28:5
    |
 28 |     age smallint NOT NULL CHECK (age BETWEEN 0 AND 150),
-   |     ^^^ this column has a rule of its own, and nothing in the Kotlin code was found for its table
+   |     ^^^ this column has a rule of its own, and the linter found no Kotlin type for its table
 
 unnamed: public.people.digest needs a type of its own
   --> schema.sql:29:5
    |
 29 |     digest bytea NOT NULL CHECK (length(digest) = 32),
-   |     ^^^^^^ this column has a rule of its own, and nothing in the Kotlin code was found for its table
+   |     ^^^^^^ this column has a rule of its own, and the linter found no Kotlin type for its table
 
 unnamed: public.people.handle needs a type of its own
   --> schema.sql:25:5
    |
 25 |     handle text NOT NULL CHECK (handle ~ '^[a-z][a-z0-9_]{2,9}$'),
-   |     ^^^^^^ this column has a rule of its own, and nothing in the Kotlin code was found for its table
+   |     ^^^^^^ this column has a rule of its own, and the linter found no Kotlin type for its table
 
 unnamed: public.people.motto needs a type of its own
   --> schema.sql:27:5
    |
 27 |     motto text NOT NULL CHECK (length(motto) BETWEEN 1 AND 40),
-   |     ^^^^^ this column has a rule of its own, and nothing in the Kotlin code was found for its table
+   |     ^^^^^ this column has a rule of its own, and the linter found no Kotlin type for its table
 
 unnamed: public.people.nick needs a type of its own
   --> schema.sql:26:5
    |
 26 |     nick varchar(20) NOT NULL,
-   |     ^^^^ this column takes any text, and nothing in the Kotlin code was found for its table
+   |     ^^^^ this column takes any text, and the linter found no Kotlin type for its table
 
 unnamed: public.people.phone needs a type of its own
   --> schema.sql:33:5
    |
 33 |     phone text NOT NULL CHECK (length(phone) <= 15)
-   |     ^^^^^ this column has a rule of its own, and nothing in the Kotlin code was found for its table
+   |     ^^^^^ this column has a rule of its own, and the linter found no Kotlin type for its table
 
 unnamed: public.people.plan needs a type of its own
   --> schema.sql:30:5
    |
 30 |     plan text NOT NULL CHECK (plan IN ('free', 'pro')),
-   |     ^^^^ this column has a rule of its own, and nothing in the Kotlin code was found for its table
+   |     ^^^^ this column has a rule of its own, and the linter found no Kotlin type for its table
 
 unnamed: public.people.state needs a type of its own
   --> schema.sql:31:5
    |
 31 |     state text NOT NULL CHECK (state IN ('on', 'off')),
-   |     ^^^^^ this column has a rule of its own, and nothing in the Kotlin code was found for its table
+   |     ^^^^^ this column has a rule of its own, and the linter found no Kotlin type for its table
 
 unnamed: public.people.zip needs a type of its own
   --> schema.sql:32:5
    |
 32 |     zip text NOT NULL CHECK (length(zip) = 5),
-   |     ^^^ this column has a rule of its own, and nothing in the Kotlin code was found for its table
+   |     ^^^ this column has a rule of its own, and the linter found no Kotlin type for its table
 
 unnamed: public.user_accounts.plan needs a type of its own
   --> schema.sql:19:5
