@@ -1,5 +1,4 @@
 left out: custom_menu.user_group_names: a list of any texts (code/dao/src/main/resources/sql/schema-entities.sql:1254)
-left out: key_dictionary.key_id: no single type serial is in these files (code/dao/src/main/resources/sql/schema-entities.sql:765)
 left out: ota_package.data: no single type oid is in these files (code/dao/src/main/resources/sql/schema-entities.sql:274)
 left out: widget_type.tags: a list of any texts (code/dao/src/main/resources/sql/schema-entities.sql:607)
 differ: alarm.acknowledged can be NULL, and AbstractAlarmEntity.acknowledged cannot
@@ -25,4 +24,4 @@ differ: scheduler_event.enabled can be NULL, and AbstractSchedulerEventInfoEntit
 differ: tenant_profile.is_default can be NULL, and TenantProfileEntity.isDefault cannot
 differ: tenant_profile.isolated_tb_rule_engine can be NULL, and TenantProfileEntity.isolatedTbRuleEngine cannot
 differ: user_credentials.enabled can be NULL, and UserCredentialsEntity.enabled cannot
-0 match, 0 partly, 23 differ, 0 missing, 419 unnamed, 0 not checked, 4 left out
+0 match, 0 partly, 23 differ, 0 missing, 419 unnamed, 0 not checked, 3 left out

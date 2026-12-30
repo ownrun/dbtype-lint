@@ -69,6 +69,23 @@ impl Item {
         !self.checks.is_empty() || self.is_list()
     }
 
+    /// What a column says about its values, without the places.
+    pub(super) fn shown(&self) -> String {
+        let mut rules: Vec<_> = self
+            .checks
+            .iter()
+            .map(|(rule, _)| rule.to_string())
+            .collect();
+        rules.sort();
+        let default = self.default.as_ref().map(|(value, _)| value.to_string());
+        let null = self.takes_null;
+        let (ty, collation) = (&self.data_type, self.collation);
+        format!(
+            "{ty:?} {} {collation:?} {null:?} {default:?} {rules:?}",
+            self.is_array
+        )
+    }
+
     /// An enum always stores its own spelling, so there everything counts.
     pub fn compare_with(&mut self, collation: Collation) {
         if !self.is_list() {
@@ -82,9 +99,23 @@ impl Item {
         place: Place,
         column: Option<&str>,
         data_type: &DataType,
-        checks: Vec<(Expr, Arc<Path>)>,
+        mut checks: Vec<(Expr, Arc<Path>)>,
         default: Option<(Expr, Arc<Path>)>,
     ) -> Self {
+        // MariaDB keeps a `json` column like this, and writes it so into a dump.
+        let is_long = database == Database::Mariadb && *data_type == DataType::LongText;
+        let json = column.filter(|_| is_long).and_then(|column| {
+            let wanted = format!("json_valid({})", column.to_lowercase());
+            let mut rules = checks.iter();
+            rules.position(|(rule, _)| rule.to_string().to_lowercase().replace('`', "") == wanted)
+        });
+        let data_type = match json {
+            Some(at) => {
+                checks.remove(at);
+                &DataType::JSON
+            }
+            None => data_type,
+        };
         let (data_type, is_array) = database.value_type(data_type);
         let located = |(expr, path): (Expr, Arc<Path>)| located(&path, &expr);
         Self {

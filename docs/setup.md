@@ -14,7 +14,8 @@ These commands write the tables to a file:
 
 ```sh
 pg_dump --schema-only shop > schema.sql     # PostgreSQL
-mysqldump --no-data shop > schema.sql       # MySQL and MariaDB
+mysqldump --no-data shop > schema.sql       # MySQL
+mariadb-dump --no-data shop > schema.sql    # MariaDB
 sqlite3 shop.db .schema > schema.sql        # SQLite
 ```
 

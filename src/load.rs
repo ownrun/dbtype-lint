@@ -69,6 +69,7 @@ pub(super) fn read(
             .iter()
             .for_each(|(path, text)| schema.read(path, text));
     }
+    schema.leave_out_partitions();
     schema.doubt_retyped();
     schema.is_followed = !migrations.is_empty();
     let mut followed = migrations::Migrations::new(database);

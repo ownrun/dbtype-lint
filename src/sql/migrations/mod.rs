@@ -26,6 +26,7 @@ use crate::sql::dropped::Dropped;
 use crate::sql::unique::Uniques;
 use crate::sql::{self, Schema, key, place, values_in};
 use table::{Body, Table, Type};
+pub use words::attached;
 use words::{dynamic_change, start};
 
 #[derive(Debug, Clone, Default)]

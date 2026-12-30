@@ -108,19 +108,6 @@ left out: v2_task_version.topic_id: a rule about this kind of value (code/sql/sc
 left out: v2_tenant_namespace.control_topic_id: a rule about this kind of value (code/sql/schema/v2.sql:764)
 left out: v2_worker.topic_id: a rule about this kind of value (code/sql/schema/v2.sql:2196)
 left out: apitoken.capabilities: a list of any texts (code/sql/schema/v0.sql:159)
-left out: eventkey.id: no single type bigserial is in these files (code/sql/schema/v0.sql:222)
-left out: internalqueueitem.id: no single type bigserial is in these files (code/sql/schema/v0.sql:255)
-left out: lease.id: no single type bigserial is in these files (code/sql/schema/v0.sql:319)
-left out: logline.id: no single type bigserial is in these files (code/sql/schema/v0.sql:330)
-left out: queue.id: no single type bigserial is in these files (code/sql/schema/v0.sql:346)
-left out: queueitem.id: no single type bigserial is in these files (code/sql/schema/v0.sql:356)
-left out: retryqueueitem.id: no single type bigserial is in these files (code/sql/schema/v0.sql:1942)
-left out: stepdesiredworkerlabel.id: no single type bigserial is in these files (code/sql/schema/v0.sql:476)
-left out: steprun.order: no single type bigserial is in these files (code/sql/schema/v0.sql:522)
-left out: steprunevent.id: no single type bigserial is in these files (code/sql/schema/v0.sql:550)
-left out: steprunresultarchive.order: no single type bigserial is in these files (code/sql/schema/v0.sql:581)
-left out: streamevent.id: no single type bigserial is in these files (code/sql/schema/v0.sql:598)
-left out: timeoutqueueitem.id: no single type bigserial is in these files (code/sql/schema/v0.sql:768)
 left out: v1_concurrency_slot.next_keys: a list of any texts (code/sql/schema/v1-core.sql:1311)
 left out: v1_durable_event_log_entry.satisfied_keys: a list of any texts (code/sql/schema/v1-core.sql:3295)
 left out: v1_payload_offloaded_block_index.block_external_id_range: no single type uuidrange is in these files (code/sql/schema/v1-core.sql:2740)
@@ -147,11 +134,6 @@ left out: v2_task_version.chunk_ranges: no single type int8multirange is in thes
 left out: v2_task_version.event_triggers: a list of any texts (code/sql/schema/v2.sql:963)
 left out: v2_wait_condition.chunk_ranges: no single type int8multirange is in these files (code/sql/schema/v2.sql:1265)
 left out: v2_worker.chunk_ranges: no single type int8multirange is in these files (code/sql/schema/v2.sql:2166)
-left out: workerassignevent.id: no single type bigserial is in these files (code/sql/schema/v0.sql:903)
-left out: workerlabel.id: no single type bigserial is in these files (code/sql/schema/v0.sql:912)
-left out: workflowrundedupe.id: no single type bigserial is in these files (code/sql/schema/v0.sql:998)
-left out: workflowrunstickystate.id: no single type bigserial is in these files (code/sql/schema/v0.sql:1009)
-left out: workflowversion.order: no single type bigserial is in these files (code/sql/schema/v0.sql:1131)
 missing: the SQL type hatchet_resource_id has no Go type
 missing: the SQL type limitresource has no Go type
 missing: the SQL type tenantenvironment has no Go type
@@ -181,4 +163,4 @@ missing: the SQL type workflowpausequeuebehavior has no Go type
 missing: the SQL type workflowtriggercronrefmethods has no Go type
 missing: the SQL type workflowtriggerscheduledrefmethods has no Go type
 not checked: cannot read the rule of the SQL type hatchet_key
-72 match, 0 partly, 0 differ, 28 missing, 351 unnamed, 1 not checked, 82 left out
+72 match, 0 partly, 0 differ, 28 missing, 351 unnamed, 1 not checked, 64 left out

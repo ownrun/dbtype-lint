@@ -37,7 +37,7 @@ text CHECK (v = upper(v) AND v ~ '^[A-Za-z0-9]+$')
 ! text CHECK (v ~* '^a')
 ! text CHECK (v SIMILAR TO 'a%')
 ! text CHECK (length(v) % 2 = 0)
-! text CHECK (NOT (v = 'a'))
+text CHECK (NOT (v = 'a'))
 smallint
 integer CHECK (v > 0)
 integer CHECK (v >= 1 AND v < 100)

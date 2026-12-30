@@ -1,30 +1,8 @@
-left out: t_ds_alert_plugin_instance.id: no single type serial is in these files (code/dolphinscheduler-dao/src/main/resources/sql/dolphinscheduler_postgresql.sql:1121)
-left out: t_ds_alert_send_status.id: no single type serial is in these files (code/dolphinscheduler-dao/src/main/resources/sql/dolphinscheduler_postgresql.sql:1282)
-left out: t_ds_audit_log.id: no single type serial is in these files (code/dolphinscheduler-dao/src/main/resources/sql/dolphinscheduler_postgresql.sql:1216)
-left out: t_ds_cluster.id: no single type serial is in these files (code/dolphinscheduler-dao/src/main/resources/sql/dolphinscheduler_postgresql.sql:1299)
-left out: t_ds_environment.id: no single type serial is in these files (code/dolphinscheduler-dao/src/main/resources/sql/dolphinscheduler_postgresql.sql:1137)
-left out: t_ds_environment_worker_group_relation.id: no single type serial is in these files (code/dolphinscheduler-dao/src/main/resources/sql/dolphinscheduler_postgresql.sql:1156)
-left out: t_ds_fav_task.id: no single type serial is in these files (code/dolphinscheduler-dao/src/main/resources/sql/dolphinscheduler_postgresql.sql:1319)
-left out: t_ds_jdbc_registry_data.id: no single type bigserial is in these files (code/dolphinscheduler-dao/src/main/resources/sql/dolphinscheduler_postgresql.sql:1362)
-left out: t_ds_jdbc_registry_data_change_event.id: no single type bigserial is in these files (code/dolphinscheduler-dao/src/main/resources/sql/dolphinscheduler_postgresql.sql:1401)
-left out: t_ds_jdbc_registry_lock.id: no single type bigserial is in these files (code/dolphinscheduler-dao/src/main/resources/sql/dolphinscheduler_postgresql.sql:1377)
-left out: t_ds_k8s.id: no single type serial is in these files (code/dolphinscheduler-dao/src/main/resources/sql/dolphinscheduler_postgresql.sql:1235)
-left out: t_ds_k8s_namespace.id: no single type serial is in these files (code/dolphinscheduler-dao/src/main/resources/sql/dolphinscheduler_postgresql.sql:1249)
-left out: t_ds_plugin_define.id: no single type serial is in these files (code/dolphinscheduler-dao/src/main/resources/sql/dolphinscheduler_postgresql.sql:1105)
-left out: t_ds_project_resource_authorization.id: no single type serial is in these files (code/dolphinscheduler-dao/src/main/resources/sql/dolphinscheduler_postgresql.sql:1425)
-left out: t_ds_project_user_permission.id: no single type serial is in these files (code/dolphinscheduler-dao/src/main/resources/sql/dolphinscheduler_postgresql.sql:1412)
-left out: t_ds_relation_namespace_user.id: no single type serial is in these files (code/dolphinscheduler-dao/src/main/resources/sql/dolphinscheduler_postgresql.sql:1267)
-left out: t_ds_relation_sub_workflow.id: no single type serial is in these files (code/dolphinscheduler-dao/src/main/resources/sql/dolphinscheduler_postgresql.sql:1327)
-left out: t_ds_serial_command.id: no single type serial is in these files (code/dolphinscheduler-dao/src/main/resources/sql/dolphinscheduler_postgresql.sql:282)
-left out: t_ds_task_group.id: no single type serial is in these files (code/dolphinscheduler-dao/src/main/resources/sql/dolphinscheduler_postgresql.sql:1198)
-left out: t_ds_task_group_queue.id: no single type serial is in these files (code/dolphinscheduler-dao/src/main/resources/sql/dolphinscheduler_postgresql.sql:1172)
-left out: t_ds_task_instance_context.id: no single type serial is in these files (code/dolphinscheduler-dao/src/main/resources/sql/dolphinscheduler_postgresql.sql:871)
-left out: t_ds_workflow_task_lineage.id: no single type serial is in these files (code/dolphinscheduler-dao/src/main/resources/sql/dolphinscheduler_postgresql.sql:1342)
 differ: t_ds_serial_command.workflow_instance_id holds numbers that do not fit into SerialCommand.workflowInstanceId
   = example: 9223372036854775807
 differ: t_ds_worker_group.id holds numbers that do not fit into WorkerGroup.id
   = example: 9223372036854775807
-0 match, 0 partly, 2 differ, 0 missing, 190 unnamed, 0 not checked, 22 left out
+0 match, 0 partly, 2 differ, 0 missing, 190 unnamed, 0 not checked, 0 left out
 differ: t_ds_audit_log.id holds numbers that do not fit into AuditLog.id
   = example: 9223372036854775807
 differ: t_ds_cluster.id holds numbers that do not fit into Cluster.id
