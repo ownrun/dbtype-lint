@@ -18,6 +18,23 @@ use crate::values::bytes::Bytes;
 use crate::values::rule::Rule;
 
 const UNKNOWN: &str = "the linter does not know the type of this field";
+/// Types of Python and Pydantic that are never NULL.
+const KNOWN: &[&str] = &[
+    "str",
+    "EmailStr",
+    "int",
+    "bool",
+    "bytes",
+    "float",
+    "dict",
+    "list",
+    "datetime",
+    "date",
+    "time",
+    "timedelta",
+    "Decimal",
+    "UUID",
+];
 const LIST: &str = "this field holds a list";
 
 /// The types that columns declare: `Enum("a", "b", name="kind")`. Several tables can have the same.
@@ -81,6 +98,11 @@ impl Types {
     }
 }
 
+/// A type of the database whose values nobody can read here.
+pub(super) fn unread(name: &str, place: &Place) -> RustType {
+    RustType::new(name.to_owned(), place.clone(), ByHand)
+}
+
 pub(super) fn named(name: String, path: &std::path::Path) -> Holds {
     Holds::Named {
         name,
@@ -108,7 +130,7 @@ pub(super) struct Field<'a> {
 pub(super) struct Said<'a> {
     pub(super) module: &'a Module,
     pub(super) ty: &'a Expr,
-    takes_null: Option<bool>,
+    pub(super) takes_null: Option<bool>,
     /// `mapped_column(...)` in `Annotated[str, mapped_column(...)]`.
     call: Option<&'a Call>,
 }
@@ -216,17 +238,6 @@ impl Python {
             (None, Some(said)) => self.annotated(field, said, types),
             (None, None) => (Holds::Unclear(UNKNOWN), None),
         };
-        // `Column = partial(Column, nullable=False)` and functions of the project can say more.
-        let is_own = |call: &Call| self.find(field.module, &call.name).is_some();
-        let has_more = |call: &Call| call.has_more || is_own(call);
-        let option = |name: &str| field.call.and_then(|call| call.named(name));
-        let takes_null = match (option("nullable"), option("primary_key"), &said) {
-            (Some(Expr::Flag(nullable)), ..) => Some(*nullable),
-            (Some(_), ..) | (_, Some(_), _) => None,
-            _ if field.call.is_some_and(has_more) => None,
-            (.., Some(said)) => said.takes_null,
-            _ => Some(true),
-        };
         Some(Column {
             field: field.label.clone(),
             name,
@@ -234,7 +245,7 @@ impl Python {
             place: field.place.clone(),
             holds,
             native: Native {
-                takes_null,
+                takes_null: self.takes_null(field, said.as_ref()),
                 basic,
                 is_column: !field.call.is_some_and(|call| call.has_more),
                 is_written: false,
@@ -243,9 +254,31 @@ impl Python {
         })
     }
 
+    pub(super) fn takes_null(&self, field: &Field<'_>, said: Option<&Said<'_>>) -> Option<bool> {
+        // `Column = partial(Column, nullable=False)` and functions of the project can say more.
+        let is_own = |call: &Call| self.find(field.module, &call.name).is_some();
+        let has_more = |call: &Call| call.has_more || is_own(call);
+        let option = |name: &str| field.call.and_then(|call| call.named(name));
+        match (option("nullable"), option("primary_key"), said) {
+            (Some(Expr::Flag(nullable)), ..) => Some(*nullable),
+            (Some(_), ..) | (_, Some(_), _) => None,
+            _ if field.call.is_some_and(has_more) => None,
+            (.., Some(said)) => said.takes_null,
+            _ => Some(true),
+        }
+    }
+
     /// 20 in `String(20)`. `Text(500)` only helps MySQL to choose a type.
     fn longest(&self, module: &Module, ty: &Expr) -> Option<usize> {
-        const TEXTS: &[&str] = &["string", "unicode", "varchar", "nvarchar", "char", "nchar"];
+        const TEXTS: &[&str] = &[
+            "string",
+            "autostring",
+            "unicode",
+            "varchar",
+            "nvarchar",
+            "char",
+            "nchar",
+        ];
         let (module, Expr::Call(call)) = self.follow(module, ty, 0) else {
             return None;
         };
@@ -268,7 +301,7 @@ impl Python {
             _ => return true,
         };
         let last = path.last().map_or("", String::as_str);
-        if path[0] == "sqlalchemy" && last.starts_with(char::is_uppercase) {
+        if matches!(&*path[0], "sqlalchemy" | "sqlmodel") && last.starts_with(char::is_uppercase) {
             return false;
         }
         // `Names.ID` and `Names.ID.value`
@@ -321,10 +354,6 @@ impl Python {
                 }
                 Some(_) => only(Some(false)),
                 None => {
-                    const KNOWN: &[&str] = &[
-                        "str", "int", "bool", "bytes", "float", "dict", "list", "datetime", "date",
-                        "time", "Decimal", "UUID",
-                    ];
                     let is_known = name.last().is_some_and(|last| KNOWN.contains(&&**last));
                     only(is_known.then_some(false))
                 }
@@ -370,6 +399,7 @@ impl Python {
     ) -> Stored {
         const TEXTS: &[&str] = &[
             "string",
+            "autostring",
             "text",
             "unicode",
             "unicodetext",
@@ -402,6 +432,16 @@ impl Python {
             // Such as `EnumText(Status)`. Most of them write the names or the values.
             let given = call.and_then(|call| self.enum_of(module, call.placed().next()?));
             let own = said.and_then(|said| self.enum_of(said.module, said.ty));
+            // `pg_enum(Status, "order_status")` can name the SQL type.
+            if given.is_some()
+                && let Some(call) = call
+            {
+                let texts = call.arguments.iter().filter_map(|(_, one)| match one {
+                    Expr::Text(text) => Some(unread(text, &field.place)),
+                    _ => None,
+                });
+                types.unsure.extend(texts);
+            }
             let why = "the code writes this column with a type of its own";
             let holds = given.or(own).map_or(Holds::Unclear(why), |owner| {
                 named(by_any(&owner.class.name), &owner.class.place.path)
@@ -542,12 +582,22 @@ impl Python {
             _ => None,
         };
         match name.map_or("", String::as_str) {
-            "str" => basic(Values::Text(Rule::any())),
+            "str" | "EmailStr" => basic(Values::Text(Rule::any())),
             "int" => whole(),
             "bool" => (Holds::Bool, Some(Basic::Bool)),
             "bytes" => basic(Values::Bytes(Bytes::any())),
             "list" | "List" | "Sequence" | "set" | "Set" => (Holds::Unclear(LIST), None),
-            _ => (Holds::Unclear(UNKNOWN), None),
+            _ => {
+                // It can be an enum of another package, and the SQL type of that name is its own then.
+                let own = match said.ty {
+                    Expr::Name(name) => name.last().filter(|last| !KNOWN.contains(&&***last)),
+                    _ => None,
+                };
+                types
+                    .unsure
+                    .extend(own.map(|own| unread(own, &field.place)));
+                (Holds::Unclear(UNKNOWN), None)
+            }
         }
     }
 
@@ -560,7 +610,7 @@ impl Python {
             Some(Expr::Text(name)) => Some(name.as_str()),
             _ => None,
         };
-        let unread = |name: &str| RustType::new(name.to_owned(), field.place.clone(), ByHand);
+        let unread = |name: &str| unread(name, &field.place);
         let all: Vec<_> = call.placed().collect();
         if let [only] = all[..]
             && let (module, ty) = self.follow(module, only, 0)

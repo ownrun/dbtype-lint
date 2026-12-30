@@ -1,9 +1,10 @@
-//! Read Python: enums, `Literal` types, and the tables of SQLAlchemy and Django.
+//! Read Python: enums, `Literal` types, and the tables of SQLAlchemy, SQLModel and Django.
 
 mod columns;
 mod django;
 mod enums;
 mod modules;
+mod sqlmodel;
 mod tables;
 pub mod tree;
 
@@ -76,6 +77,9 @@ impl Python {
                         let kind = self.kind(owner, 0);
                         match kind.is_enum {
                             true => found.extend(self.enum_types(owner, kind)),
+                            false if class.is_table => {
+                                rows.extend(self.sqlmodel(owner, &mut types))
+                            }
                             false => {
                                 let row = self.model(owner, &mut types);
                                 rows.extend(row.or_else(|| self.django_model(owner, &mut types)));

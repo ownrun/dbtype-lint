@@ -227,7 +227,7 @@ so a column is compared for those, and the finding says so.
 
 A length such as `varchar(20)` alone, without a `CHECK`, only counts if the code allows longer texts:
 `users.code holds 20 characters, and User.code allows 30`. That can be a rule in the code, `String(30)` of
-SQLAlchemy, or `max_length=30` of Django. The database refuses those texts, or cuts them.
+SQLAlchemy, or `max_length=30` of SQLModel or Django. The database refuses those texts, or cuts them.
 This is always a `maybe`, which `--maybe` prints, since other code can change the text on its way to the column:
 a converter, a hook, a trigger, or the hash of a password. The finding also says what else is not clear, such as
 a check that the linter cannot read. The file for `--known` does not hide it, but the rule `text-length`
@@ -260,11 +260,12 @@ These checks need no rule in the database and no type with a name. They are abou
 - **NULL** is only checked where reading it fails or breaks the type: structs with `FromRow`, `Queryable`
   or `DeriveEntityModel`, Go fields with a `db` tag, TypeScript types, and
   primitive fields of JPA entities, such as `int` in Java and `Int` in Kotlin, and columns of
-  SQLAlchemy with `nullable=False` or a type such as `Mapped[str]`, and fields of Django without `null=True`.
+  SQLAlchemy with `nullable=False` or a type such as `Mapped[str]`, fields of SQLModel without `None`, and
+  fields of Django without `null=True`.
   A column with a default does not count, and neither does one that the code reads with `COALESCE` or `IFNULL`, or that the database
   computes.
 - **A missing column** is only reported if the code names the table, as Diesel, SeaORM, GORM, Bun, Drizzle,
-  Prisma, TypeORM, JPA, Exposed, SQLAlchemy and Django do, and if every migration of the table could be followed.
+  Prisma, TypeORM, JPA, Exposed, SQLAlchemy, SQLModel and Django do, and if every migration of the table could be followed.
   With GORM, Bun and TypeORM, fields of embedded structs and base classes count too.
 - **Values in SQL** are looked for in the texts of the code, in partial indexes, and in rules over several
   columns. `"SELECT id " + "FROM orders"` is read as one text, and `?`, `{}`, `%s` and `${id}` as a value
@@ -450,6 +451,9 @@ Both are read with `--java` and with `--kotlin`. The option only decides the nam
 - **SQLAlchemy:** the fields of a class with `__tablename__`, by `Mapped[...]`, `mapped_column` or `Column`, and
   `Table("orders", metadata, ...)`. Columns of mixins and of bases with `__abstract__` count too. A class without a
   `__tablename__` of its own adds its columns to the table of its base. `db.Model` of Flask-SQLAlchemy works too.
+- **SQLModel:** the fields of a class with `table=True`, also those of its bases. Without `nullable=`, only
+  `Optional` or `| None` allows NULL, and not a default. With `sa_column=Column(...)`, nothing else of the field
+  counts, as in SQLModel itself. A field that a function of your own makes is not compared.
 - **Django:** the fields of a model, also those of its abstract bases.
   - The table is the `db_table`, or the label of the app and the name of the class: `shop_order`. The label is in the
     `AppConfig` of the app, or it is the name of the folder with `models.py`.
@@ -459,8 +463,8 @@ Both are read with `--java` and with `--kotlin`. The option only decides the nam
   - A field class of your own says too little, so only its `null=` counts.
   - If two models have the same table, they are for two databases. If only one has the columns of the table, the
     other one is not compared.
-- **Names or values:** for `Enum(Status)` and `Mapped[Status]`, SQLAlchemy stores the *names*, such as `NEW`, and not
-  the values, such as `new`, unless `values_callable` says so. The messages say `Status by name` or
+- **Names or values:** for `Enum(Status)`, `Mapped[Status]` and `status: Status` of SQLModel, SQLAlchemy stores the
+  *names*, such as `NEW`, and not the values, such as `new`, unless `values_callable` says so. The messages say `Status by name` or
   `Status by value`. If a type of your own or a `type_annotation_map` writes the enum, the linter takes the way that
   shares a value with the SQL.
 - **Schemas:** with `{"schema": "auth"}` in `__table_args__`, or `schema="auth"`, a model of `auth.users` is not
@@ -470,7 +474,7 @@ Both are read with `--java` and with `--kotlin`. The option only decides the nam
 - **Lengths:** `String(30)` or `CharField(max_length=30)` for a `varchar(20)` is a [`maybe`](#lengths). `Text(500)`
   says nothing.
 - **Not read:** Alembic and Django migrations. Give the linter the output of `pg_dump --schema-only`, or the files of
-  `manage.py sqlmigrate`. Also not read are SQLModel, the checks of Pydantic, and the queries of the Django ORM.
+  `manage.py sqlmigrate`. Also not read are the checks of Pydantic, and the queries of the Django ORM.
 
 `len(s)` in Go counts bytes, and lengths in TypeScript, Java and Kotlin count an emoji twice. SQL counts
 characters. Such a check is `partly` read, unless the texts can only be ASCII.

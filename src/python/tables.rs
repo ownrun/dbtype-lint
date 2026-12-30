@@ -39,7 +39,7 @@ fn snake(name: &str) -> String {
 }
 
 /// The call that makes a column, also in `deferred(...)`.
-fn column_call(value: &Expr) -> Option<&Call> {
+pub(super) fn column_call(value: &Expr) -> Option<&Call> {
     let Expr::Call(call) = value else {
         return None;
     };
@@ -192,7 +192,7 @@ impl Python {
     }
 
     /// The name of the table, with its schema if the code says it.
-    fn in_schema(&self, owner: Owner<'_>, name: String, is_shared: bool) -> String {
+    pub(super) fn in_schema(&self, owner: Owner<'_>, name: String, is_shared: bool) -> String {
         let line = self.line(owner).into_iter();
         // The table of a base has arguments of its own.
         let mut line = line.filter(|one| {
