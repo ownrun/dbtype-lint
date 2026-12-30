@@ -117,8 +117,7 @@ pub(super) fn left_out(
     let Some(table) = known.table(&key(name)) else {
         return Vec::new();
     };
-    let last = |name: &str| name.rsplit('.').next().unwrap_or(name).to_owned();
-    if schema.triggered.contains(&last(table)) {
+    if schema.triggered.contains(last(table)) {
         return Vec::new();
     }
     let targets = insert
@@ -132,7 +131,7 @@ pub(super) fn left_out(
         .columns
         .iter()
         .chain(targets)
-        .map(|name| last(&key(name)));
+        .map(|name| last(&key(name)).to_owned());
     let given: BTreeSet<_> = given.collect();
     let prefix = format!("{table}.");
     let has = |own: &String| schema.items.contains_key(&format!("{prefix}{own}"));

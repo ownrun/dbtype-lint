@@ -18,7 +18,7 @@ use sqlparser::keywords::Keyword;
 use sqlparser::tokenizer::{Span, Token, TokenWithSpan, Tokenizer};
 
 use crate::report::Place;
-pub use item::{Item, ValueType, postgres_type};
+pub use item::{Item, ValueType};
 pub use schema::Schema;
 
 /// The words of a rule that can be columns. The type in `'a'::text` and the function in

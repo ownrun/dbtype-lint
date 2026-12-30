@@ -79,7 +79,7 @@ fn refused(schema: &Schema, version: &Version, lines: &[KnownLine]) -> BTreeMap<
     );
     found.extend(written.into_iter().map(|(_, finding)| {
         let place = finding.places.first().map(|(place, _)| place);
-        let place = place.map(|place| format!(" ({}:{})", place.path.display(), place.line));
+        let place = place.map(|place| format!(" ({place})"));
         let text = format!("{}{}", finding.title, place.unwrap_or_default());
         (finding.title, text)
     }));

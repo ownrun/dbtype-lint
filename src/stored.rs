@@ -103,11 +103,10 @@ pub fn findings(schema: &Schema, source: &Crate) -> Vec<(String, Finding)> {
 pub fn is_shared(schema: &Schema, column: &str) -> bool {
     let table = |name: &str| name.rsplit_once('.').map(|(table, _)| table.to_owned());
     let own = table(column).unwrap_or_default();
-    let last = |name: &str| plain(name);
     schema
         .tables
         .keys()
-        .any(|other| *other != own && last(other) == last(&own))
+        .any(|other| *other != own && plain(other) == plain(&own))
 }
 
 fn finding(title: String, item: &Item, sql: &str, field: &Field<'_>, code: &str) -> Finding {

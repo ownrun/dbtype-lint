@@ -26,6 +26,8 @@ use crate::queries::scope::{Scope, scope, table_of};
 use crate::queries::texts::{Text, is_sql, texts};
 use crate::report::{Finding, Kind, Place};
 use crate::sql::database::Database;
+use crate::sql::dropped::words;
+use crate::sql::migrations::last;
 use crate::sql::{Schema, place};
 
 /// How much of the SQL in the code was checked.
@@ -40,9 +42,8 @@ pub struct Coverage {
 pub fn in_schema(schema: &Schema) -> Vec<(String, Finding)> {
     let all = schema.conditions.iter().flat_map(|(table, expr, path)| {
         let mut scope = Scope::default();
-        let last = table.rsplit('.').next().unwrap_or(table);
         let own = BTreeSet::from([table.clone()]);
-        scope.tables.insert(last.to_owned(), own);
+        scope.tables.insert(last(table).to_owned(), own);
         let _ = expr.visit(&mut scope);
         wrong(schema, &scope, |span| place(path, span))
     });
@@ -160,11 +161,9 @@ fn changed(schema: &Schema, files: &[(Arc<Path>, String)]) -> BTreeSet<String> {
     ];
     let texts = texts.filter(|text| changes.iter().any(|one| text.contains(one)));
     let found = texts.flat_map(|text| {
-        let words = text.split(|c: char| !c.is_alphanumeric() && c != '_');
-        let words: BTreeSet<_> = words.collect();
-        let last = |name: &str| words.contains(name.rsplit('.').next().unwrap_or(name));
+        let words = words(&text);
         let names = schema.tables.keys().chain(schema.dropped.tables.keys());
-        let names = names.filter(|name| last(name));
+        let names = names.filter(|name| words.contains(last(name)));
         names.cloned().collect::<Vec<_>>()
     });
     found.collect()

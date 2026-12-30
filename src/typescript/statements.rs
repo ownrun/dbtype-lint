@@ -155,10 +155,10 @@ impl<'a> TypeScript<'a> {
             if let ("Database" | "DB", Shape::Name(ty)) = (owner.as_str(), &shape) {
                 self.tables.insert(ty.clone(), own.clone());
             }
-            let explicit = decorators(field)
+            let own_decorators = decorators(field);
+            let explicit = own_decorators
                 .iter()
                 .find_map(|node| option_of(file, *node, "name"));
-            let own_decorators = decorators(field);
             if is_entity {
                 checks.insert(
                     columns.len(),
@@ -167,7 +167,7 @@ impl<'a> TypeScript<'a> {
             }
             let decorators = own_decorators.iter().map(|node| file.text(*node));
             let decorators: String = decorators.flat_map(str::split_whitespace).collect();
-            let is_optional = children_text(file, field, name).starts_with('?');
+            let is_optional = text_after(file, field, name).starts_with('?');
             // Another class can be the entity, and there the database gets other values.
             let is_converted = decorators.contains("transformer") && !is_entity;
             let shape = if is_converted { Shape::Unknown } else { shape };
@@ -408,7 +408,7 @@ fn option_of(file: File<'_>, node: Node<'_>, name: &str) -> Option<String> {
 }
 
 /// What comes after a part of a node.
-fn children_text<'t>(file: File<'t>, node: Node<'_>, after: Node<'_>) -> &'t str {
+fn text_after<'t>(file: File<'t>, node: Node<'_>, after: Node<'_>) -> &'t str {
     let start = after.end_byte() - node.start_byte();
     file.text(node)
         .get(start..)

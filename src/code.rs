@@ -1,4 +1,4 @@
-//! What the readers of the languages other than Rust share.
+//! What the readers of the languages share. Most of it is for all but Rust.
 
 use std::collections::BTreeSet;
 use std::path::Path;

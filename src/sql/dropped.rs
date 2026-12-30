@@ -121,7 +121,8 @@ impl Dropped {
     }
 }
 
-fn words(text: &str) -> BTreeSet<&str> {
+/// The words of a text, without the signs between them.
+pub(crate) fn words(text: &str) -> BTreeSet<&str> {
     text.split(|c: char| !c.is_alphanumeric() && c != '_')
         .collect()
 }

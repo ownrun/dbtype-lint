@@ -49,6 +49,13 @@ pub(super) struct Owner<'a> {
     pub(super) class: &'a Class,
 }
 
+impl Owner<'_> {
+    /// Whether the file has several classes of this name.
+    pub(super) fn is_unsure(self) -> bool {
+        self.module.unsure.contains(&self.class.name)
+    }
+}
+
 /// Nobody writes longer ways through names and imports.
 const MOST: u8 = 30;
 
@@ -101,9 +108,7 @@ impl Module {
             maps,
         }
     }
-}
 
-impl Module {
     /// The name that an import ends with.
     pub(super) fn last(&self) -> Option<&str> {
         self.parts.last().map(String::as_str)

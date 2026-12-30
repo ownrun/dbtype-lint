@@ -4,11 +4,11 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::Parser;
-use dbtype_lint::check;
 use dbtype_lint::code::Language;
 use dbtype_lint::queries::ignore::{MAYBE, RULES};
 use dbtype_lint::report::{Kind, Printer, github_errors};
 use dbtype_lint::sql::database::Database;
+use dbtype_lint::{Report, check};
 
 /// Check that SQL types and columns accept the same values as their Rust types.
 #[derive(Debug, Parser)]
@@ -81,6 +81,24 @@ struct Arguments {
     verbose: bool,
 }
 
+impl Arguments {
+    fn code(&self) -> (Language, &[PathBuf]) {
+        if !self.go.is_empty() {
+            (Language::Go, &self.go)
+        } else if !self.typescript.is_empty() {
+            (Language::TypeScript, &self.typescript)
+        } else if !self.java.is_empty() {
+            (Language::Java, &self.java)
+        } else if !self.kotlin.is_empty() {
+            (Language::Kotlin, &self.kotlin)
+        } else if !self.python.is_empty() {
+            (Language::Python, &self.python)
+        } else {
+            (Language::Rust, &self.rust)
+        }
+    }
+}
+
 fn ignored(text: &str) -> Result<(String, Option<PathBuf>), String> {
     let (rule, path) = match text.split_once('=') {
         Some((rule, path)) => (rule, Some(PathBuf::from(path))),
@@ -92,21 +110,85 @@ fn ignored(text: &str) -> Result<(String, Option<PathBuf>), String> {
     }
 }
 
+/// The findings, and in the last lines how much was read.
+fn print(report: Report, arguments: &Arguments) {
+    let printer = Printer::new(report.sources, std::io::stdout().is_terminal());
+    if arguments.verbose {
+        report
+            .matches
+            .iter()
+            .for_each(|(name, ty)| println!("match: {name} and {ty}"));
+    }
+    report.partly.iter().for_each(|partly| {
+        let (sql, rust, unread) = (&partly.sql, &partly.rust, &partly.unread);
+        println!(
+            "partly: {sql} accepts all that {rust} accepts, maybe more: {unread} ({})",
+            unread.place
+        );
+    });
+    // They cannot fail, but nobody should think that they are checked.
+    report.left_out.iter().for_each(|(what, place)| {
+        println!("left out: {what} ({place})");
+    });
+    let order = report.order.iter();
+    order.for_each(|line| println!("order: {line}"));
+    report
+        .findings
+        .iter()
+        .filter(|finding| arguments.maybe || finding.kind != Kind::Maybe)
+        .for_each(|finding| println!("{}", printer.print(finding)));
+    let count = |kind: Kind| report.findings.iter().filter(|f| f.kind == kind).count();
+    let known = if arguments.known.is_some() {
+        let outdated = count(Kind::Outdated);
+        format!(", {} known, {outdated} outdated", report.known)
+    } else {
+        String::new()
+    };
+    println!(
+        "{} match, {} partly, {} differ, {} missing, {} unnamed, {} not checked, {} left out{known}",
+        report.matches.len(),
+        report.partly.len(),
+        count(Kind::Differ),
+        count(Kind::Missing),
+        count(Kind::Unnamed),
+        count(Kind::NotChecked),
+        report.left_out.len(),
+    );
+    let skipped = &report.coverage.skipped;
+    if arguments.verbose {
+        for (why, place) in skipped {
+            println!("SQL skipped: {why} ({place})");
+        }
+    }
+    if report.coverage.checked + skipped.len() > 0 {
+        let mut reasons = BTreeMap::new();
+        for (why, _) in skipped {
+            *reasons.entry(*why).or_insert(0) += 1;
+        }
+        let reasons = reasons
+            .iter()
+            .map(|(why, count)| format!(", {count} {why}"));
+        println!(
+            "SQL in the code: {} checked, {} skipped{}",
+            report.coverage.checked,
+            skipped.len(),
+            reasons.collect::<String>()
+        );
+    }
+    let maybe = count(Kind::Maybe);
+    if maybe > 0 {
+        let hint = if arguments.maybe {
+            ""
+        } else {
+            ", see them with --maybe"
+        };
+        println!("Maybe wrong: {maybe}{hint}");
+    }
+}
+
 fn main() -> anyhow::Result<ExitCode> {
     let arguments = Arguments::parse();
-    let (language, code) = if !arguments.go.is_empty() {
-        (Language::Go, &arguments.go)
-    } else if !arguments.typescript.is_empty() {
-        (Language::TypeScript, &arguments.typescript)
-    } else if !arguments.java.is_empty() {
-        (Language::Java, &arguments.java)
-    } else if !arguments.kotlin.is_empty() {
-        (Language::Kotlin, &arguments.kotlin)
-    } else if !arguments.python.is_empty() {
-        (Language::Python, &arguments.python)
-    } else {
-        (Language::Rust, &arguments.rust)
-    };
+    let (language, code) = arguments.code();
     let mut report = check(
         arguments.database,
         &arguments.sql,
@@ -136,86 +218,10 @@ fn main() -> anyhow::Result<ExitCode> {
         let errors = github_errors(&certain);
         errors.iter().for_each(|error| println!("{error}"));
     }
-    let printer = Printer::new(report.sources, std::io::stdout().is_terminal());
-    if arguments.verbose {
-        report
-            .matches
-            .iter()
-            .for_each(|(name, ty)| println!("match: {name} and {ty}"));
-    }
-    report.partly.iter().for_each(|partly| {
-        let (sql, rust, unread) = (&partly.sql, &partly.rust, &partly.unread);
-        println!(
-            "partly: {sql} accepts all that {rust} accepts, maybe more: {unread} ({}:{})",
-            unread.place.path.display(),
-            unread.place.line
-        );
-    });
-    // They cannot fail, but nobody should think that they are checked.
-    report.left_out.iter().for_each(|(what, place)| {
-        println!("left out: {what} ({}:{})", place.path.display(), place.line);
-    });
-    let order = report.order.iter();
-    order.for_each(|line| println!("order: {line}"));
-    report
-        .findings
-        .iter()
-        .filter(|finding| arguments.maybe || finding.kind != Kind::Maybe)
-        .for_each(|finding| println!("{}", printer.print(finding)));
-    let count = |kind: Kind| report.findings.iter().filter(|f| f.kind == kind).count();
-    let known = if arguments.known.is_some() {
-        let outdated = count(Kind::Outdated);
-        format!(", {} known, {outdated} outdated", report.known)
-    } else {
-        String::new()
-    };
-    println!(
-        "{} match, {} partly, {} differ, {} missing, {} unnamed, {} not checked, {} left out{known}",
-        report.matches.len(),
-        report.partly.len(),
-        count(Kind::Differ),
-        count(Kind::Missing),
-        count(Kind::Unnamed),
-        count(Kind::NotChecked),
-        report.left_out.len(),
-    );
-    let skipped = &report.coverage.skipped;
-    if arguments.verbose {
-        for (why, place) in skipped {
-            println!(
-                "SQL skipped: {why} ({}:{})",
-                place.path.display(),
-                place.line
-            );
-        }
-    }
-    if report.coverage.checked + skipped.len() > 0 {
-        let mut reasons = BTreeMap::new();
-        for (why, _) in skipped {
-            *reasons.entry(*why).or_insert(0) += 1;
-        }
-        let reasons = reasons
-            .iter()
-            .map(|(why, count)| format!(", {count} {why}"));
-        println!(
-            "SQL in the code: {} checked, {} skipped{}",
-            report.coverage.checked,
-            skipped.len(),
-            reasons.collect::<String>()
-        );
-    }
-    let maybe = count(Kind::Maybe);
-    if maybe > 0 {
-        let hint = if arguments.maybe {
-            ""
-        } else {
-            ", see them with --maybe"
-        };
-        println!("Maybe wrong: {maybe}{hint}");
-    }
-    Ok(if report.findings.len() == maybe {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
+    let is_wrong = report.findings.iter().any(|one| one.kind != Kind::Maybe);
+    print(report, &arguments);
+    Ok(match is_wrong {
+        true => ExitCode::FAILURE,
+        false => ExitCode::SUCCESS,
     })
 }

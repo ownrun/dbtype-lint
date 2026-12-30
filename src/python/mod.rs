@@ -1,6 +1,8 @@
 //! Read Python: enums, `Literal` types, and the tables of SQLAlchemy, SQLModel and Django.
 
+mod choices;
 mod columns;
+mod declarations;
 mod django;
 mod enums;
 mod modules;
@@ -15,9 +17,10 @@ use std::sync::Arc;
 use crate::code::{File, Language, values_of};
 use crate::compare::plain;
 use crate::python::columns::Types;
+use crate::python::declarations::top;
 use crate::python::enums::is_literal;
 use crate::python::modules::{Module, Owner};
-use crate::python::tree::{Expr, Item, Top, top};
+use crate::python::tree::{Expr, Item, Top};
 use crate::report::Finding;
 use crate::rust::{Definition, RustType};
 

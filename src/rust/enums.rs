@@ -244,8 +244,9 @@ fn used_variants(item: &ItemEnum) -> impl Iterator<Item = &syn::Variant> {
 }
 
 /// The texts of an enum. `sqlx` and Diesel write to the database, so they decide, and SeaORM if
-/// neither they nor `as_str` say something else. Without them, `as_str`, `strum` and `serde` must agree, and `serde` alone only shows what JSON gets. `Display`
-/// can be for people, so it only counts next to a `serde` that agrees.
+/// neither they nor `as_str` say something else. Without them, `as_str`, `strum` and `serde` must
+/// agree, and `serde` alone only shows what JSON gets. `Display` can be for people, so it only counts
+/// next to a `serde` that agrees.
 pub(super) fn enum_rule(
     path: &FilePath,
     item: &ItemEnum,

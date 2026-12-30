@@ -1,7 +1,7 @@
 //! Findings with the source lines they are about.
 
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
+use std::fmt::{self, Write as _};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -12,6 +12,12 @@ pub struct Place {
     pub line: usize,
     pub column: usize,
     pub width: usize,
+}
+
+impl fmt::Display for Place {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}:{}", self.path.display(), self.line)
+    }
 }
 
 /// A part of the source that the linter does not understand. It never guesses.
@@ -92,7 +98,7 @@ fn github_error(finding: &Finding, index: Option<usize>) -> String {
     let mut lines = vec![finding.title.clone()];
     for (number, (place, label)) in finding.places.iter().enumerate() {
         if Some(number) != index {
-            lines.push(format!("{}:{}: {label}", place.path.display(), place.line));
+            lines.push(format!("{place}: {label}"));
             continue;
         }
         // GitHub does not know in which folder the linter runs, and does not follow `..`.
@@ -154,10 +160,8 @@ impl Printer {
             // Writing to a string cannot fail.
             let _written = write!(
                 out,
-                "{:margin$}{arrow} {}:{}:{}\n{:margin$} {bar}\n{} {bar} {line}\n{:margin$} {bar} {:indent$}{} {label}\n",
+                "{:margin$}{arrow} {place}:{}\n{:margin$} {bar}\n{} {bar} {line}\n{:margin$} {bar} {:indent$}{} {label}\n",
                 "",
-                place.path.display(),
-                place.line,
                 place.column,
                 "",
                 place.line,

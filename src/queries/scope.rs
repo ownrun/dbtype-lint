@@ -45,8 +45,7 @@ pub(super) struct Scope {
 impl Scope {
     fn add(&mut self, name: &ObjectName, alias: Option<&str>) {
         let name = key(name);
-        let last = name.rsplit('.').next().unwrap_or(&name).to_owned();
-        let own = alias.map_or(last, str::to_lowercase);
+        let own = alias.map_or_else(|| last(&name).to_owned(), str::to_lowercase);
         self.tables.entry(own).or_default().insert(name);
     }
 

@@ -4,16 +4,12 @@ use std::ops::ControlFlow;
 use std::path::Path;
 use std::sync::Arc;
 
-use sqlparser::ast::{
-    ArrayElemTypeDef, CharacterLength, DataType, Expr, Spanned as _, visit_expressions_mut,
-};
+use sqlparser::ast::{DataType, Expr, Spanned as _, visit_expressions_mut};
 
 use crate::Values;
 use crate::report::{Place, Unreadable};
 use crate::sql::database::{Collation, Database};
-use crate::sql::{key, place};
-use crate::values::amount::Amounts;
-use crate::values::bytes::Bytes;
+use crate::sql::place;
 use crate::values::rule::Rule;
 
 /// An SQL type or a column.
@@ -135,43 +131,4 @@ pub(super) fn located(path: &Arc<Path>, expr: &Expr) -> (Expr, Place) {
         ControlFlow::<()>::Continue(())
     });
     (short, place(path, expr.span()))
-}
-
-/// The type of the values, and whether there is a list of them.
-pub fn postgres_type(data_type: &DataType) -> (ValueType, bool) {
-    let number = |from: i64, to: i64| {
-        let range = (i128::from(from), i128::from(to));
-        ValueType::Known(Values::Number(Amounts::new([range])))
-    };
-    let value = match data_type {
-        DataType::Array(ArrayElemTypeDef::SquareBracket(element, _)) => {
-            return (postgres_type(element).0, true);
-        }
-        DataType::Text => ValueType::Known(Values::Text(Rule::any())),
-        DataType::Varchar(length)
-        | DataType::CharVarying(length)
-        | DataType::CharacterVarying(length) => ValueType::Known(Values::Text(match length {
-            Some(CharacterLength::IntegerLength { length, .. }) => {
-                Rule::length(0, usize::try_from(*length).ok())
-            }
-            _ => Rule::any(),
-        })),
-        DataType::SmallInt(_) | DataType::Int2(_) => number(i16::MIN.into(), i16::MAX.into()),
-        DataType::Int(_) | DataType::Integer(_) | DataType::Int4(_) => {
-            number(i32::MIN.into(), i32::MAX.into())
-        }
-        DataType::BigInt(_) | DataType::Int8(_) => number(i64::MIN, i64::MAX),
-        DataType::Bytea => ValueType::Known(Values::Bytes(Bytes::any())),
-        DataType::Char(_) | DataType::Character(_) => {
-            ValueType::OddText("char(n) ignores spaces at the end, use text or varchar")
-        }
-        DataType::Custom(name, _) => match key(name).as_str() {
-            "bpchar" => ValueType::OddText("bpchar ignores spaces at the end, use text or varchar"),
-            "citext" => ValueType::OddText("citext ignores capitals, Rust does not"),
-            "name" => ValueType::OddText("PostgreSQL cuts a long name instead of refusing it"),
-            name => ValueType::Named(name.to_owned()),
-        },
-        _ => ValueType::Other,
-    };
-    (value, false)
 }
