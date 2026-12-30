@@ -3,12 +3,9 @@ differ: benchmark_summary.output_path can be NULL, and BenchmarkSummaryEntity.ou
 differ: dbgpt_serve_dbgpts_hub.description can be NULL, and ServeEntity.description cannot
 differ: dbgpt_serve_dbgpts_my.type can be NULL, and ServeEntity.type cannot
 differ: dbgpt_serve_dbgpts_my.version can be NULL, and ServeEntity.version cannot
+differ: gpts_app_collection.user_code and GptsAppCollectionEntity.user_code hold other kinds of values
+differ: gpts_conversations.team_mode can be NULL, and GptsConversationsEntity.team_mode cannot
+differ: the table gpts_messages has no column for GptsMessagesEntity.trace_id
 differ: the table dbgpt_serve_flow has no column for ServeEntity.flow_format
 differ: the table dbgpt_serve_flow has no column for ServeEntity.taskflow_source
-not checked: cannot read this statement
-not checked: cannot read this statement
-not checked: cannot read this statement
-not checked: cannot read this statement
-not checked: cannot read this statement
-not checked: cannot read this statement
-0 match, 0 partly, 6 differ, 0 missing, 447 unnamed, 6 not checked, 1 left out
+0 match, 0 partly, 9 differ, 0 missing, 497 unnamed, 0 not checked, 1 left out

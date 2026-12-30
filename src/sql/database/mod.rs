@@ -16,8 +16,8 @@ use crate::values::amount::Amounts;
 use crate::values::bytes::Bytes;
 use crate::values::rule::Rule;
 use words::{
-    cockroach_words, mysql_words, sqlite_words, with_known_not_null, with_short_types,
-    without_lists, without_placeholders,
+    cockroach_words, mysql_words, sqlite_words, with_known_not_null, with_plain_comments,
+    with_short_types, without_lists, without_placeholders,
 };
 pub use words::{is_word, keyword, parts};
 
@@ -92,7 +92,7 @@ impl Database {
         match self {
             Self::Postgres => with_known_not_null(&without_lists(&tokens)),
             Self::Cockroach => cockroach_words(&tokens),
-            Self::Mysql | Self::Mariadb => mysql_words(&tokens),
+            Self::Mysql | Self::Mariadb => mysql_words(&with_plain_comments(tokens)),
             Self::Sqlite => sqlite_words(&with_short_types(&tokens)),
         }
     }

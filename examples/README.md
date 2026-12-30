@@ -82,6 +82,7 @@ The next projects are compared at one commit, and the last column counts what di
 - `NULL`: the column can be NULL, and the field in code cannot. It matters only if a row has NULL.
 - `values`: only one side has a value.
 - `value in SQL`: a query, rule or index uses a value that the column cannot hold.
+- `kind of value`: the column holds numbers and the field holds texts, or the other way round.
 - `size of a number`: the column holds larger numbers than the field.
 - `SET NULL`: the foreign key empties a column that is `NOT NULL`.
 
@@ -116,7 +117,7 @@ Fleet is only sent and never stored, and Formbricks lets nobody choose `members`
 | [zed](https://github.com/zed-industries/zed), the server of a code editor | Rust | PostgreSQL | 0 | 7 | 7 NULL |
 | [authelia](https://github.com/authelia/authelia), a login server | Go | SQLite, MySQL | 0 | 6 | 6 NULL |
 | [vaultwarden](https://github.com/dani-garcia/vaultwarden), a password server | Rust | PostgreSQL, SQLite, MySQL | 0 | 6 | 6 NULL |
-| [db-gpt](https://github.com/eosphoros-ai/DB-GPT), agents for data | Python | MySQL | 0 | 6 | 4 NULL, 2 missing columns |
+| [db-gpt](https://github.com/eosphoros-ai/DB-GPT), agents for data | Python | MySQL | 0 | 9 | 5 NULL, 3 missing columns (the code adds one of them when it runs), 1 kind of value |
 | [boundary](https://github.com/hashicorp/boundary), access to servers | Go | PostgreSQL | 0 | 5 | 5 size of a number |
 | [nexent](https://github.com/ModelEngine-Group/nexent), agents | Python | PostgreSQL | 0 | 4 | 4 NULL |
 | [brn](https://github.com/Brain-up/brn), hearing exercises | Kotlin | PostgreSQL | 0 | 2 | 2 NULL |

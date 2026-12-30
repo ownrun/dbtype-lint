@@ -172,6 +172,55 @@ fn rules_that_ignore_capitals_or_need_more_are_not_guessed() -> anyhow::Result<(
     Ok(())
 }
 
+#[test]
+fn comments_in_double_quotes_are_read() {
+    let first = r#"CREATE TABLE t (id int COMMENT "a, b", v varchar(5) COMMENT "it's ""v""")
+        ENGINE=InnoDB COMMENT="all";"#;
+    let second = r#"ALTER TABLE t MODIFY v varchar(9) COMMENT "longer", COMMENT="none";
+        ALTER TABLE t ADD (w int COMMENT "a, b)", x int COMMENT "x");
+        ALTER TABLE t DROP COLUMN id, COMMENT "drop column v";"#;
+    for database in [Mysql, Mariadb] {
+        let shown = |text: &dyn Fn(&str) -> String| {
+            let mut migrations = Migrations::new(database);
+            for (name, sql) in [("1.sql", first), ("2.sql", second)] {
+                migrations.read(&Arc::from(Path::new(name)), &text(sql));
+            }
+            let mut schema = Schema {
+                database,
+                ..Schema::default()
+            };
+            migrations.finish(&mut schema);
+            assert!(schema.findings.is_empty(), "{:?}", schema.findings);
+            shown(&schema)
+        };
+        let found = shown(&str::to_owned);
+        let names: Vec<_> = found.keys().collect();
+        assert_eq!(names, ["t.v", "t.w", "t.x"]);
+        // The same as without any comment.
+        let plain = |sql: &str| {
+            let mut parts = sql.split('"').step_by(2).collect::<Vec<_>>().concat();
+            for word in [", COMMENT=", ", COMMENT ", "COMMENT=", "COMMENT "] {
+                parts = parts.replace(word, "");
+            }
+            parts
+        };
+        assert_eq!(found, shown(&plain));
+    }
+}
+
+/// Code can fill in a value there, and only a text in single quotes is one of the column.
+#[test]
+fn a_column_with_the_name_comment_is_no_comment() -> anyhow::Result<()> {
+    for database in [Mysql, Mariadb] {
+        let sql = r#"UPDATE t SET comment = "%s""#;
+        let tokens = database
+            .tokens(sql)
+            .map_err(|(_, err)| anyhow::anyhow!(err))?;
+        assert_eq!(database.parse(&tokens)?.to_string(), sql);
+    }
+    Ok(())
+}
+
 /// The databases have the same columns and rules after these files.
 #[test]
 fn migrations_of_other_databases_are_followed() -> anyhow::Result<()> {
