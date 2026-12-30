@@ -72,28 +72,47 @@ jobs:
     strategy:
       matrix:
         include:
-          - { runner: ubuntu-latest, build: x86_64-unknown-linux-musl=Linux-x86_64 }
-          - { runner: ubuntu-24.04-arm, build: aarch64-unknown-linux-musl=Linux-aarch64 }
+          - { name: Linux-x86_64, runner: ubuntu-latest, build: x86_64-unknown-linux-musl=Linux-x86_64 }
+          - { name: Linux-aarch64, runner: ubuntu-24.04-arm, build: aarch64-unknown-linux-musl=Linux-aarch64 }
+          - name: Darwin
+            runner: ubuntu-latest
+            build: aarch64-apple-darwin=Darwin-arm64 x86_64-apple-darwin=Darwin-x86_64
     runs-on: ${{ matrix.runner }}
     env:
       # Each target, with the names of `uname -s` and `uname -m`, so one command finds the right file.
       BUILDS: ${{ matrix.build }}
       CARGO_PROFILE_RELEASE_STRIP: "true"
-    steps: &binary-steps
+    steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: ${{ runner.os }}-${{ runner.arch }}
-      - name: Build
+          key: ${{ matrix.name }}
+      - if: matrix.name == 'Darwin'
+        uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
+        with:
+          tool: cargo-zigbuild@0.25.1
+      # GitHub is often short of runners with macOS. Zig has all that a program for macOS needs.
+      - if: matrix.name == 'Darwin'
+        name: Build for macOS
         run: |
-          case "$BUILDS" in *-musl=*) sudo apt-get install --yes --quiet musl-tools ;; esac
+          echo "ziglang==0.17.1 --hash=sha256:ea6cc5d87b033cf0aedfbc8f9549a908cae6c50ac31f1698188fa48a74524b54" > zig.txt
+          pip install --break-system-packages --quiet --require-hashes --requirement zig.txt
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          # The oldest macOS that each one runs on, which is what Rust takes on a Mac.
+          MACOSX_DEPLOYMENT_TARGET=11.0 cargo zigbuild --locked --release --target aarch64-apple-darwin
+          MACOSX_DEPLOYMENT_TARGET=10.12 cargo zigbuild --locked --release --target x86_64-apple-darwin
+      - if: matrix.name != 'Darwin'
+        name: Build
+        run: |
+          sudo apt-get install --yes --quiet musl-tools
           for build in $BUILDS; do
             rustup target add "${build%=*}"
             cargo build --locked --release --target "${build%=*}"
           done
-      - name: Test
+      - if: matrix.name != 'Darwin'
+        name: Test
         run: |
           for build in $BUILDS; do
             for demo in types go typescript java python; do
@@ -112,25 +131,39 @@ jobs:
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: dbtype-lint-${{ runner.os }}-${{ runner.arch }}
+          name: dbtype-lint-${{ matrix.name }}
           path: dbtype-lint-*.tar.gz
           if-no-files-found: error
           retention-days: 7
 
-  # GitHub is often short of runners with macOS, so only a release waits for one, and it builds both.
-  binaries-macos:
-    if: github.event_name == 'push' && needs.test.outputs.is_new == 'true'
-    needs: test
+  # Only macOS can run its programs. That is done before the merge, so a release never waits for a runner.
+  test-macos:
+    if: github.event_name == 'pull_request'
+    needs: binaries
     runs-on: macos-latest
-    env:
-      BUILDS: aarch64-apple-darwin=Darwin-arm64 x86_64-apple-darwin=Darwin-x86_64
-      CARGO_PROFILE_RELEASE_STRIP: "true"
-    steps: *binary-steps
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dbtype-lint-Darwin
+          path: dist
+      - name: Test
+        run: |
+          for arch in arm64 x86_64; do
+            mkdir "dist/$arch"
+            tar -xzf "dist/dbtype-lint-Darwin-$arch.tar.gz" -C "dist/$arch"
+            for demo in types go typescript java python; do
+              (PATH="$PWD/dist/$arch:$PATH" "examples/demo-$demo/run.sh" || true) |
+                diff "examples/demo-$demo/output.txt" -
+            done
+          done
 
   # A new version in Cargo.toml becomes a release as soon as it is on main and the tests pass.
   release:
     if: github.event_name == 'push'
-    needs: [test, binaries, binaries-macos]
+    needs: [test, binaries]
     runs-on: ubuntu-latest
     permissions:
       contents: write
