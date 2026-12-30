@@ -223,19 +223,21 @@ fn shortest(a: &Rule, b: &Rule, wanted: impl Fn(bool, bool) -> bool) -> Option<(
         BTreeMap::from([((start, Some(String::new())), None)]);
     let mut seen: BTreeSet<Position> = BTreeSet::new();
     let mut count = 0_usize;
-    // The states at an earlier length, and the first limit behind it.
-    let mut earlier: (usize, Option<usize>, Vec<Position>) = (0, None, Vec::new());
+    // The states at an earlier length, the first limit behind it, and for how long to keep them.
+    let mut earlier: (usize, Option<usize>, usize, Vec<Position>) = (0, None, 0, Vec::new());
     while !states.is_empty() {
         // Between two limits, the same states lead to the same states again. So go on right before
         // the next limit, as walking through billions of lengths has no end.
         let limit = limits.range(count.saturating_add(1)..).next().copied();
         if let Some(next) = limit.filter(|_| count > SHOWN) {
-            let (at, before, known) = &earlier;
+            let (at, before, kept, known) = &earlier;
             if *before == limit && states.keys().eq(known) {
                 let round = count - at;
                 count += (next - count) / round * round;
-            } else if *before != limit || count / 2 >= *at {
-                earlier = (count, limit, states.keys().cloned().collect());
+            } else if *before != limit || count - at >= *kept {
+                // Some states never come back, so later ones have to take their place.
+                let kept = if *before == limit { kept * 2 } else { 1 };
+                earlier = (count, limit, kept, states.keys().cloned().collect());
             }
         }
         let found = states.iter().find(|((progress, word), _)| {
@@ -423,6 +425,20 @@ mod tests {
         });
     }
 
+    #[test]
+    fn repetitions_with_a_limit_are_exact() {
+        for (short, written) in [
+            ("^a{1,3}b$", "^(ab|aab|aaab)$"),
+            ("^b(aa|b){0,2}$", "^b(|aa|b|aaaa|aab|baa|bb)$"),
+            ("^(a?b?){0,2}$", "^(a|b|ab|)(a|b|ab|)$"),
+            ("^(a{1,2}b){2,3}$", "^aa?baa?b(aa?b)?$"),
+        ] {
+            let (short, written) = (pattern(short, true), pattern(written, true));
+            assert_ne!(short, Rule::any());
+            assert_eq!(first_difference(&short, &written), None);
+        }
+    }
+
     /// Without a limit, the search must still end and find late differences.
     #[test]
     fn long_and_open_ended_rules_are_compared() {
@@ -443,6 +459,10 @@ mod tests {
             let both = pattern("^(a{6})*$", true).and(&limited).and(&long);
             assert_eq!(first_difference(&even.and(&third).and(&long), &both), None);
         }
+        // Behind the first limit, the states of the shorter rule are still there for a moment.
+        let hex = pattern("^([0-9a-f]{2})*$", true).and(&Rule::length(0, Some(1_000_000_000)));
+        let all = pattern("^([0-9a-f]{2})*$", true).and(&Rule::length(0, Some(4_294_967_295)));
+        assert_eq!(count(&hex, &all), Some(1_000_000_002));
         let split = |before, after| {
             let (before, after) = (Rule::length(1, before), Rule::length(1, after));
             Rule::split('@', before, after)

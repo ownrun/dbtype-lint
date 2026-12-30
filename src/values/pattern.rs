@@ -196,7 +196,7 @@ impl Pattern {
                 Some(either(&parts))
             }
             HirKind::Repetition(repetition) => {
-                let mut whole = empty;
+                let mut whole = empty.clone();
                 for _ in 0..repetition.min {
                     let part = self.part(&repetition.sub)?;
                     whole = self.then(&whole, &part);
@@ -206,14 +206,14 @@ impl Pattern {
                     let more = self.repeated(&part);
                     return Some(self.then(&whole, &more));
                 };
-                for _ in repetition.min..max {
-                    let part = Part {
-                        is_optional: true,
-                        ..self.part(&repetition.sub)?
-                    };
-                    whole = self.then(&whole, &part);
-                }
-                Some(whole)
+                // `a{0,3}` is read as `(a(a(a)?)?)?`. In `a?a?a?`, a text is at many places at once.
+                let copies = (repetition.min..max).map(|_| self.part(&repetition.sub));
+                let copies = copies.collect::<Option<Vec<_>>>()?;
+                let more = copies.iter().rev().fold(empty, |more, copy| Part {
+                    is_optional: true,
+                    ..self.then(copy, &more)
+                });
+                Some(self.then(&whole, &more))
             }
             HirKind::Look(_) => None,
         }
