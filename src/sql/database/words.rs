@@ -209,6 +209,25 @@ pub fn parts(tokens: &[TokenWithSpan]) -> Vec<&[TokenWithSpan]> {
         .collect()
 }
 
+/// `COMMENT "text"` and `COMMENT = "text"` with single quotes, the only ones that the parser takes there.
+/// In a query, `comment` is a column.
+pub(super) fn with_plain_comments(mut tokens: Vec<TokenWithSpan>) -> Vec<TokenWithSpan> {
+    let first = tokens.first().and_then(keyword);
+    if !matches!(first, Some(Keyword::CREATE | Keyword::ALTER)) {
+        return tokens;
+    }
+    for at in 1..tokens.len() {
+        let is_equal = at > 1 && tokens[at - 1].token == Token::Eq;
+        let word = &tokens[if is_equal { at - 2 } else { at - 1 }];
+        if keyword(word) == Some(Keyword::COMMENT)
+            && let Token::DoubleQuotedString(text) = &tokens[at].token
+        {
+            tokens[at].token = Token::SingleQuotedString(text.clone());
+        }
+    }
+    tokens
+}
+
 pub(super) fn mysql_words(tokens: &[TokenWithSpan]) -> Vec<TokenWithSpan> {
     let mut kept: Vec<TokenWithSpan> = Vec::new();
     let is_create = tokens.first().and_then(keyword) == Some(Keyword::CREATE);
