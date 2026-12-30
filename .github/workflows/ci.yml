@@ -72,13 +72,12 @@ jobs:
     strategy:
       matrix:
         include:
-          - { runner: ubuntu-latest, target: x86_64-unknown-linux-musl, system: Linux-x86_64 }
-          - { runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, system: Linux-aarch64 }
+          - { runner: ubuntu-latest, build: x86_64-unknown-linux-musl=Linux-x86_64 }
+          - { runner: ubuntu-24.04-arm, build: aarch64-unknown-linux-musl=Linux-aarch64 }
     runs-on: ${{ matrix.runner }}
-    env: &binary-env
-      TARGET: ${{ matrix.target }}
-      # The names of `uname -s` and `uname -m`, so one command finds the right file.
-      SYSTEM: ${{ matrix.system }}
+    env:
+      # Each target, with the names of `uname -s` and `uname -m`, so one command finds the right file.
+      BUILDS: ${{ matrix.build }}
       CARGO_PROFILE_RELEASE_STRIP: "true"
     steps: &binary-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -86,42 +85,46 @@ jobs:
           persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: ${{ matrix.target }}
+          key: ${{ runner.os }}-${{ runner.arch }}
       - name: Build
         run: |
-          case "$TARGET" in *-musl) sudo apt-get install --yes --quiet musl-tools ;; esac
-          rustup target add "$TARGET"
-          cargo build --locked --release --target "$TARGET"
+          case "$BUILDS" in *-musl=*) sudo apt-get install --yes --quiet musl-tools ;; esac
+          for build in $BUILDS; do
+            rustup target add "${build%=*}"
+            cargo build --locked --release --target "${build%=*}"
+          done
       - name: Test
         run: |
-          export PATH="$PWD/target/$TARGET/release:$PATH"
-          for demo in types go typescript java python; do
-            (examples/demo-$demo/run.sh || true) | diff "examples/demo-$demo/output.txt" -
+          for build in $BUILDS; do
+            for demo in types go typescript java python; do
+              (PATH="$PWD/target/${build%=*}/release:$PATH" "examples/demo-$demo/run.sh" || true) |
+                diff "examples/demo-$demo/output.txt" -
+            done
           done
       - name: Pack
         run: |
-          mkdir dist
-          cp LICENSE "target/$TARGET/release/dbtype-lint" dist
-          .github/licenses.sh "$TARGET" > dist/THIRD-PARTY.txt
-          tar -czf "dbtype-lint-$SYSTEM.tar.gz" -C dist dbtype-lint LICENSE THIRD-PARTY.txt
+          for build in $BUILDS; do
+            target=${build%=*}
+            mkdir -p "dist/$target"
+            cp LICENSE "target/$target/release/dbtype-lint" "dist/$target"
+            .github/licenses.sh "$target" > "dist/$target/THIRD-PARTY.txt"
+            tar -czf "dbtype-lint-${build#*=}.tar.gz" -C "dist/$target" dbtype-lint LICENSE THIRD-PARTY.txt
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: dbtype-lint-${{ matrix.system }}
-          path: dbtype-lint-${{ matrix.system }}.tar.gz
+          name: dbtype-lint-${{ runner.os }}-${{ runner.arch }}
+          path: dbtype-lint-*.tar.gz
           if-no-files-found: error
           retention-days: 7
 
-  # GitHub is often short of runners with macOS, so only a release waits for them.
+  # GitHub is often short of runners with macOS, so only a release waits for one, and it builds both.
   binaries-macos:
     if: github.event_name == 'push' && needs.test.outputs.is_new == 'true'
     needs: test
-    strategy:
-      matrix:
-        include:
-          - { target: aarch64-apple-darwin, system: Darwin-arm64 }
-          - { target: x86_64-apple-darwin, system: Darwin-x86_64 }
     runs-on: macos-latest
-    env: *binary-env
+    env:
+      BUILDS: aarch64-apple-darwin=Darwin-arm64 x86_64-apple-darwin=Darwin-x86_64
+      CARGO_PROFILE_RELEASE_STRIP: "true"
     steps: *binary-steps
 
   # A new version in Cargo.toml becomes a release as soon as it is on main and the tests pass.
