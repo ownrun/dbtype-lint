@@ -1,6 +1,8 @@
 //! The values that the types of each database hold.
 
-use sqlparser::ast::{ArrayElemTypeDef, BinaryLength, CharacterLength, DataType, EnumMember};
+use sqlparser::ast::{
+    ArrayElemTypeDef, BinaryLength, CharacterLength, DataType, EnumMember, ObjectName,
+};
 
 use crate::Values;
 use crate::sql::{ValueType, key};
@@ -28,6 +30,16 @@ fn varying(length: Option<&CharacterLength>) -> ValueType {
     })
 }
 
+/// The bits of a whole number that the database counts itself. `"Serial"` is a type of the project.
+pub(super) fn serial(name: &ObjectName) -> Option<u32> {
+    match name.to_string().to_lowercase().as_str() {
+        "smallserial" | "serial2" => Some(16),
+        "serial" | "serial4" => Some(32),
+        "bigserial" | "serial8" => Some(64),
+        _ => None,
+    }
+}
+
 /// The type of the values, and whether there is a list of them.
 pub(super) fn postgres_type(data_type: &DataType) -> (ValueType, bool) {
     let number = |from: i64, to: i64| numbers(from.into(), to.into());
@@ -46,9 +58,12 @@ pub(super) fn postgres_type(data_type: &DataType) -> (ValueType, bool) {
         DataType::BigInt(_) | DataType::Int8(_) => number(i64::MIN, i64::MAX),
         DataType::Bytea => ValueType::Known(Values::Bytes(Bytes::any())),
         DataType::Char(_) | DataType::Character(_) => ValueType::OddText(CUT),
+        DataType::Custom(name, _) if serial(name).is_some() => serial(name)
+            .map_or(ValueType::Other, |bits| {
+                ValueType::Known(Values::Number(Amounts::signed(bits)))
+            }),
         DataType::Custom(name, _) => match key(name).as_str() {
             "bpchar" => ValueType::OddText("bpchar ignores spaces at the end, use text or varchar"),
-            "citext" => ValueType::OddText("citext ignores capitals, Rust does not"),
             "name" => ValueType::OddText("PostgreSQL cuts a long name instead of refusing it"),
             name => ValueType::Named(name.to_owned()),
         },

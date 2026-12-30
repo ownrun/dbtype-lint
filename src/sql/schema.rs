@@ -17,7 +17,7 @@ use crate::report::{Finding, Kind, Place, Unreadable};
 use crate::sql::database::{Database, is_computed, table_collation};
 use crate::sql::dropped::Dropped;
 use crate::sql::item::located;
-use crate::sql::migrations::{is_in, last};
+use crate::sql::migrations::{attached, is_in, last};
 use crate::sql::unique::Uniques;
 use crate::sql::{Item, MODIFIERS, ValueType, key, place, triggered, values_in};
 
@@ -85,6 +85,9 @@ impl Schema {
         let [(verb, start), (object, _)] = words[..] else {
             return;
         };
+        if let Some((whole, part)) = attached(tokens) {
+            return self.attach(&whole, &part);
+        }
         let is_type_or_table = matches!(object, Keyword::TABLE | Keyword::DOMAIN | Keyword::TYPE);
         if verb == Keyword::DROP && is_type_or_table {
             return self.drop_item(path, start, tokens);
@@ -338,6 +341,43 @@ impl Schema {
                 }
                 _ => {}
             });
+    }
+
+    /// `pg_dump` writes a partition as a table of its own first. Most of them repeat the columns and
+    /// rules of the whole table. One with rules of its own stays.
+    fn attach(&mut self, whole: &str, part: &str) {
+        let is_own = |name: &str, end: &str, table: &str| {
+            let parts = name.rsplit_once(end);
+            parts.is_some_and(|(own, _)| own.strip_prefix("public.").unwrap_or(own) == table)
+        };
+        let is_table = |name: &str, table: &str| is_own(&format!("{name}."), ".", table);
+        let has_all = |table: &str| {
+            let mut tables = self.tables.iter();
+            tables.any(|(name, has_all)| *has_all && is_table(name, table))
+        };
+        let all = |table: &str| {
+            let columns = self.items.iter();
+            let columns = columns.filter(|(name, item)| !item.is_type && is_own(name, ".", table));
+            let columns = columns.map(|(name, item)| format!("{}: {}", last(name), item.shown()));
+            let conditions = self.conditions.iter();
+            let conditions = conditions.filter(|(name, ..)| is_table(name, table));
+            let left_out = self.left_out.iter();
+            let left_out = left_out.filter(|(what, _)| is_own(what, ": ", table));
+            columns
+                .chain(conditions.map(|(_, rule, _)| rule.to_string()))
+                .chain(left_out.filter_map(|(what, _)| Some(what.rsplit_once(": ")?.1.to_owned())))
+                .collect::<BTreeSet<_>>()
+        };
+        if !has_all(whole) || !has_all(part) || all(whole) != all(part) {
+            return;
+        }
+        self.items
+            .retain(|name, item| item.is_type || !is_own(name, ".", part));
+        self.conditions.retain(|(name, ..)| !is_table(name, part));
+        self.left_out.retain(|(what, _)| !is_own(what, ": ", part));
+        for (name, has_all) in &mut self.tables {
+            *has_all &= !is_table(name, part);
+        }
     }
 
     /// `ALTER TABLE users ALTER COLUMN name SET NOT NULL`, and the condition of an index.

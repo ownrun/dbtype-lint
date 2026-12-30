@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
+use anyhow::Context as _;
 use common::lint;
 use dbtype_lint::Values;
 use dbtype_lint::sql::Schema;
@@ -103,6 +104,12 @@ fn texts_are_read_like_the_database_does() -> anyhow::Result<()> {
         ),
         (Mysql, "v TEXT CHECK (length(v) > 0)", &["é"], &[""]),
         (
+            Mariadb,
+            "v TEXT COLLATE utf8mb4_bin CHECK (!(v like 'b%') and !(v like 'c%'))",
+            &["a"],
+            &["b", "cc"],
+        ),
+        (
             Mysql,
             "v TEXT CHECK (v = 'a') NOT ENFORCED",
             &["a", "b"],
@@ -138,6 +145,10 @@ fn numbers_have_the_size_that_the_database_gives_them() -> anyhow::Result<()> {
         (Mysql, "v TINYINT UNSIGNED", 0, 255),
         (Mysql, "v MEDIUMINT", -8_388_608, 8_388_607),
         (Mysql, "v BIGINT UNSIGNED CHECK (v > 0)", 1, u64::MAX.into()),
+        (Mysql, "v INT CHECK (`v` between -(5) and -(1))", -5, -1),
+        (Postgres, "v bigserial", i64::MIN.into(), i64::MAX.into()),
+        (Postgres, "v smallserial", i16::MIN.into(), i16::MAX.into()),
+        (Cockroach, "v serial", i64::MIN.into(), i64::MAX.into()),
     ];
     for (database, column, first, last) in cases {
         let Ok(Values::Number(amounts)) = values(database, column)? else {
@@ -167,6 +178,15 @@ fn rules_that_ignore_capitals_or_need_more_are_not_guessed() -> anyhow::Result<(
         ),
         (Mysql, "v CHAR(2)"),
         (Mysql, "v TINYTEXT"),
+        (Mysql, "v INT CHECK (NOT v)"),
+        (Mariadb, "v INT CHECK (`v` MOD 2 = 0)"),
+        (Cockroach, "v serial_kind"),
+        (Postgres, "v extensions.citext CHECK (v <> 'a')"),
+        (
+            Postgres,
+            "v TEXT CHECK (NOT (v LIKE ANY (ARRAY['a%', 'b%'])))",
+        ),
+        (Postgres, "v INTEGER CHECK (NOT (v % 2 = 0 OR v * 2 = 6))"),
     ];
     for (database, column) in cases {
         assert!(values(database, column)?.is_err(), "{column}");
@@ -257,6 +277,131 @@ fn migrations_of_other_databases_are_followed() -> anyhow::Result<()> {
 }
 
 /// What the linter makes of each column, type and rule.
+/// A type of the project wins over one of PostgreSQL or an extension with a similar name.
+#[test]
+fn own_types_keep_their_rules() -> anyhow::Result<()> {
+    for (create, ty) in [
+        (
+            "CREATE DOMAIN app.citext AS text CHECK (VALUE IN ('a'))",
+            "app.citext",
+        ),
+        ("CREATE TYPE \"Serial\" AS ENUM ('a')", "\"Serial\""),
+    ] {
+        for database in [Postgres, Cockroach] {
+            let mut schema = Schema {
+                database,
+                ..Schema::default()
+            };
+            let text = format!("{create}; CREATE TABLE t (v {ty} NOT NULL)");
+            schema.read(&Arc::from(Path::new("t.sql")), &text);
+            let item = schema.items.get("t.v").context("no column")?;
+            let values = schema
+                .values(item)
+                .map_err(|err| anyhow::anyhow!(err.what))?;
+            assert!(
+                matches!(&values, Values::Text(rule) if rule.accepts("a") && !rule.accepts("b"))
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Reading such a rule doubles the work with each pair.
+#[test]
+fn a_long_rule_behind_not_is_not_read() -> anyhow::Result<()> {
+    let rule = |count: usize| {
+        let pairs = (0..count).map(|at| format!("(v LIKE 'a{at}%' AND v LIKE '%b{at}')"));
+        let pairs: Vec<_> = pairs.collect();
+        format!("v text CHECK (NOT ({}))", pairs.join(" OR "))
+    };
+    assert!(values(Postgres, &rule(3))?.is_ok());
+    assert!(values(Postgres, &rule(30))?.is_err());
+    Ok(())
+}
+
+/// A partition with a rule of its own stays, and one whose whole table is not in the dump.
+#[test]
+fn only_partitions_without_own_rules_are_left_out() {
+    let whole = "CREATE TABLE logs (id integer, level text NOT NULL) PARTITION BY LIST (id);";
+    let attach = "ALTER TABLE ONLY logs ATTACH PARTITION old.logs FOR VALUES IN (1);";
+    let own = "CREATE TABLE old.logs (id integer, level text NOT NULL CHECK (level = 'a'));";
+    let plain = "CREATE TABLE old.logs (id integer, level text NOT NULL);";
+    let maybe = "CREATE TABLE old.logs (id integer, level text);";
+    for (text, is_there) in [
+        (format!("{whole}{own}{attach}"), true),
+        (format!("{whole}{maybe}{attach}"), true),
+        (format!("{plain}{attach}"), true),
+        (format!("{whole}{plain}{attach}"), false),
+    ] {
+        let path: Arc<Path> = Arc::from(Path::new("1.sql"));
+        let mut read = Schema::default();
+        read.read(&path, &text);
+        let mut migrations = Migrations::new(Postgres);
+        migrations.read(&path, &text);
+        let mut followed = Schema::default();
+        migrations.finish(&mut followed);
+        for schema in [&read, &followed] {
+            assert_eq!(
+                schema.items.contains_key("old.logs.level"),
+                is_there,
+                "{text}"
+            );
+        }
+    }
+}
+
+/// The old name of a partition is free after `RENAME`.
+#[test]
+fn a_table_can_take_the_name_of_its_partition() {
+    let text = "CREATE TABLE events (id bigint NOT NULL);\
+                CREATE TABLE events_new (id bigint NOT NULL) PARTITION BY RANGE (id);\
+                ALTER TABLE events_new ATTACH PARTITION events DEFAULT;\
+                ALTER TABLE events RENAME TO events_default;\
+                ALTER TABLE events_new RENAME TO events;\
+                ALTER TABLE events ADD COLUMN note text;";
+    let mut migrations = Migrations::new(Postgres);
+    migrations.read(&Arc::from(Path::new("1.sql")), text);
+    let mut schema = Schema::default();
+    migrations.finish(&mut schema);
+    let names: Vec<_> = shown(&schema).into_keys().collect();
+    assert_eq!(names, ["events.id", "events.note"]);
+}
+
+/// Each file comes from a real dump.
+#[test]
+fn dumps_say_the_same_as_the_first_statements() {
+    let of = |database, text: &str| {
+        let mut schema = Schema {
+            database,
+            ..Schema::default()
+        };
+        schema.read(&Arc::from(Path::new("t.sql")), text);
+        assert!(schema.findings.is_empty(), "{:?}", schema.findings);
+        schema
+    };
+    let json = "CREATE TABLE `t` (`Data` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL \
+                CHECK (json_valid(`Data`)))";
+    let first = of(Mariadb, "CREATE TABLE t (Data json DEFAULT NULL)");
+    assert_eq!(shown(&of(Mariadb, json)), shown(&first));
+
+    let dump = "CREATE TABLE public.logs (at date NOT NULL, level text, \
+                CONSTRAINT logs_check CHECK ((level <> ''::text))) PARTITION BY RANGE (at);\n\
+                CREATE TABLE public.logs_1 (at date NOT NULL, level text, \
+                CONSTRAINT logs_check CHECK ((level <> ''::text)));\n\
+                ALTER TABLE ONLY public.logs ATTACH PARTITION public.logs_1 \
+                FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');";
+    let names: Vec<_> = shown(&of(Postgres, dump)).into_keys().collect();
+    assert_eq!(names, ["logs.at", "logs.level"]);
+
+    let path: Arc<Path> = Arc::from(Path::new("1.sql"));
+    let mut migrations = Migrations::new(Postgres);
+    migrations.read(&path, dump);
+    let mut followed = Schema::default();
+    migrations.finish(&mut followed);
+    let names: Vec<_> = shown(&followed).into_keys().collect();
+    assert_eq!(names, ["logs.at", "logs.level"]);
+}
+
 fn shown(schema: &Schema) -> BTreeMap<String, String> {
     let items = schema.items.iter().map(|(name, item)| {
         let values = schema.values(item).map_err(|err| err.what);
@@ -306,11 +451,8 @@ fn migrations_give_the_schema_of_the_database() -> anyhow::Result<()> {
             .collect();
         let (followed, real) = (shown(&followed), shown(&real));
         let names: BTreeSet<_> = followed.keys().chain(real.keys()).collect();
-        // A partition is left out, it has the rules of its table. CockroachDB adds a hidden key.
-        for item in names
-            .into_iter()
-            .filter(|name| !name.starts_with("parts_1.") && !name.ends_with(".rowid"))
-        {
+        // CockroachDB adds a hidden key.
+        for item in names.into_iter().filter(|name| !name.ends_with(".rowid")) {
             let (ours, theirs) = (followed.get(item), real.get(item));
             if ours != theirs {
                 wrong.push(format!("{item}\n  ours: {ours:?}\n  real: {theirs:?}"));

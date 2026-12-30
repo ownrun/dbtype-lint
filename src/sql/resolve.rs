@@ -39,7 +39,9 @@ impl Schema {
     /// The name of a type that is not in the files, or that several types have.
     pub fn unknown_type<'a>(&self, item: &'a Item) -> Option<&'a str> {
         match &item.data_type {
-            ValueType::Named(name) if self.find_type(name).is_none() => Some(name),
+            ValueType::Named(name) if self.find_type(name).is_none() && !is_citext(name) => {
+                Some(name)
+            }
             _ => None,
         }
     }
@@ -86,7 +88,10 @@ impl Schema {
     fn odd_text(&self, item: &Item) -> Option<&'static str> {
         match &item.data_type {
             ValueType::OddText(why) => Some(why),
-            ValueType::Named(name) => self.odd_text(self.items.get(self.find_type(name)?)?),
+            ValueType::Named(name) => match self.find_type(name) {
+                Some(base) => self.odd_text(self.items.get(base)?),
+                None => is_citext(name).then_some("citext ignores capitals, Rust does not"),
+            },
             _ => None,
         }
     }
@@ -132,7 +137,9 @@ impl Schema {
         if let Some(doubt) = item.doubt.as_ref().or(item.retyped.as_ref()) {
             return Err(doubt.clone());
         }
-        if let ValueType::OddText(why) = &item.data_type {
+        if self.base(item).is_none()
+            && let Some(why) = self.odd_text(item)
+        {
             return Err(refuse(why));
         }
         let base = match (&item.data_type, self.base(item)) {
@@ -177,4 +184,9 @@ impl Schema {
             _ => Ok(values),
         }
     }
+}
+
+/// The type of an extension, which can be in a schema of its own.
+fn is_citext(name: &str) -> bool {
+    name.rsplit('.').next() == Some("citext")
 }

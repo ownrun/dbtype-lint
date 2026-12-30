@@ -14,7 +14,7 @@ use crate::sql::ValueType;
 use crate::values::bytes::Bytes;
 use crate::values::rule::Rule;
 pub use pattern::mysql_pattern;
-use types::{mysql_type, numbers, postgres_type, sqlite_type, texts};
+use types::{mysql_type, numbers, postgres_type, serial, sqlite_type, texts};
 use words::{
     cockroach_words, mysql_words, sqlite_words, with_known_not_null, with_plain_comments,
     with_short_types, without_lists, without_placeholders,
@@ -195,6 +195,10 @@ impl Database {
                 DataType::String(length) => {
                     let length = length.and_then(|length| usize::try_from(length).ok());
                     (texts(Rule::length(0, length)), false)
+                }
+                // It has 64 bits, whatever the name says.
+                DataType::Custom(name, _) if serial(name).is_some() => {
+                    (numbers(i64::MIN.into(), i64::MAX.into()), false)
                 }
                 DataType::Bytes(_) => (ValueType::Known(Values::Bytes(Bytes::any())), false),
                 _ => postgres_type(data_type),

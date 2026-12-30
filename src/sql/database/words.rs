@@ -228,6 +228,21 @@ pub(super) fn with_plain_comments(mut tokens: Vec<TokenWithSpan>) -> Vec<TokenWi
     tokens
 }
 
+/// `!(a = 1)` without more behind it, as `!(a) = 1` compares the result of `!(a)`.
+fn is_whole(rest: &[TokenWithSpan]) -> bool {
+    let mut depth = 0;
+    let end = rest.iter().position(|token| {
+        depth += opened(token);
+        depth == 0
+    });
+    let Some(end) = end.filter(|end| *end > 0) else {
+        return false;
+    };
+    rest.get(end + 1).is_none_or(|next| {
+        next.token == Token::RParen || matches!(keyword(next), Some(Keyword::AND | Keyword::OR))
+    })
+}
+
 pub(super) fn mysql_words(tokens: &[TokenWithSpan]) -> Vec<TokenWithSpan> {
     let mut kept: Vec<TokenWithSpan> = Vec::new();
     let is_create = tokens.first().and_then(keyword) == Some(Keyword::CREATE);
@@ -279,6 +294,22 @@ pub(super) fn mysql_words(tokens: &[TokenWithSpan]) -> Vec<TokenWithSpan> {
             kept.push(with(token, Token::make_keyword("CONSTRAINT")));
             kept.push(tokens[at + 2].clone());
             at += 5;
+            continue;
+        }
+        // MariaDB writes `NOT` and `%` like this into a dump.
+        let is_value = |token: &TokenWithSpan| match &token.token {
+            Token::Word(word) => word.quote_style.is_some() || word.keyword == Keyword::NoKeyword,
+            token => matches!(token, Token::RParen | Token::Number(..)),
+        };
+        let sign = match token.token {
+            Token::ExclamationMark if is_whole(&tokens[at + 1..]) => {
+                Some(Token::make_keyword("NOT"))
+            }
+            _ => (is_word(token, "MOD") && kept.last().is_some_and(is_value)).then_some(Token::Mod),
+        };
+        if let Some(sign) = sign {
+            kept.push(with(token, sign));
+            at += 1;
             continue;
         }
         let other = match keyword(token) {

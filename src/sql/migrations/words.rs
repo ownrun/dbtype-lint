@@ -165,12 +165,29 @@ pub(super) fn condition(tokens: &[TokenWithSpan]) -> Option<usize> {
 /// The name in a statement such as `ALTER TABLE IF EXISTS ONLY app.users`.
 pub(super) fn name_of(tokens: &[TokenWithSpan]) -> String {
     let skipped = [Keyword::IF, Keyword::NOT, Keyword::EXISTS, Keyword::ONLY];
-    let mut words = tokens
+    let words = tokens
         .iter()
         .filter(|token| !matches!(token.token, Token::Whitespace(_)))
         .skip_while(|token| !keyword(token).is_some_and(|word| OBJECTS.contains(&word)))
         .skip(1)
-        .skip_while(|token| keyword(token).is_some_and(|word| skipped.contains(&word)))
+        .skip_while(|token| keyword(token).is_some_and(|word| skipped.contains(&word)));
+    first_name(words)
+}
+
+/// `events` and `events_2026` in `ALTER TABLE events ATTACH PARTITION events_2026`.
+pub fn attached(tokens: &[TokenWithSpan]) -> Option<(String, String)> {
+    let words = tokens
+        .iter()
+        .filter(|token| !matches!(token.token, Token::Whitespace(_)));
+    let mut start = words.clone().filter_map(keyword);
+    let is_table = start.next() == Some(Keyword::ALTER) && start.next() == Some(Keyword::TABLE);
+    let mut words = words.skip_while(|token| !is_word(token, "ATTACH")).skip(1);
+    let is_part = is_table && words.next().and_then(keyword) == Some(Keyword::PARTITION);
+    is_part.then(|| (name_of(tokens), first_name(words)))
+}
+
+fn first_name<'a>(words: impl Iterator<Item = &'a TokenWithSpan>) -> String {
+    let mut words = words
         .take_while(|token| matches!(token.token, Token::Word(_) | Token::Period))
         .peekable();
     let mut name = String::new();

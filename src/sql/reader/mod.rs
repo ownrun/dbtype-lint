@@ -3,11 +3,12 @@
 mod patterns;
 
 use std::cell::RefCell;
+use std::ops::ControlFlow;
 use std::path::Path;
 use std::sync::Arc;
 
 use sqlparser::ast::{
-    BinaryOperator, DataType, Expr, InTarget, Spanned as _, UnaryOperator, Value,
+    BinaryOperator, DataType, Expr, InTarget, Spanned as _, UnaryOperator, Value, visit_expressions,
 };
 
 use crate::report::Unreadable;
@@ -78,9 +79,13 @@ impl Reader<'_> {
             || self.is(expr, "length(value)")
     }
 
-    /// Without the spaces at both ends.
+    fn is_any(&self, expr: &Expr, forms: &[&str]) -> bool {
+        forms.iter().any(|form| self.is(expr, form))
+    }
+
+    /// Without the spaces at both ends. `pg_dump` writes the last form for `trim(value)`.
     fn is_trimmed(&self, expr: &Expr) -> bool {
-        self.is(expr, "btrim(value)") || self.is(expr, "trim(value)")
+        self.is_any(expr, &["btrim(value)", "trim(value)", "trim(both value)"])
     }
 
     fn is_trimmed_length(&self, expr: &Expr) -> bool {
@@ -88,7 +93,7 @@ impl Reader<'_> {
         let is = |form: &str, trim: &str| self.is(expr, &format!("{form}({trim}(value))"));
         forms
             .iter()
-            .any(|form| is(form, "btrim") || is(form, "trim"))
+            .any(|form| is(form, "btrim") || is(form, "trim") || is(form, "trim(both"))
     }
 
     /// Letters in a rule accept other capitals too, so it is not what it says.
@@ -181,6 +186,14 @@ impl Reader<'_> {
         let plain = match expr {
             Expr::Nested(inner) => return self.amount(inner),
             Expr::Cast { expr: inner, .. } => return self.amount(inner),
+            // mysqldump writes `-(5)`.
+            Expr::UnaryOp {
+                op: UnaryOperator::Minus,
+                expr: inner,
+            } if matches!(**inner, Expr::Nested(_)) => {
+                let negative = self.amount(inner)?.checked_neg();
+                return negative.map_or_else(|| self.refuse(expr, "this number is too large"), Ok);
+            }
             _ => expr.to_string().replace(['\'', ' '], ""),
         };
         plain.parse().or_else(|_not_a_number| {
@@ -229,6 +242,9 @@ impl Reader<'_> {
 
     pub(super) fn bytes(&self, expr: &Expr) -> Result<Bytes, Unreadable> {
         let expr = self.without_null(expr);
+        if let Some(plain) = without_not(expr) {
+            return self.bytes(&plain);
+        }
         use BinaryOperator as Op;
         // The last two are the same function without the words of the standard.
         let is_first = |expr: &Expr| {
@@ -268,6 +284,9 @@ impl Reader<'_> {
     /// Read a rule about a number, or about a length in bytes.
     pub(super) fn amounts(&self, expr: &Expr, subject: &[&str]) -> Result<Amounts, Unreadable> {
         let expr = self.without_null(expr);
+        if let Some(plain) = without_not(expr) {
+            return self.amounts(&plain, subject);
+        }
         use BinaryOperator as Op;
         let is_subject = |expr: &Expr| subject.iter().any(|form| self.is(expr, form));
         let any_of = |values: &[Expr]| {
@@ -350,6 +369,9 @@ impl Reader<'_> {
 
     pub(super) fn read(&self, expr: &Expr) -> Result<Rule, Unreadable> {
         let expr = self.without_null(expr);
+        if let Some(plain) = without_not(expr) {
+            return self.read(&plain);
+        }
         use BinaryOperator as Op;
         match expr {
             Expr::Nested(inner) => self.read(inner),
@@ -398,7 +420,7 @@ impl Reader<'_> {
             },
             // At least one character is the same in bytes.
             Expr::BinaryOp { left, op, right }
-                if self.is(left, "length(value)")
+                if self.is_any(left, &["length(value)", "octet_length(value)"])
                     && matches!(
                         (op, self.number(right)),
                         (Op::Gt, Ok(0)) | (Op::GtEq, Ok(1))
@@ -449,6 +471,12 @@ impl Reader<'_> {
             Expr::BinaryOp { left, op, right } if self.is(left, "value") => {
                 self.comparison(expr, op, right)
             }
+            // `lower(value) = value`
+            Expr::BinaryOp {
+                left,
+                op: Op::Eq,
+                right,
+            } if self.is(right, "value") => self.comparison(expr, &Op::Eq, left),
             Expr::BinaryOp {
                 left,
                 op: Op::NotEq,
@@ -490,7 +518,8 @@ impl Reader<'_> {
             // pg_dump writes LIKE like this.
             Op::PGLikeMatch => self.like(right, true),
             Op::PGNotLikeMatch => self.like(right, false),
-            Op::Eq if self.is(right, "lower(value)") => {
+            // MariaDB writes `lcase` and `ucase` into a dump.
+            Op::Eq if self.is_any(right, &["lower(value)", "lcase(value)"]) => {
                 self.needs_capitals(expr, "lower")?;
                 self.needs_ascii(
                     expr,
@@ -498,7 +527,7 @@ impl Reader<'_> {
                 );
                 Ok(Rule::every(Set::of(|c| !c.is_ascii_uppercase())))
             }
-            Op::Eq if self.is(right, "upper(value)") => {
+            Op::Eq if self.is_any(right, &["upper(value)", "ucase(value)"]) => {
                 self.needs_capitals(expr, "upper")?;
                 self.needs_ascii(
                     expr,
@@ -520,6 +549,116 @@ impl Reader<'_> {
             _ => self.refuse(expr, "cannot read this rule"),
         }
     }
+}
+
+/// The same rule without `NOT` in front of it, as each database writes that in its own way.
+/// shortcut: not for a rule of many parts, as each `AND` in it can double the work. Raise the number
+/// when somebody has such a rule.
+// Inside the functions that call themselves it would take much of the stack.
+#[inline(never)]
+fn without_not(expr: &Expr) -> Option<Box<Expr>> {
+    let opposite = match expr {
+        Expr::UnaryOp {
+            op: UnaryOperator::Not,
+            expr: inner,
+        } if !matches!(bare(inner), Expr::Function(_)) && parts(inner) <= 20 => opposite(inner),
+        Expr::Between { negated: true, .. } => opposite(&opposite(expr)?),
+        _ => None,
+    };
+    opposite.map(Box::new)
+}
+
+/// How many rules `AND` and `OR` join.
+fn parts(expr: &Expr) -> usize {
+    let mut count = 1;
+    let _ = visit_expressions(expr, |expr| {
+        let is_joined = matches!(expr, Expr::BinaryOp { op, .. }
+            if matches!(op, BinaryOperator::And | BinaryOperator::Or));
+        count += usize::from(is_joined);
+        ControlFlow::<()>::Continue(())
+    });
+    count
+}
+
+/// The rule that takes every value that this one refuses. A missing value is never compared.
+fn opposite(expr: &Expr) -> Option<Expr> {
+    use BinaryOperator as Op;
+    let mut other = expr.clone();
+    match &mut other {
+        Expr::Nested(inner) => **inner = opposite(inner)?,
+        Expr::BinaryOp { left, op, right } if matches!(op, Op::And | Op::Or) => {
+            **left = Expr::Nested(Box::new(opposite(left)?));
+            **right = Expr::Nested(Box::new(opposite(right)?));
+            *op = if *op == Op::And { Op::Or } else { Op::And };
+        }
+        Expr::BinaryOp { op, .. } => {
+            *op = match op {
+                Op::Eq => Op::NotEq,
+                Op::NotEq => Op::Eq,
+                Op::Lt => Op::GtEq,
+                Op::GtEq => Op::Lt,
+                Op::Gt => Op::LtEq,
+                Op::LtEq => Op::Gt,
+                Op::PGLikeMatch => Op::PGNotLikeMatch,
+                Op::PGNotLikeMatch => Op::PGLikeMatch,
+                // `!~` stands for `NOT GLOB` in SQLite.
+                Op::PGRegexMatch | Op::Glob => Op::PGRegexNotMatch,
+                _ => return None,
+            };
+        }
+        Expr::Like {
+            negated,
+            any: false,
+            ..
+        }
+        | Expr::RLike { negated, .. }
+        | Expr::In { negated, .. } => {
+            *negated = !*negated;
+        }
+        Expr::Between { negated, .. } if *negated => *negated = false,
+        Expr::Between {
+            expr, low, high, ..
+        } => {
+            let outside = |op: Op, limit: &Expr| {
+                Box::new(Expr::BinaryOp {
+                    left: expr.clone(),
+                    op,
+                    right: Box::new(limit.clone()),
+                })
+            };
+            return Some(Expr::BinaryOp {
+                left: outside(Op::Lt, low),
+                op: Op::Or,
+                right: outside(Op::Gt, high),
+            });
+        }
+        Expr::IsNull(inner) => return Some(Expr::IsNotNull(inner.clone())),
+        Expr::IsNotNull(inner) => return Some(Expr::IsNull(inner.clone())),
+        Expr::AnyOp {
+            left,
+            compare_op: Op::Eq,
+            right,
+            ..
+        } => {
+            return Some(Expr::AllOp {
+                left: left.clone(),
+                compare_op: Op::NotEq,
+                right: right.clone(),
+            });
+        }
+        Expr::UnaryOp {
+            op: UnaryOperator::Not,
+            expr,
+        } => return Some((**expr).clone()),
+        Expr::Function(_) => {
+            return Some(Expr::UnaryOp {
+                op: UnaryOperator::Not,
+                expr: Box::new(expr.clone()),
+            });
+        }
+        _ => return None,
+    }
+    Some(other)
 }
 
 /// The expression without brackets, casts to text and the character set of a text.
