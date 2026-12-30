@@ -225,8 +225,9 @@ differ: emails.reason and EmailReason accept different values
 A Rust check with `len()` counts bytes, and SQL counts characters. For ASCII texts that is the same,
 so a column is compared for those, and the finding says so.
 
-A length such as `varchar(20)` alone, without a `CHECK`, only counts if the code has a rule that allows longer
-texts: `users.code holds 20 characters, and User.code allows 30`. The database refuses those, or cuts them.
+A length such as `varchar(20)` alone, without a `CHECK`, only counts if the code allows longer texts:
+`users.code holds 20 characters, and User.code allows 30`. That can be a rule in the code, or `String(30)` of
+SQLAlchemy. The database refuses those texts, or cuts them.
 This is always a `maybe`, which `--maybe` prints, since other code can change the text on its way to the column:
 a converter, a hook, a trigger, or the hash of a password. The finding also says what else is not clear, such as
 a check that the linter cannot read. The file for `--known` does not hide it, but the rule `text-length`
@@ -240,7 +241,7 @@ These checks need no rule in the database and no type with a name. They are abou
 | --- | --- | --- |
 | `users.note can be NULL, and User.note cannot` | `note text` and `pub note: String` | |
 | `orders.amount holds numbers that do not fit into Order.amount` | `bigint` and `i32` | |
-| `orders.code holds 20 characters, and Order.code allows 30` | `varchar(20)` and `@Size(max = 30)`, or an enum with a longer value | `text-length` |
+| `orders.code holds 20 characters, and Order.code allows 30` | `varchar(20)` and `@Size(max = 30)` or `String(30)`, or an enum with a longer value | `text-length` |
 | `orders.size and Order.size hold other kinds of values` | `bigint` and `String` | |
 | `the table orders has no column for Order.gone` | a migration dropped or renamed the column | |
 | ``orders.status can never hold `cancelled` `` | `WHERE status = 'cancelled'` in a query, but the rule has `canceled` | `impossible-value` |
@@ -457,8 +458,9 @@ Both are read with `--java` and with `--kotlin`. The option only decides the nam
   compared with `public.users`.
 - **SQL in code:** also `text("...")`, `%s`, `%(id)s` and `:id`. SQL with the placeholders of
   another database is skipped, such as `?` for PostgreSQL and `%s` for SQLite.
+- **Lengths:** `String(30)` for a `varchar(20)` is a [`maybe`](#lengths). `Text(500)` says nothing.
 - **Not read:** Alembic and Django migrations. Give the linter the output of `pg_dump --schema-only`. Also not read are
-  the models of Django and SQLModel, the checks of Pydantic, and the length in `String(20)`.
+  the models of Django and SQLModel, and the checks of Pydantic.
 
 `len(s)` in Go counts bytes, and lengths in TypeScript, Java and Kotlin count an emoji twice. SQL counts
 characters. Such a check is `partly` read, unless the texts can only be ASCII.

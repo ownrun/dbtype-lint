@@ -50,6 +50,8 @@ pub struct Native {
     pub is_column: bool,
     /// Also if another struct embeds the one of this field. Without it, a `JOIN` can fill the field.
     pub is_written: bool,
+    /// The most characters that the code gives to the column: `String(20)`. It is no rule for the value.
+    pub longest: Option<usize>,
 }
 
 pub fn findings(schema: &Schema, source: &Crate) -> Vec<(String, Finding)> {
@@ -256,7 +258,8 @@ pub fn lengths(schema: &Schema, source: &Crate) -> Vec<(String, Finding)> {
 /// What the code allows if it is more than `limit`, with an example and what is not clear.
 fn longer(source: &Crate, limit: usize, field: &Field<'_>) -> Option<(String, Vec<String>)> {
     let Held::Type(ty) = field.held else {
-        return None;
+        let longest = field.native.longest.filter(|longest| *longest > limit)?;
+        return Some((format!("{} allows {longest}", field.name), Vec::new()));
     };
     let short = Values::Text(Rule::length(0, Some(limit)));
     let reading = source.values_beside(ty, &short).ok()?;
@@ -291,7 +294,7 @@ pub fn gone(schema: &Schema, source: &Crate) -> Vec<(String, Finding)> {
         let tables: Vec<_> = schema
             .tables
             .iter()
-            .filter(|(name, _)| is_table(&table, name))
+            .filter(|(name, _)| is_table(&table, name) && !source.is_beside(&table, name))
             .collect();
         let [(name, has_all)] = tables[..] else {
             continue;

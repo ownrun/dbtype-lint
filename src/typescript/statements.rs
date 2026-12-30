@@ -182,6 +182,7 @@ impl<'a> TypeScript<'a> {
                 place: file.place(name),
                 holds: Holds::Plain,
                 native: Native {
+                    longest: None,
                     is_written: !has_unread_name,
                     takes_null: (is_optional || decorators.contains("nullable:true"))
                         .then_some(true),

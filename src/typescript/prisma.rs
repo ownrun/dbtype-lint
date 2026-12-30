@@ -129,6 +129,7 @@ fn native(ty: &str) -> Native {
     let inner = ty.trim_end_matches('?');
     let whole = |half: i128| Some(Basic::Whole(Amounts::new([(-half, half - 1)])));
     Native {
+        longest: None,
         is_written: false,
         takes_null: (!ty.ends_with("[]") && !ty.starts_with("Unsupported"))
             .then_some(inner.len() < ty.len()),

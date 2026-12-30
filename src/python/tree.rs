@@ -447,6 +447,14 @@ pub(super) fn top(file: File<'_>, node: Node<'_>, found: &mut Top) {
                     let value = Item::Value(value, attribute.place);
                     found.items.push((attribute.name, value));
                 }
+                // `NAMES += ["new"]`
+                if let Some(change) = children(one).first()
+                    && change.kind() == "augmented_assignment"
+                    && let Some(name) = change.child_by_field_name("left")
+                {
+                    let value = Item::Value(Expr::Other, file.place(name));
+                    found.items.push((file.text(name).to_owned(), value));
+                }
             }
             "if_statement" | "try_statement" | "else_clause" | "elif_clause" | "except_clause"
             | "finally_clause" | "with_statement" | "block" => top(file, one, found),
@@ -621,10 +629,19 @@ fn classes(file: File<'_>, node: Node<'_>, outer: Option<&str>, found: &mut Top)
                         None | Some(Expr::Name(_)) => {}
                         Some(value) => {
                             rename(value, &names);
-                            if matches!(value, Expr::Text(_) | Expr::List(_) | Expr::Of(..)) {
+                            if matches!(
+                                value,
+                                Expr::Text(_) | Expr::Number(_) | Expr::List(_) | Expr::Of(..)
+                            ) {
                                 names.insert(attribute.name.clone(), value.clone());
                             }
                         }
+                    }
+                    // The last value counts.
+                    if attribute.value.is_some() {
+                        let is_old =
+                            |one: &Attribute| one.name == attribute.name && one.value.is_some();
+                        class.attributes.retain(|one| !is_old(one));
                     }
                     class.attributes.push(attribute);
                 }
