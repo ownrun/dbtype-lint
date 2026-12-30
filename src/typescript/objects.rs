@@ -71,7 +71,7 @@ impl<'a> TypeScript<'a> {
         types: &mut Vec<RustType>,
     ) -> Option<(Place, Definition)> {
         let file = source.file;
-        let tree = source.typescript()?;
+        let tree = source.parse_typescript()?;
         let node = find(file, tree.root_node(), schema)?;
         let value = part(node, "value")?;
         let call = without(

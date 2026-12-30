@@ -1,4 +1,4 @@
-//! What a function lets through that checks a value, in other languages than Rust.
+//! What a function lets through that checks a value.
 
 mod pattern;
 mod test;
@@ -13,7 +13,7 @@ use crate::rust::Reading;
 use crate::values::rule::Rule;
 
 pub use pattern::class;
-pub use test::{Test, compared_with, empty, turned};
+pub use test::{Test, compared_with, trimmed_length, turned};
 
 struct Eval<'a> {
     all: &'a Values,

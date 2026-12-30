@@ -215,7 +215,7 @@ impl<'a> Body<'a> {
             Measure::Value => Test::number(&amounts),
             Measure::Characters => Test::length(&amounts),
             Measure::Bytes => Test::units(amounts, 4, self.file.place(left)),
-            Measure::Trimmed => checks::empty(&amounts, blank())?,
+            Measure::Trimmed => checks::trimmed_length(&amounts, blank())?,
         })
     }
 

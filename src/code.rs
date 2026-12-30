@@ -146,7 +146,7 @@ impl Source<'_> {
         parser.parse(self.file.text, None)
     }
 
-    pub fn typescript(&self) -> Option<Tree> {
+    pub fn parse_typescript(&self) -> Option<Tree> {
         self.parse(&self.file.typescript())
     }
 }

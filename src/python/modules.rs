@@ -50,7 +50,7 @@ pub(super) struct Owner<'a> {
 }
 
 impl Owner<'_> {
-    /// Whether the file has several classes of this name.
+    /// Whether the name has another meaning in the same file too.
     pub(super) fn is_unsure(self) -> bool {
         self.module.unsure.contains(&self.class.name)
     }

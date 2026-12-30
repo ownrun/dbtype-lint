@@ -59,7 +59,7 @@ pub(super) fn postgres_type(data_type: &DataType) -> (ValueType, bool) {
 
 pub(super) fn mysql_type(data_type: &DataType) -> ValueType {
     use DataType as Type;
-    let signed = |bits: u32| numbers(-(1 << (bits - 1)), (1 << (bits - 1)) - 1);
+    let signed = |bits: u32| ValueType::Known(Values::Number(Amounts::signed(bits)));
     let unsigned = |bits: u32| numbers(0, (1 << bits) - 1);
     match data_type {
         Type::Enum(members, _) => {

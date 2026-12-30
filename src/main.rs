@@ -110,7 +110,7 @@ fn ignored(text: &str) -> Result<(String, Option<PathBuf>), String> {
     }
 }
 
-/// The findings, and in the last lines how much was read.
+/// All of the output but the lines for GitHub.
 fn print(report: Report, arguments: &Arguments) {
     let printer = Printer::new(report.sources, std::io::stdout().is_terminal());
     if arguments.verbose {

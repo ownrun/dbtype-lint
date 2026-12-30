@@ -155,8 +155,8 @@ pub fn compared_with(op: &str, limit: i128) -> Option<Amounts> {
     })
 }
 
-/// Whether a length has these amounts, if only `blank` is known: when it is zero.
-pub fn empty(amounts: &Amounts, blank: Test) -> Option<Test> {
+/// The test for the length of a trimmed text. It can only be read if it asks whether the text is blank.
+pub fn trimmed_length(amounts: &Amounts, blank: Test) -> Option<Test> {
     match amounts.and(&Amounts::from(0)) {
         found if found == Amounts::one(0) => Some(blank),
         found if found == Amounts::from(1) => Some(blank.not()),

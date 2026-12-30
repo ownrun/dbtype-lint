@@ -5,6 +5,7 @@ use std::process::Command;
 
 use common::lint;
 
+/// In the root of the repository, as the expected places start there.
 fn run(fixture: &str, sql: &str) -> anyhow::Result<(bool, String)> {
     let folder = format!("tests/fixtures/{fixture}");
     let sql = format!("{folder}/{sql}");

@@ -375,7 +375,6 @@ impl Python {
         })
     }
 
-    /// The columns of a class that Django has a table for.
     /// Whether a base that nobody can read here can bring a key.
     fn has_unread_base(&self, owner: Owner<'_>) -> bool {
         let is_known = |base: &Expr| match base {
@@ -410,6 +409,7 @@ impl Python {
         }
     }
 
+    /// The columns of a class that Django has a table for.
     pub(super) fn django_model(&self, owner: Owner<'_>, types: &mut Types) -> Option<RustType> {
         let class = owner.class;
         let is_proxy = || matches!(self.option(owner, "proxy"), Some((_, Expr::Flag(true))));

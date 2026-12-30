@@ -20,7 +20,7 @@ impl<'a> TypeScript<'a> {
         path: &FilePath,
     ) -> Option<(Values, Result<Reading, Unreadable>)> {
         let source = self.source(name, path)?;
-        let tree = source.typescript()?;
+        let tree = source.parse_typescript()?;
         let node = find(source.file, tree.root_node(), name)?;
         let value = part(node, "value")?;
         let is_whole = Cell::new(false);
@@ -54,7 +54,7 @@ impl<'a> TypeScript<'a> {
         let is_maker = |returns: &Returns| matches!(returns, Returns::Made(_));
         let has_checks = all.iter().any(|(_, _, returns)| !is_maker(returns));
         let read = |(name, source, returns): &(&str, Source<'a>, &Returns)| {
-            let tree = source.typescript()?;
+            let tree = source.parse_typescript()?;
             let node = find(source.file, tree.root_node(), name)?;
             let is_whole = Cell::new(false);
             let mut body = Body::new(self, source.file, (ty, base), &is_whole);
@@ -87,7 +87,7 @@ impl<'a> TypeScript<'a> {
         if row.table.is_some() || *source.file.path != row.place.path {
             return None;
         }
-        let tree = source.typescript()?;
+        let tree = source.parse_typescript()?;
         let node = find(source.file, tree.root_node(), "constructor")?;
         let [input] = children(part(node, "parameters")?)[..] else {
             return None;
