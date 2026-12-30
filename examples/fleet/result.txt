@@ -11,6 +11,7 @@ left out: policies: a rule over resend_apple_profile_uuid, resend_windows_profil
 left out: trace_sampler_settings.high_volume_ratio: a rule about this kind of value (code/server/datastore/mysql/schema.sql:3864)
 left out: trace_sampler_settings.standard_ratio: a rule about this kind of value (code/server/datastore/mysql/schema.sql:3866)
 differ: setup_experience_status_results.status and SetupExperienceStatusResultStatus accept different values
+  = value: only SQL has `cancelled`
   = example: only SQL accepts "cancelled"
 differ: windows_zero_touch_hosts.status and WindowsZeroTouchStatus accept different values
   = value: only Go has `canceled`

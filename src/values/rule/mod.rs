@@ -31,12 +31,14 @@ struct Case {
     last: Set,
     /// The text needs a character outside each of these sets, for example one that is not a space.
     beyond: Vec<Set>,
-    /// A closed list of texts.
+    /// A closed list of texts. Then nothing else is in the case.
     listed: Option<BTreeSet<String>>,
     except: BTreeSet<String>,
     /// Patterns that say more than the fields above, and whether the text has to match them.
     patterns: Vec<(Pattern, bool)>,
     splits: Vec<Split>,
+    /// The text has to fit each of these too.
+    apart: Vec<Rule>,
 }
 
 /// The text has the character, and both parts around the first one fit their rule.
@@ -78,7 +80,12 @@ impl Rule {
     /// The same rule, but also for shorter texts.
     pub fn without_shortest(&self) -> Self {
         let cases = self.0.iter().cloned();
-        Self(cases.map(|case| Case { min: 0, ..case }).collect())
+        let cases = cases.map(|case| Case {
+            min: 0,
+            apart: case.apart.iter().map(Self::without_shortest).collect(),
+            ..case
+        });
+        Self(cases.collect())
     }
 
     pub fn first(first: Set) -> Self {
@@ -140,6 +147,7 @@ impl Rule {
         let cases = self.0.iter().map(|case| Case {
             listed: case.listed.as_ref().map(lower),
             except: lower(&case.except),
+            apart: case.apart.iter().map(Self::without_capitals).collect(),
             ..case.clone()
         });
         Self(cases.collect())
@@ -168,7 +176,7 @@ impl Rule {
         // large limits. Keep only the shortest and longest ones if a real rule needs more.
         const LARGEST: usize = 2048;
         let mut cases = before.0.iter().chain(&after.0);
-        if after.largest() > LARGEST || cases.any(|case| case.words().next().is_some()) {
+        if after.largest() > LARGEST || cases.any(|case| !case.words().is_empty()) {
             return None;
         }
         let split = Split { at, before, after };
@@ -180,15 +188,66 @@ impl Rule {
     }
 
     pub fn and(&self, other: &Self) -> Self {
+        /// Each further rule with an `OR` can double the cases, so more than these are kept apart.
+        const MOST: usize = 64;
+        let (own, others) = (self.0.len(), other.0.len());
+        let mut cases = self.0.iter().chain(&other.0);
+        // Copies of rules that are apart would double them again.
+        let is_apart = own.max(others) > 1 && cases.any(|case| !case.apart.is_empty());
+        if is_apart || (own.min(others) > 1 && own * others > MOST) {
+            return self.alone().and(&other.alone()).into();
+        }
         let pairs = self
             .0
             .iter()
             .flat_map(|a| other.0.iter().map(move |b| a.and(b)));
-        Self(pairs.collect())
+        Self::joined(pairs)
+    }
+
+    /// As one case.
+    fn alone(&self) -> Case {
+        match &self.0[..] {
+            [case] => case.clone(),
+            _ => Case {
+                apart: vec![self.clone()],
+                ..Case::any()
+            },
+        }
     }
 
     pub fn or(&self, other: &Self) -> Self {
-        Self([&self.0[..], &other.0[..]].concat())
+        Self::one_of([self.clone(), other.clone()])
+    }
+
+    /// The texts that at least one of the rules accepts.
+    pub fn one_of(rules: impl IntoIterator<Item = Self>) -> Self {
+        Self::joined(rules.into_iter().flat_map(|rule| rule.0))
+    }
+
+    /// All lists as one, so that rules with many of them stay small.
+    fn joined(all: impl Iterator<Item = Case>) -> Self {
+        let (mut cases, mut words, mut place) = (Vec::new(), BTreeSet::new(), None);
+        for case in all {
+            if let Some(listed) = case.listed {
+                place.get_or_insert(cases.len());
+                words.extend(listed);
+            } else {
+                cases.push(case);
+            }
+        }
+        if let Some(place) = place
+            && (!words.is_empty() || cases.is_empty())
+        {
+            let listed = Some(words);
+            cases.insert(
+                place,
+                Case {
+                    listed,
+                    ..Case::any()
+                },
+            );
+        }
+        Self(cases)
     }
 
     /// No text has more characters. Nothing if there is no limit.
@@ -225,6 +284,7 @@ impl Rule {
             }
             let is_listed = |words: &BTreeSet<String>| words.iter().all(|word| word.is_ascii());
             (case.first.is_ascii() && case.rest.is_ascii())
+                || case.apart.iter().any(Self::is_ascii)
                 || case.listed.as_ref().is_some_and(is_listed)
         })
     }
@@ -249,7 +309,8 @@ impl Case {
         let sets = [&self.first, &self.rest, &self.last];
         let is_free = sets.iter().all(|set| **set == Set::all())
             && self.beyond.is_empty()
-            && self.splits.is_empty();
+            && self.splits.is_empty()
+            && self.apart.is_empty();
         match &self.patterns[..] {
             [] if is_free => return self.max.is_none_or(|max| max >= self.min),
             [(pattern, true)] if is_free && self.max.is_none() => {
@@ -261,7 +322,8 @@ impl Case {
         // the length alone, without the text, if one is missed.
         let patterns = self.patterns.iter().map(|(one, _)| one.sets().count());
         let places: usize = patterns.sum();
-        if limit > 10_000 || limit * places * places > 2_000_000 {
+        let is_large = limit > 10_000 || limit * places * places > 2_000_000;
+        if is_large || !self.apart.is_empty() {
             return false;
         }
         let short = Rule::length(0, Some(limit));
@@ -280,6 +342,7 @@ impl Case {
         });
         let limits = self.max.into_iter().chain(listed).chain(splits);
         let limits = limits.chain(patterns.filter_map(|(pattern, _)| pattern.longest()));
+        let limits = limits.chain(self.apart.iter().filter_map(Rule::longest));
         limits.min()
     }
 
@@ -295,11 +358,12 @@ impl Case {
             except: BTreeSet::new(),
             patterns: Vec::new(),
             splits: Vec::new(),
+            apart: Vec::new(),
         }
     }
 
     fn and(&self, other: &Self) -> Self {
-        Self {
+        let both = Self {
             min: self.min.max(other.min),
             max: self.max.into_iter().chain(other.max).min(),
             first: self.first.and(&other.first),
@@ -313,6 +377,15 @@ impl Case {
             except: self.except.union(&other.except).cloned().collect(),
             patterns: [&self.patterns[..], &other.patterns[..]].concat(),
             splits: [&self.splits[..], &other.splits[..]].concat(),
+            apart: [&self.apart[..], &other.apart[..]].concat(),
+        };
+        let Some(words) = &both.listed else {
+            return both;
+        };
+        let words = words.iter().filter(|word| both.accepts(word)).cloned();
+        Self {
+            listed: Some(words.collect()),
+            ..Self::any()
         }
     }
 }

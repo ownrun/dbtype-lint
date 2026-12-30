@@ -110,7 +110,11 @@ pub fn differences(sql: &Rule, rust: &Rule, code: &str) -> Vec<String> {
         return vec!["SQL allows every text".to_owned()];
     }
     let mut found = match (&sql.0[..], &rust.0[..]) {
-        ([sql], [rust]) if sql.patterns.is_empty() && rust.patterns.is_empty() => {
+        ([sql], [rust])
+            if [sql, rust]
+                .iter()
+                .all(|one| one.patterns.is_empty() && one.apart.is_empty()) =>
+        {
             describe(&sql.clone().normal(), &rust.clone().normal(), code)
         }
         // The examples say more than a description of several cases or of a pattern.

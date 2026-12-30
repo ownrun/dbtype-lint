@@ -1,8 +1,10 @@
 use std::collections::BTreeMap;
 use std::io::IsTerminal as _;
+use std::panic::resume_unwind;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use anyhow::Context as _;
 use clap::Parser;
 use dbtype_lint::code::Language;
 use dbtype_lint::queries::ignore::{MAYBE, RULES};
@@ -186,18 +188,29 @@ fn print(report: Report, arguments: &Arguments) {
     }
 }
 
+/// Rules are read by functions that call themselves, and each `OR` in a rule goes one step deeper.
+/// shortcut: enough for tens of thousands of them. A longer rule still ends the program.
+const STACK: usize = 256 << 20;
+
 fn main() -> anyhow::Result<ExitCode> {
     let arguments = Arguments::parse();
     let (language, code) = arguments.code();
-    let mut report = check(
-        arguments.database,
-        &arguments.sql,
-        &arguments.migrations,
-        language,
-        code,
-        arguments.known.as_deref(),
-        arguments.since.as_deref(),
-    )?;
+    let run = || {
+        check(
+            arguments.database,
+            &arguments.sql,
+            &arguments.migrations,
+            language,
+            code,
+            arguments.known.as_deref(),
+            arguments.since.as_deref(),
+        )
+    };
+    let mut report = std::thread::scope(|scope| {
+        let thread = std::thread::Builder::new().stack_size(STACK);
+        let thread = thread.spawn_scoped(scope, run).context("starting")?;
+        thread.join().unwrap_or_else(|panic| resume_unwind(panic))
+    })?;
     report.findings.retain(|one| {
         // These are as much about the code as about the column.
         let count = match one.rule {

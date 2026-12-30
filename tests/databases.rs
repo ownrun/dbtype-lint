@@ -12,6 +12,7 @@ use dbtype_lint::Values;
 use dbtype_lint::sql::Schema;
 use dbtype_lint::sql::database::Database::{self, Cockroach, Mariadb, Mysql, Postgres, Sqlite};
 use dbtype_lint::sql::migrations::Migrations;
+use dbtype_lint::values::rule::{Rule, first_difference};
 
 fn values(database: Database, column: &str) -> anyhow::Result<Result<Values, String>> {
     let mut schema = Schema {
@@ -319,16 +320,68 @@ fn a_type_does_not_build_on_itself() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Reading such a rule doubles the work with each pair.
+/// Behind `NOT`, each pair is a rule with an `OR`.
 #[test]
-fn a_long_rule_behind_not_is_not_read() -> anyhow::Result<()> {
+fn a_long_rule_behind_not_is_read() -> anyhow::Result<()> {
     let rule = |count: usize| {
-        let pairs = (0..count).map(|at| format!("(v LIKE 'a{at}%' AND v LIKE '%b{at}')"));
+        let pairs = (0..count).map(|at| format!("(v LIKE 'a{at}.%' AND v LIKE '%b{at}')"));
         let pairs: Vec<_> = pairs.collect();
         format!("v text CHECK (NOT ({}))", pairs.join(" OR "))
     };
-    assert!(values(Postgres, &rule(3))?.is_ok());
-    assert!(values(Postgres, &rule(30))?.is_err());
+    let Ok(Values::Text(all)) = values(Postgres, &rule(50))? else {
+        anyhow::bail!("not read");
+    };
+    assert!(all.accepts("a7.b8") && !all.accepts("a7.b7"));
+    assert!(values(Postgres, &rule(150))?.is_err());
+    Ok(())
+}
+
+/// Each rule with an `OR` can double the cases, but most of them hold no text.
+#[test]
+fn many_rules_on_one_text_stay_small() -> anyhow::Result<()> {
+    let rules = |count: u8, rule: &dyn Fn(char) -> String| {
+        let letters = (0..count).map(|at| char::from(b'a' + at));
+        let all: Vec<_> = letters.map(|c| format!("CHECK ({})", rule(c))).collect();
+        format!("v text {}", all.join(" "))
+    };
+    let or_empty = rules(24, &|c| format!("v = '' OR v NOT LIKE '%{c}%'"));
+    let Ok(Values::Text(rule)) = values(Postgres, &or_empty)? else {
+        anyhow::bail!("not read");
+    };
+    assert!(rule.accepts("") && rule.accepts("yz") && !rule.accepts("yx"));
+    // Here no case is empty.
+    let free = rules(24, &|c| format!("v NOT LIKE '{c}%' OR v LIKE '%z'"));
+    let Ok(Values::Text(rule)) = values(Postgres, &free)? else {
+        anyhow::bail!("not read");
+    };
+    for (text, is_accepted) in [("", true), ("yy", true), ("xz", true), ("xy", false)] {
+        assert_eq!(rule.accepts(text), is_accepted, "{text}");
+    }
+    let short = rule.and(&Rule::length(0, Some(1)));
+    assert_eq!(first_difference(&rule, &rule.and(&rule)), None);
+    assert_eq!(
+        first_difference(&short, &rule).map(|(_, count)| count),
+        Some(2)
+    );
+    Ok(())
+}
+
+/// A generated rule can have thousands of parts.
+#[test]
+fn a_very_long_rule_is_read() -> anyhow::Result<()> {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("long");
+    std::fs::create_dir_all(&folder)?;
+    let parts: Vec<_> = (0..20_000).map(|at| format!("v = {at}")).collect();
+    let rule = parts.join(" OR ");
+    let sql = format!("CREATE TABLE t (v integer DEFAULT -1 CHECK ({rule}))");
+    std::fs::write(folder.join("t.sql"), sql)?;
+    std::fs::write(folder.join("lib.rs"), "")?;
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_dbtype-lint"))
+        .current_dir(&folder)
+        .args(["--sql", "t.sql", "--rust", "lib.rs"])
+        .output()?;
+    let text = String::from_utf8(output.stdout)?;
+    assert!(text.contains("the default of t.v breaks"), "{text}");
     Ok(())
 }
 
