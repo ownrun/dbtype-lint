@@ -35,33 +35,35 @@ fn only_one_language_is_read_at_a_time() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The lines with a result, and the whole output.
+fn models(folder: &str, schema: &str, code: &[&str]) -> anyhow::Result<(String, String)> {
+    let folder = format!("{}/tests/fixtures/{folder}", env!("CARGO_MANIFEST_DIR"));
+    let output = Command::new(env!("CARGO_BIN_EXE_dbtype-lint"))
+        .current_dir(folder)
+        .args(["--verbose", "--maybe", "--sql", schema, "--python"])
+        .args(code)
+        .output()?;
+    let text = String::from_utf8(output.stdout)?;
+    let is_said = |line: &&str| {
+        let starts = [
+            "match",
+            "partly",
+            "differ",
+            "missing",
+            "not checked",
+            "maybe",
+        ];
+        starts.iter().any(|start| line.starts_with(start))
+    };
+    let lines: Vec<_> = text.lines().filter(is_said).collect();
+    Ok((lines.join("\n") + "\n", text))
+}
+
 /// The first schema is the one that Django makes, and the second one was changed by hand.
 #[test]
 fn models_of_django_have_the_columns_that_django_makes() -> anyhow::Result<()> {
-    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/django");
-    let lint = |schema: &str, code: &[&str]| -> anyhow::Result<(String, String)> {
-        let output = Command::new(env!("CARGO_BIN_EXE_dbtype-lint"))
-            .current_dir(folder)
-            .args(["--verbose", "--maybe", "--sql", schema, "--python"])
-            .args(code)
-            .output()?;
-        let text = String::from_utf8(output.stdout)?;
-        let is_said = |line: &&str| {
-            let starts = [
-                "match",
-                "partly",
-                "differ",
-                "missing",
-                "not checked",
-                "maybe",
-            ];
-            starts.iter().any(|start| line.starts_with(start))
-        };
-        let lines: Vec<_> = text.lines().filter(is_said).collect();
-        Ok((lines.join("\n") + "\n", text))
-    };
-    let models = ["shop", "billing"];
-    let (lines, text) = lint("schema.sql", &models)?;
+    let code = ["shop", "billing"];
+    let (lines, text) = models("django", "schema.sql", &code)?;
     assert_eq!(lines, "\n", "{text}");
     // The linter found the fields, also those of the abstract base.
     for column in [
@@ -72,14 +74,23 @@ fn models_of_django_have_the_columns_that_django_makes() -> anyhow::Result<()> {
         assert!(text.contains(&format!("unnamed: {column} ")), "{text}");
     }
     assert!(!text.contains("found no Python type"), "{text}");
-    for (name, code) in [
-        ("drift", &[&models[..], &["queries"]].concat()[..]),
-        ("cases", &["cases"]),
-    ] {
-        let (lines, text) = lint(&format!("{name}.sql"), code)?;
-        let expected = std::fs::read_to_string(format!("{folder}/{name}.txt"))?;
-        assert_eq!(lines, expected, "{text}");
-    }
+    let (lines, text) = models("django", "drift.sql", &["shop", "billing", "queries"])?;
+    assert_eq!(lines, include_str!("fixtures/django/drift.txt"), "{text}");
+    let (lines, text) = models("django", "cases.sql", &["cases"])?;
+    assert_eq!(lines, include_str!("fixtures/django/cases.txt"), "{text}");
+    Ok(())
+}
+
+/// The first schema is the one that SQLModel makes, and the second one was changed by hand.
+#[test]
+fn models_of_sqlmodel_have_the_columns_that_sqlmodel_makes() -> anyhow::Result<()> {
+    let (lines, text) = models("sqlmodel", "schema.sql", &["shop"])?;
+    let same = "match: state and State\nmatch: written_state and written_state\n\
+                match: shoporder.kind and Kind by name\n";
+    assert_eq!(lines, same, "{text}");
+    assert!(!text.contains("found no Python type"), "{text}");
+    let (lines, text) = models("sqlmodel", "drift.sql", &["shop"])?;
+    assert_eq!(lines, include_str!("fixtures/sqlmodel/drift.txt"), "{text}");
     Ok(())
 }
 

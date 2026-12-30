@@ -1,0 +1,17 @@
+differ: state and State accept different values
+differ: written_state and written_state accept different values
+differ: shoporder.kind and Kind by name accept different values
+differ: shoporder.source and ShopOrder.source accept different values
+differ: app.kids.label can be NULL, and TeamBase.label cannot
+differ: label.title can be NULL, and Named.title cannot
+differ: shoporder.asked can be NULL, and ShopOrder.asked cannot
+differ: shoporder.created can be NULL, and Stamped.created cannot
+differ: shoporder.new_name can be NULL, and ShopOrder.renamed cannot
+differ: shoporder.written can be NULL, and ShopOrder.written cannot
+differ: the table label has no column for Label.score
+differ: the table shoporder has no column for ShopOrder.free
+not checked: cannot compare label.state: the type of its field is unclear
+maybe: app.kids.name holds 3 characters, and Child.name allows 5
+maybe: shoporder.code holds 6 characters, and Coded.code allows 8
+maybe: shoporder.new_name holds 5 characters, and ShopOrder.renamed allows 9
+maybe: team.name holds 10 characters, and TeamBase.name allows 30

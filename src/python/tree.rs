@@ -12,6 +12,8 @@ use crate::report::Place;
 pub(super) enum Expr {
     Text(String),
     Number(i128),
+    /// `0.5`
+    Float,
     Flag(bool),
     None,
     /// `sa.String`
@@ -53,6 +55,7 @@ impl Class {
             methods: BTreeSet::new(),
             changed: BTreeSet::new(),
             has_more: false,
+            is_table: false,
         }
     }
 
@@ -117,6 +120,8 @@ pub(super) struct Class {
     pub(super) changed: BTreeSet<String>,
     /// It has code such as `if`, which can add other attributes.
     pub(super) has_more: bool,
+    /// `class Order(SQLModel, table=True)`
+    pub(super) is_table: bool,
 }
 
 #[derive(Debug)]
@@ -186,6 +191,7 @@ fn rename(expr: &mut Expr, names: &BTreeMap<String, Expr>) {
         Expr::Each(_, from) => path(from),
         Expr::Text(_)
         | Expr::Number(_)
+        | Expr::Float
         | Expr::Flag(_)
         | Expr::None
         | Expr::Lambda(_)
@@ -204,6 +210,8 @@ impl Top {
             "typing",
             "typing_extensions",
             "sqlalchemy",
+            "sqlmodel",
+            "pydantic",
             "django",
         ];
         let is_own = |name: &str| self.items.iter().any(|(own, _)| own == name);
@@ -295,6 +303,7 @@ pub(super) fn expr(file: File<'_>, node: Node<'_>) -> Expr {
     match node.kind() {
         "string" | "concatenated_string" => text_of(file, node).map_or(Expr::Other, Expr::Text),
         "integer" => whole_number(file.text(node)).map_or(Expr::Other, Expr::Number),
+        "float" => Expr::Float,
         "true" => Expr::Flag(true),
         "false" => Expr::Flag(false),
         "none" => Expr::None,
@@ -328,6 +337,7 @@ pub(super) fn expr(file: File<'_>, node: Node<'_>) -> Expr {
         }
         "unary_operator" => match field("argument").map(|one| expr(file, one)) {
             Some(Expr::Number(number)) if file.text(node).starts_with('-') => Expr::Number(-number),
+            Some(Expr::Float) => Expr::Float,
             _ => Expr::Other,
         },
         "union_type" => either(all(node)),
@@ -689,7 +699,14 @@ fn classes(file: File<'_>, node: Node<'_>, outer: Option<&str>, found: &mut Top)
     }
     let bases = node.child_by_field_name("superclasses");
     let bases = bases.map(children).unwrap_or_default().into_iter();
-    let bases = bases.filter(|one| one.kind() != "keyword_argument");
+    let (options, bases): (Vec<_>, Vec<_>) =
+        bases.partition(|one| one.kind() == "keyword_argument");
+    let is_table = |one: &Node<'_>| {
+        let side = |name: &str| one.child_by_field_name(name).map(|one| file.text(one));
+        side("name") == Some("table") && side("value") == Some("True")
+    };
+    class.is_table = options.iter().any(is_table);
+    let bases = bases.into_iter();
     class.bases = bases.map(|one| expr(file, one)).collect();
     // Names that the body of the class defines come before those of the file.
     let nested = children(body).into_iter().filter_map(|one| {
