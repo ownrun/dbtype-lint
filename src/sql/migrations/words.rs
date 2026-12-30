@@ -163,7 +163,7 @@ pub(super) fn condition(tokens: &[TokenWithSpan]) -> Option<usize> {
 }
 
 /// The name in a statement such as `ALTER TABLE IF EXISTS ONLY app.users`.
-pub(super) fn name_of(tokens: &[TokenWithSpan]) -> String {
+pub fn name_of(tokens: &[TokenWithSpan]) -> String {
     let skipped = [Keyword::IF, Keyword::NOT, Keyword::EXISTS, Keyword::ONLY];
     let words = tokens
         .iter()

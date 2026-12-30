@@ -26,7 +26,7 @@ use crate::sql::dropped::Dropped;
 use crate::sql::unique::Uniques;
 use crate::sql::{self, Schema, key, place, values_in};
 use table::{Body, Table, Type};
-pub use words::attached;
+pub use words::{attached, name_of};
 use words::{dynamic_change, start};
 
 #[derive(Debug, Clone, Default)]
@@ -355,6 +355,10 @@ impl Migrations {
                 .constraints
                 .iter()
                 .for_each(|rule| schema.constrain(&rule.path, &name, &columns, &rule.rule));
+        });
+        // Otherwise a query on the partition `users` is about `auth.users`.
+        self.ignored.into_iter().for_each(|name| {
+            schema.tables.entry(name).or_insert(false);
         });
         schema.left_out.extend(self.left_out);
         schema.triggered.extend(self.triggered);
