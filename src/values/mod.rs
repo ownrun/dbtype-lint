@@ -100,7 +100,7 @@ impl Values {
     /// A value that the other accepts and this one does not, in words.
     pub(crate) fn beyond_missing(&self, other: &Self) -> Option<String> {
         match (self, other) {
-            (Self::Text(a), Self::Text(b)) => rule::beyond(b, a).map(|text| rule::quoted(&text)),
+            (Self::Text(a), Self::Text(b)) => rule::beyond(b, a),
             (Self::Number(a), Self::Number(b)) => b.beyond(a).map(|number| number.to_string()),
             (Self::Bytes(a), Self::Bytes(b)) => b.beyond(a),
             _ => Some(other.kind().to_owned()),

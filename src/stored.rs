@@ -288,7 +288,12 @@ fn longer(source: &Crate, limit: usize, field: &Field<'_>) -> Option<(String, Ve
         None => format!("{} has no limit", field.name),
     };
     let example = rule.listed_beyond(limit);
-    let example = example.map(|word| format!("example: the column refuses {}", quoted(word)));
+    let example = example.map(|word| {
+        format!(
+            "example: the column refuses {}",
+            quoted(word, word.chars().count())
+        )
+    });
     let is_open = ty
         .is_open()
         .then_some("the code can have constants that it never stores");

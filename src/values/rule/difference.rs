@@ -85,10 +85,11 @@ impl Case {
     }
 }
 
-/// A text for a message.
-pub fn quoted(text: &str) -> String {
-    const SHOWN: usize = 40;
-    let count = text.chars().count();
+/// Longer texts are not shown.
+pub(super) const SHOWN: usize = 40;
+
+/// A text of `count` characters for a message.
+pub fn quoted(text: &str, count: usize) -> String {
     if count > SHOWN {
         format!("a text of {count} characters")
     } else {
@@ -100,7 +101,7 @@ pub fn quoted(text: &str) -> String {
 pub fn differences(sql: &Rule, rust: &Rule, code: &str) -> Vec<String> {
     let examples: Vec<_> = [("SQL", beyond(sql, rust)), (code, beyond(rust, sql))]
         .into_iter()
-        .filter_map(|(side, text)| Some(format!("example: only {side} accepts {}", quoted(&text?))))
+        .filter_map(|(side, text)| Some(format!("example: only {side} accepts {}", text?)))
         .collect();
     if examples.is_empty() {
         return Vec::new();

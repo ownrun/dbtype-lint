@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::values::pattern::Pattern;
+use crate::values::rule::difference::{SHOWN, quoted};
 use crate::values::rule::{Case, Rule, Set, Split};
 
 /// What one case still needs to know about the start of a text.
@@ -43,9 +44,9 @@ impl Rule {
         cases.any(|(case, progress)| case.ends(progress.as_ref(), count, None))
     }
 
-    /// The largest number in the rule. Behind it, a step does not depend on the position.
-    fn largest(&self) -> usize {
-        self.0.iter().map(Case::largest).max().unwrap_or(0)
+    /// The largest number in the rule.
+    pub(super) fn largest(&self) -> usize {
+        self.0.iter().flat_map(Case::limits).max().unwrap_or(0)
     }
 }
 
@@ -148,10 +149,15 @@ impl Case {
         self.listed.iter().flatten().chain(&self.except)
     }
 
-    fn largest(&self) -> usize {
+    /// The numbers in the rule. Only at them, a step or an end depends on the position.
+    fn limits(&self) -> Vec<usize> {
         let parts = self.splits.iter().flat_map(|s| [&s.before, &s.after]);
-        let parts = parts.map(Rule::largest).max().unwrap_or(0);
-        self.min.max(self.max.unwrap_or(0)).max(parts)
+        let parts = parts.flat_map(|rule| rule.0.iter().flat_map(Self::limits));
+        [self.min]
+            .into_iter()
+            .chain(self.max)
+            .chain(parts)
+            .collect()
     }
 
     fn sets(&self) -> Vec<Set> {
@@ -174,13 +180,13 @@ impl Case {
 /// The progress in each case of the first rule and then of the second.
 type Position = (Vec<Option<Progress>>, Option<String>);
 
-/// The shortest text for which `wanted` holds, given whether each of the rules accepts it.
-/// Nothing if there is no such text.
+/// The shortest text for which `wanted` holds, given whether each of the rules accepts it, and its
+/// length. Nothing if there is no such text. Of a text that is too long to show, parts can be left
+/// out.
 ///
 /// Reads both rules side by side, one character at a time, and keeps each different state once.
 /// Characters that no set tells apart lead to the same state, so one of them stands for all.
-fn shortest(a: &Rule, b: &Rule, wanted: impl Fn(bool, bool) -> bool) -> Option<String> {
-    // Without this, a limit of a million characters takes seconds.
+fn shortest(a: &Rule, b: &Rule, wanted: impl Fn(bool, bool) -> bool) -> Option<(String, usize)> {
     if a == b {
         return None;
     }
@@ -206,12 +212,9 @@ fn shortest(a: &Rule, b: &Rule, wanted: impl Fn(bool, bool) -> bool) -> Option<S
 
     // Behind the largest number in the rules, a step no longer depends on the position. A state
     // that was there before leads to nothing new, and there are only so many states.
-    let largest = cases
-        .iter()
-        .map(|case| case.largest())
-        .chain(words.iter().map(|word| word.chars().count()))
-        .max()
-        .unwrap_or(0);
+    let limits: BTreeSet<usize> = cases.iter().flat_map(|case| case.limits()).collect();
+    let lengths = words.iter().map(|word| word.chars().count());
+    let largest = limits.iter().copied().chain(lengths).max().unwrap_or(0);
     let start = cases.iter().map(|case| Some(case.start())).collect();
     // The last character of each text, and where the text before it is. A copy of the whole text in
     // each state takes minutes for a million characters.
@@ -219,8 +222,24 @@ fn shortest(a: &Rule, b: &Rule, wanted: impl Fn(bool, bool) -> bool) -> Option<S
     let mut states: BTreeMap<Position, Option<usize>> =
         BTreeMap::from([((start, Some(String::new())), None)]);
     let mut seen: BTreeSet<Position> = BTreeSet::new();
-    let mut count = 0;
+    let mut count = 0_usize;
+    // The states at an earlier length, the first limit behind it, and for how long to keep them.
+    let mut earlier: (usize, Option<usize>, usize, Vec<Position>) = (0, None, 0, Vec::new());
     while !states.is_empty() {
+        // Between two limits, the same states lead to the same states again. So go on right before
+        // the next limit, as walking through billions of lengths has no end.
+        let limit = limits.range(count.saturating_add(1)..).next().copied();
+        if let Some(next) = limit.filter(|_| count > SHOWN) {
+            let (at, before, kept, known) = &earlier;
+            if *before == limit && states.keys().eq(known) {
+                let round = count - at;
+                count += (next - count) / round * round;
+            } else if *before != limit || count - at >= *kept {
+                // Some states never come back, so later ones have to take their place.
+                let kept = if *before == limit { kept * 2 } else { 1 };
+                earlier = (count, limit, kept, states.keys().cloned().collect());
+            }
+        }
         let found = states.iter().find(|((progress, word), _)| {
             let answers: Vec<bool> = cases
                 .iter()
@@ -234,7 +253,7 @@ fn shortest(a: &Rule, b: &Rule, wanted: impl Fn(bool, bool) -> bool) -> Option<S
             let before = |(at, _): &(usize, char)| texts.get(*at);
             let all = std::iter::successors(last.and_then(|at| texts.get(at)), |one| before(one));
             let text: Vec<_> = all.map(|(_, c)| *c).collect();
-            return Some(text.into_iter().rev().collect());
+            return Some((text.into_iter().rev().collect(), count));
         }
         let mut next = BTreeMap::new();
         states.iter().for_each(|((progress, word), last)| {
@@ -258,7 +277,7 @@ fn shortest(a: &Rule, b: &Rule, wanted: impl Fn(bool, bool) -> bool) -> Option<S
                 });
             });
         });
-        count += 1;
+        count = count.checked_add(1)?;
         if count > largest {
             next.retain(|position, _| seen.insert(position.clone()));
         }
@@ -267,17 +286,18 @@ fn shortest(a: &Rule, b: &Rule, wanted: impl Fn(bool, bool) -> bool) -> Option<S
     None
 }
 
-/// The shortest text that only one of the rules accepts. Nothing if the rules are equal.
-pub fn first_difference(a: &Rule, b: &Rule) -> Option<String> {
+/// The shortest text that only one of the rules accepts, and its length. Nothing if the rules are
+/// equal.
+pub fn first_difference(a: &Rule, b: &Rule) -> Option<(String, usize)> {
     shortest(a, b, |a, b| a != b)
 }
 
-/// The shortest text that the first rule accepts and the second does not.
+/// The shortest text that the first rule accepts and the second does not, in words.
 pub fn beyond(a: &Rule, b: &Rule) -> Option<String> {
     if *b == Rule::any() {
         return None;
     }
-    shortest(a, b, |a, b| a && !b)
+    shortest(a, b, |a, b| a && !b).map(|(text, count)| quoted(&text, count))
 }
 
 #[cfg(test)]
@@ -390,7 +410,7 @@ mod tests {
                 .step_by(10)
                 .for_each(|(b_answers, b)| match first_difference(a, b) {
                     None => assert_eq!(a_answers, b_answers, "{a:?}\n{b:?}"),
-                    Some(text) => {
+                    Some((text, _)) => {
                         assert_ne!(a.accepts(&text), b.accepts(&text), "{text:?}\n{a:?}\n{b:?}");
                     }
                 });
@@ -405,6 +425,20 @@ mod tests {
         });
     }
 
+    #[test]
+    fn repetitions_with_a_limit_are_exact() {
+        for (short, written) in [
+            ("^a{1,3}b$", "^(ab|aab|aaab)$"),
+            ("^b(aa|b){0,2}$", "^b(|aa|b|aaaa|aab|baa|bb)$"),
+            ("^(a?b?){0,2}$", "^(a|b|ab|)(a|b|ab|)$"),
+            ("^(a{1,2}b){2,3}$", "^aa?baa?b(aa?b)?$"),
+        ] {
+            let (short, written) = (pattern(short, true), pattern(written, true));
+            assert_ne!(short, Rule::any());
+            assert_eq!(first_difference(&short, &written), None);
+        }
+    }
+
     /// Without a limit, the search must still end and find late differences.
     #[test]
     fn long_and_open_ended_rules_are_compared() {
@@ -412,21 +446,44 @@ mod tests {
         let open = Rule::every(set("ab"));
         assert_eq!(first_difference(&open, &open.clone()), None);
         let limited = open.and(&Rule::length(0, Some(4096)));
-        let text = first_difference(&open, &limited).unwrap_or_default();
-        assert_eq!(text.chars().count(), 4097);
-        // This took minutes.
-        let long = Rule::length(0, Some(200_000));
-        let text = beyond(&Rule::any(), &long).unwrap_or_default();
-        assert_eq!(text.chars().count(), 200_001);
+        let count = |a: &Rule, b: &Rule| first_difference(a, b).map(|(_, count)| count);
+        assert_eq!(count(&open, &limited), Some(4097));
+        // These took minutes, or had no end.
+        let most = usize::MAX;
+        for long in [200_000, 4_294_967_295, most - 1] {
+            let limited = Rule::length(0, Some(long));
+            assert_eq!(count(&Rule::any(), &limited), Some(long + 1));
+            let (even, third) = (pattern("^(aa)*$", true), pattern("^(aaa)*$", true));
+            let (even, third) = (even.and(&limited), third.and(&limited));
+            let long = Rule::length(long - 100, None);
+            let both = pattern("^(a{6})*$", true).and(&limited).and(&long);
+            assert_eq!(first_difference(&even.and(&third).and(&long), &both), None);
+        }
+        // Behind the first limit, the states of the shorter rule are still there for a moment.
+        let hex = pattern("^([0-9a-f]{2})*$", true).and(&Rule::length(0, Some(1_000_000_000)));
+        let all = pattern("^([0-9a-f]{2})*$", true).and(&Rule::length(0, Some(4_294_967_295)));
+        assert_eq!(count(&hex, &all), Some(1_000_000_002));
+        let split = |before, after| {
+            let (before, after) = (Rule::length(1, before), Rule::length(1, after));
+            Rule::split('@', before, after)
+        };
+        let pattern = pattern("(?s)^[^@]+@.+$", true);
+        let first = split(Some(4_294_967_295), None).unwrap_or_else(Rule::any);
+        assert_eq!(count(&first, &pattern), Some(4_294_967_298));
+        let second = split(None, Some(255)).unwrap_or_else(Rule::any);
+        assert_eq!(count(&second, &pattern), Some(258));
+        assert_eq!(split(None, Some(4_294_967_295)), None);
+        let endless = Rule::length(most, None);
+        assert_eq!(count(&endless, &Rule::length(most, Some(most))), None);
         let twice = open
             .and(&Rule::beyond(set("a")))
             .and(&Rule::beyond(set("b")));
         let once = open.and(&Rule::beyond(set("a")));
-        let text = first_difference(&twice, &once).unwrap_or_default();
+        let (text, _) = first_difference(&twice, &once).unwrap_or_default();
         assert_ne!(twice.accepts(&text), once.accepts(&text));
         // A list and a pattern can be the same rule.
         let list = Rule::listed(["a".to_owned(), "b".to_owned()]);
-        let pattern = Rule::every(set("ab")).and(&Rule::length(1, Some(1)));
-        assert_eq!(first_difference(&list, &pattern), None);
+        let short = Rule::every(set("ab")).and(&Rule::length(1, Some(1)));
+        assert_eq!(first_difference(&list, &short), None);
     }
 }

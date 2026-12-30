@@ -76,7 +76,7 @@ impl<'a> Reader<'a> {
         };
         match Rule::split(at, before, after) {
             Some(rule) => Ok(Values::Text(rule)),
-            None => self.refuse(span, "cannot read a list of words for a part of the text"),
+            None => self.refuse(span, "cannot read this rule for a part of the text"),
         }
     }
 
