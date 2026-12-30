@@ -7,39 +7,10 @@ left out: mapping.mb_metadata_cache.artist_ids: a rule about a list (code/admin/
 left out: mapping.mb_metadata_cache.artist_mbids: a rule about a list (code/admin/listens/create_tables.sql:191)
 left out: mapping.mb_release_group_cache.artist_mbids: a rule about a list (code/admin/listens/create_tables.sql:199)
 left out: mapping.mbid_mapping_metadata.artist_mbids: a rule about a list (code/admin/listens/create_tables.sql:185)
-left out: api_compat.session.id: no single type serial is in these files (code/admin/sql/create_tables.sql:29)
-left out: api_compat.token.id: no single type serial is in these files (code/admin/sql/create_tables.sql:38)
-left out: data_dump.id: no single type serial is in these files (code/admin/sql/create_tables.sql:48)
-left out: external_service_oauth.id: no single type serial is in these files (code/admin/sql/create_tables.sql:120)
 left out: external_service_oauth.scopes: a list of any texts (code/admin/sql/create_tables.sql:130)
-left out: hide_user_timeline_event.id: no single type serial is in these files (code/admin/sql/create_tables.sql:112)
 left out: internetarchive_cache.track.artist: a list of any texts (code/admin/listens/create_tables.sql:484)
 left out: internetarchive_cache.track.stream_urls: a list of any texts (code/admin/listens/create_tables.sql:486)
-left out: listen_delete_metadata.id: no single type serial is in these files (code/admin/listens/create_tables.sql:14)
-left out: listens_importer.id: no single type serial is in these files (code/admin/sql/create_tables.sql:134)
-left out: mapping.apple_metadata_index.id: no single type serial is in these files (code/admin/listens/create_tables.sql:160)
-left out: mapping.canonical_musicbrainz_data.id: no single type serial is in these files (code/admin/listens/create_tables.sql:110)
-left out: mapping.canonical_musicbrainz_data_release_support.id: no single type serial is in these files (code/admin/listens/create_tables.sql:123)
-left out: mapping.canonical_recording_redirect.id: no single type serial is in these files (code/admin/listens/create_tables.sql:136)
-left out: mapping.canonical_release_redirect.id: no single type serial is in these files (code/admin/listens/create_tables.sql:143)
-left out: mapping.soundcloud_metadata_index.id: no single type serial is in these files (code/admin/listens/create_tables.sql:170)
-left out: mapping.spotify_metadata_index.id: no single type serial is in these files (code/admin/listens/create_tables.sql:150)
-left out: missing_musicbrainz_data.id: no single type serial is in these files (code/admin/sql/create_tables.sql:59)
-left out: pinned_recording.id: no single type serial is in these files (code/admin/sql/create_tables.sql:188)
-left out: playlist.playlist.id: no single type serial is in these files (code/admin/sql/create_tables.sql:307)
-left out: playlist.playlist_recording.id: no single type serial is in these files (code/admin/sql/create_tables.sql:320)
-left out: playlist.playlist_tag.id: no single type serial is in these files (code/admin/sql/create_tables.sql:333)
-left out: recommendation.cf_recording.id: no single type serial is in these files (code/admin/sql/create_tables.sql:68)
-left out: recommendation.recommender.id: no single type serial is in these files (code/admin/sql/create_tables.sql:76)
-left out: recommendation.recommender_session.id: no single type serial is in these files (code/admin/sql/create_tables.sql:84)
-left out: recommendation_feedback.id: no single type serial is in these files (code/admin/sql/create_tables.sql:146)
-left out: recording_feedback.id: no single type serial is in these files (code/admin/sql/create_tables.sql:154)
 left out: release_color.color: no single type cube is in these files (code/admin/sql/create_tables.sql:173)
-left out: release_color.id: no single type serial is in these files (code/admin/sql/create_tables.sql:167)
-left out: reported_users.id: no single type serial is in these files (code/admin/sql/create_tables.sql:21)
-left out: user.id: no single type serial is in these files (code/admin/sql/create_tables.sql:4)
-left out: user_setting.id: no single type serial is in these files (code/admin/sql/create_tables.sql:202)
-left out: user_timeline_event.id: no single type serial is in these files (code/admin/sql/create_tables.sql:104)
 differ: external_service_oauth_type and ExternalServiceType accept different values
   = value: only SQL has `youtube`
   = value: only Python has `funkwhale`, `navidrome`
@@ -64,4 +35,4 @@ missing: the SQL type user_data_export_type_type has no Python type
 missing: the SQL type user_data_import_service_type has no Python type
 missing: the SQL type user_relationship_enum has no Python type
 missing: the SQL type user_stats_type has no Python type
-1 match, 0 partly, 3 differ, 15 missing, 101 unnamed, 0 not checked, 41 left out, 0 known, 0 outdated
+1 match, 0 partly, 3 differ, 15 missing, 101 unnamed, 0 not checked, 12 left out, 0 known, 0 outdated

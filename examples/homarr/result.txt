@@ -1,3 +1,2 @@
 left out: a change of section that cannot be followed: sql parser error: Expected: ',' or ')' after column definition, found: FOREIGN at Line: 20, Column: 2 (code/packages/db/migrations/sqlite/0006_windy_doctor_faustus.sql:9)
-left out: a change of __section_old that cannot be followed: no earlier migration creates it (code/packages/db/migrations/sqlite/0006_windy_doctor_faustus.sql:29)
-0 match, 0 partly, 0 differ, 0 missing, 173 unnamed, 0 not checked, 2 left out
+0 match, 0 partly, 0 differ, 0 missing, 173 unnamed, 0 not checked, 1 left out
