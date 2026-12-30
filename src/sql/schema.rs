@@ -42,6 +42,8 @@ pub struct Schema {
     pub findings: Vec<Finding>,
     /// The columns that get a type after their table, with that type.
     pub retyped: Vec<(ObjectName, Ident, DataType, Place)>,
+    /// The whole table and the partition of each `ATTACH PARTITION`.
+    pub partitions: Vec<(String, String)>,
 }
 
 impl Schema {
@@ -85,8 +87,8 @@ impl Schema {
         let [(verb, start), (object, _)] = words[..] else {
             return;
         };
-        if let Some((whole, part)) = attached(tokens) {
-            return self.attach(&whole, &part);
+        if let Some(names) = attached(tokens) {
+            return self.partitions.push(names);
         }
         let is_type_or_table = matches!(object, Keyword::TABLE | Keyword::DOMAIN | Keyword::TYPE);
         if verb == Keyword::DROP && is_type_or_table {
@@ -343,19 +345,17 @@ impl Schema {
             });
     }
 
-    /// `pg_dump` writes a partition as a table of its own first. Most of them repeat the columns and
-    /// rules of the whole table. One with rules of its own stays.
-    fn attach(&mut self, whole: &str, part: &str) {
+    /// `pg_dump` writes a partition as a table of its own, and most of them repeat the columns and rules
+    /// of the whole table. One with rules of its own stays, and these can come after `ATTACH`.
+    pub fn leave_out_partitions(&mut self) {
         let is_own = |name: &str, end: &str, table: &str| {
             let parts = name.rsplit_once(end);
             parts.is_some_and(|(own, _)| own.strip_prefix("public.").unwrap_or(own) == table)
         };
         let is_table = |name: &str, table: &str| is_own(&format!("{name}."), ".", table);
-        let has_all = |table: &str| {
-            let mut tables = self.tables.iter();
-            tables.any(|(name, has_all)| *has_all && is_table(name, table))
-        };
         let all = |table: &str| {
+            let mut tables = self.tables.iter();
+            tables.find(|(name, has_all)| **has_all && is_table(name, table))?;
             let columns = self.items.iter();
             let columns = columns.filter(|(name, item)| !item.is_type && is_own(name, ".", table));
             let columns = columns.map(|(name, item)| format!("{}: {}", last(name), item.shown()));
@@ -363,20 +363,21 @@ impl Schema {
             let conditions = conditions.filter(|(name, ..)| is_table(name, table));
             let left_out = self.left_out.iter();
             let left_out = left_out.filter(|(what, _)| is_own(what, ": ", table));
-            columns
+            let said = columns
                 .chain(conditions.map(|(_, rule, _)| rule.to_string()))
-                .chain(left_out.filter_map(|(what, _)| Some(what.rsplit_once(": ")?.1.to_owned())))
-                .collect::<BTreeSet<_>>()
+                .chain(left_out.filter_map(|(what, _)| Some(what.rsplit_once(": ")?.1.to_owned())));
+            Some(said.collect::<BTreeSet<_>>())
         };
-        if !has_all(whole) || !has_all(part) || all(whole) != all(part) {
-            return;
-        }
-        self.items
-            .retain(|name, item| item.is_type || !is_own(name, ".", part));
-        self.conditions.retain(|(name, ..)| !is_table(name, part));
-        self.left_out.retain(|(what, _)| !is_own(what, ": ", part));
-        for (name, has_all) in &mut self.tables {
-            *has_all &= !is_table(name, part);
+        let mut parts = std::mem::take(&mut self.partitions);
+        parts.retain(|(whole, part)| all(part).is_some_and(|said| all(whole) == Some(said)));
+        for (_, part) in &parts {
+            self.items
+                .retain(|name, item| item.is_type || !is_own(name, ".", part));
+            self.conditions.retain(|(name, ..)| !is_table(name, part));
+            self.left_out.retain(|(what, _)| !is_own(what, ": ", part));
+            for (name, has_all) in &mut self.tables {
+                *has_all &= !is_table(name, part);
+            }
         }
     }
 

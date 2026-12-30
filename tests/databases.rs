@@ -306,6 +306,19 @@ fn own_types_keep_their_rules() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The type with the same name in another schema is not in the files.
+#[test]
+fn a_type_does_not_build_on_itself() -> anyhow::Result<()> {
+    for name in ["citext", "email"] {
+        let mut schema = Schema::default();
+        let text = format!("CREATE DOMAIN app.{name} AS {name}; CREATE TABLE t (v app.{name})");
+        schema.read(&Arc::from(Path::new("t.sql")), &text);
+        let item = schema.items.get("t.v").context("no column")?;
+        assert!(schema.values(item).is_err(), "{name}");
+    }
+    Ok(())
+}
+
 /// Reading such a rule doubles the work with each pair.
 #[test]
 fn a_long_rule_behind_not_is_not_read() -> anyhow::Result<()> {
@@ -327,44 +340,32 @@ fn only_partitions_without_own_rules_are_left_out() {
     let own = "CREATE TABLE old.logs (id integer, level text NOT NULL CHECK (level = 'a'));";
     let plain = "CREATE TABLE old.logs (id integer, level text NOT NULL);";
     let maybe = "CREATE TABLE old.logs (id integer, level text);";
+    let below = "CREATE TABLE logs_1 (id integer, level text NOT NULL);\
+                 ALTER TABLE ONLY old.logs ATTACH PARTITION logs_1 FOR VALUES IN (1);";
+    // `pg_dump` writes a rule that is `NOT VALID` like this.
+    let late = "ALTER TABLE old.logs ADD CONSTRAINT own CHECK (level = 'a') NOT VALID;";
     for (text, is_there) in [
         (format!("{whole}{own}{attach}"), true),
         (format!("{whole}{maybe}{attach}"), true),
         (format!("{plain}{attach}"), true),
+        (format!("{whole}{plain}{attach}{late}"), true),
         (format!("{whole}{plain}{attach}"), false),
+        (format!("{whole}{plain}{attach}{below}"), false),
     ] {
-        let path: Arc<Path> = Arc::from(Path::new("1.sql"));
-        let mut read = Schema::default();
-        read.read(&path, &text);
-        let mut migrations = Migrations::new(Postgres);
-        migrations.read(&path, &text);
-        let mut followed = Schema::default();
-        migrations.finish(&mut followed);
-        for schema in [&read, &followed] {
-            assert_eq!(
-                schema.items.contains_key("old.logs.level"),
-                is_there,
-                "{text}"
-            );
-        }
+        let mut schema = Schema::default();
+        schema.read(&Arc::from(Path::new("1.sql")), &text);
+        schema.leave_out_partitions();
+        assert_eq!(
+            schema.items.contains_key("old.logs.level"),
+            is_there,
+            "{text}"
+        );
+        assert!(!schema.items.contains_key("logs_1.level"), "{text}");
+        assert_eq!(
+            schema.items.contains_key("logs.level"),
+            text.contains(whole)
+        );
     }
-}
-
-/// The old name of a partition is free after `RENAME`.
-#[test]
-fn a_table_can_take_the_name_of_its_partition() {
-    let text = "CREATE TABLE events (id bigint NOT NULL);\
-                CREATE TABLE events_new (id bigint NOT NULL) PARTITION BY RANGE (id);\
-                ALTER TABLE events_new ATTACH PARTITION events DEFAULT;\
-                ALTER TABLE events RENAME TO events_default;\
-                ALTER TABLE events_new RENAME TO events;\
-                ALTER TABLE events ADD COLUMN note text;";
-    let mut migrations = Migrations::new(Postgres);
-    migrations.read(&Arc::from(Path::new("1.sql")), text);
-    let mut schema = Schema::default();
-    migrations.finish(&mut schema);
-    let names: Vec<_> = shown(&schema).into_keys().collect();
-    assert_eq!(names, ["events.id", "events.note"]);
 }
 
 /// Each file comes from a real dump.
@@ -376,6 +377,7 @@ fn dumps_say_the_same_as_the_first_statements() {
             ..Schema::default()
         };
         schema.read(&Arc::from(Path::new("t.sql")), text);
+        schema.leave_out_partitions();
         assert!(schema.findings.is_empty(), "{:?}", schema.findings);
         schema
     };
@@ -391,14 +393,6 @@ fn dumps_say_the_same_as_the_first_statements() {
                 ALTER TABLE ONLY public.logs ATTACH PARTITION public.logs_1 \
                 FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');";
     let names: Vec<_> = shown(&of(Postgres, dump)).into_keys().collect();
-    assert_eq!(names, ["logs.at", "logs.level"]);
-
-    let path: Arc<Path> = Arc::from(Path::new("1.sql"));
-    let mut migrations = Migrations::new(Postgres);
-    migrations.read(&path, dump);
-    let mut followed = Schema::default();
-    migrations.finish(&mut followed);
-    let names: Vec<_> = shown(&followed).into_keys().collect();
     assert_eq!(names, ["logs.at", "logs.level"]);
 }
 
@@ -443,6 +437,7 @@ fn migrations_give_the_schema_of_the_database() -> anyhow::Result<()> {
         let mut real = new();
         let path: Arc<Path> = Arc::from(folder.join(format!("{name}.sql")));
         real.read(&path, &std::fs::read_to_string(&path)?);
+        real.leave_out_partitions();
 
         let mut wrong: Vec<_> = [&followed, &real]
             .iter()

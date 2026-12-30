@@ -514,7 +514,10 @@ impl Reader<'_> {
             Op::PGRegexNotMatch if self.database == Database::Sqlite => self.glob(right, false),
             Op::PGRegexMatch => self.pattern(right, true),
             Op::PGRegexNotMatch => self.pattern(right, false),
-            Op::Eq if self.is_trimmed(right) => Ok(Rule::trimmed(&self.space())),
+            // `'a ' = 'a'` holds where spaces at the end do not count.
+            Op::Eq if self.is_trimmed(right) && !self.collation.ignores_last_spaces => {
+                Ok(Rule::trimmed(&self.space()))
+            }
             // pg_dump writes LIKE like this.
             Op::PGLikeMatch => self.like(right, true),
             Op::PGNotLikeMatch => self.like(right, false),

@@ -15,7 +15,7 @@ use crate::sql::key;
 use crate::sql::migrations::table::{
     Body, Constraint, Failure, NOT_CREATED, plain_type, type_name,
 };
-use crate::sql::migrations::words::{attached, can_change, condition, head_length, name_of};
+use crate::sql::migrations::words::{can_change, condition, head_length, name_of};
 use crate::sql::migrations::{Migrations, find, known, last};
 
 impl Migrations {
@@ -31,18 +31,6 @@ impl Migrations {
             .filter(|token| !matches!(token.token, Token::Whitespace(_)))
             .cloned()
             .collect();
-        if let Some((whole, part)) = attached(&tokens) {
-            let table = |name: &str| self.tables.get_key_value(&find(&self.tables, name)?);
-            if let (Some((other, whole)), Some((name, part))) = (table(&whole), table(&part))
-                && name != other
-                && part.repeats(whole)
-            {
-                let name = name.clone();
-                self.tables.remove(&name);
-                self.ignored.insert(name);
-            }
-            return Ok(());
-        }
         let is_alter = tokens.first().and_then(keyword) == Some(Keyword::ALTER);
         let is_domain = tokens.get(1).and_then(keyword) == Some(Keyword::DOMAIN);
         if is_alter && is_domain {

@@ -178,14 +178,6 @@ impl Migrations {
                 | Op::ChangeColumn { .. }
                 | Op::DropForeignKey { .. }
         );
-        if let Op::RenameTable { table_name } = operation
-            && self.ignored.remove(name)
-        {
-            let (RenameTableNameKind::As(new) | RenameTableNameKind::To(new)) = table_name;
-            let new = beside(name, last(&known(new)));
-            self.ignored.insert(new.clone());
-            return Ok(new);
-        }
         if !is_change || self.ignored.contains(name) {
             return Ok(name.to_owned());
         }

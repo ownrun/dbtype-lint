@@ -1,6 +1,5 @@
 //! The tables and types as the migrations so far leave them.
 
-use std::collections::BTreeSet;
 use std::ops::ControlFlow;
 use std::path::Path;
 use std::sync::Arc;
@@ -97,33 +96,6 @@ pub(super) struct Table {
 }
 
 impl Table {
-    /// Whether a partition says nothing that the whole table does not say.
-    pub(super) fn repeats(&self, whole: &Self) -> bool {
-        let rules = |table: &Self| {
-            let rules = table.constraints.iter();
-            rules
-                .filter_map(|one| match &one.rule {
-                    TableConstraint::Check(check) => Some(check.expr.to_string()),
-                    _ => None,
-                })
-                .collect::<BTreeSet<_>>()
-        };
-        let is_same = |column: &Column| {
-            let mut others = whole.columns.iter();
-            others.any(|other| {
-                other.name == column.name
-                    && other.is_same(column)
-                    && other.takes_null == column.takes_null
-            })
-        };
-        self.columns.len() == whole.columns.len()
-            && self.columns.iter().all(is_same)
-            && rules(self) == rules(whole)
-            && ![self, whole]
-                .iter()
-                .any(|table| table.has_others || table.is_unsure)
-    }
-
     pub(super) fn column(&mut self, name: &Ident) -> Result<&mut Column, Failure> {
         let name = lower(name);
         let found = self.columns.iter_mut().find(|column| column.name == name);
