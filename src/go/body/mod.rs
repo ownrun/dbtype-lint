@@ -12,7 +12,7 @@ use crate::code::{File, Source, children};
 use crate::go::body::conditions::part_list;
 use crate::go::{Package, basic, only_input};
 use crate::report::{Place, Unreadable};
-use crate::values::checks::{Step, Test};
+use crate::values::checks::{self, Step, Test};
 
 pub use crate::go::body::tag::tag;
 
@@ -132,8 +132,7 @@ impl<'a> Body<'a> {
                 width: 4,
             },
         };
-        let grammar = tree_sitter_go::LANGUAGE.into();
-        let tree = source.file.parse_part(&grammar, source.range);
+        let tree = source.parse(&tree_sitter_go::LANGUAGE.into());
         let tree = tree.ok_or_else(gone)?;
         let node = children(tree.root_node()).first().copied();
         let node = node.filter(|node| !node.has_error()).ok_or_else(gone)?;
@@ -468,12 +467,7 @@ impl<'a> Body<'a> {
                 _ => {}
             }
         }
-        // `case A, B:` one after the other, so the last one has the rest inside.
-        let all = cases
-            .into_iter()
-            .rev()
-            .fold(last, |rest, (test, body)| vec![Step::If(test, body, rest)]);
-        steps.extend(all);
+        steps.extend(checks::cases(cases, last));
         Ok(())
     }
 }

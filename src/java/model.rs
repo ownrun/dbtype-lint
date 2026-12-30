@@ -170,10 +170,7 @@ pub(super) fn basic(ty: &Ty) -> Option<Values> {
     if ty.is_array {
         return (ty.last() == "byte").then(|| Values::Bytes(Bytes::any()));
     }
-    let whole = |bits: u32| {
-        let most = 1_i128 << (bits - 1);
-        Some(Values::Number(Amounts::new([(-most, most - 1)])))
-    };
+    let whole = |bits: u32| Some(Values::Number(Amounts::signed(bits)));
     match ty.last() {
         "String" | "CharSequence" => Some(Values::Text(Rule::any())),
         "ByteArray" => Some(Values::Bytes(Bytes::any())),

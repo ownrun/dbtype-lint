@@ -45,6 +45,23 @@ pub enum Definition {
     },
 }
 
+impl Definition {
+    /// A type that holds exactly these.
+    pub const fn exact(values: Values) -> Self {
+        Self::Given(Ok(Reading::exact(values)))
+    }
+
+    /// A row that embeds nothing: the columns are complete.
+    pub const fn row(table: Option<String>, columns: Vec<Column>) -> Self {
+        Self::Row {
+            table,
+            columns,
+            embeds: Vec::new(),
+            covers: Vec::new(),
+        }
+    }
+}
+
 /// Another struct whose fields count as those of this one: it is embedded, or the base of a class.
 #[derive(Debug, Clone)]
 pub struct Embed {
@@ -83,6 +100,11 @@ pub enum Holds {
     Basic(Values),
     Bool,
     Unclear(&'static str),
+}
+
+impl Holds {
+    pub const UNKNOWN: Self = Self::Unclear("the linter does not know the type of this field");
+    pub const LIST: Self = Self::Unclear("this field holds a list");
 }
 
 #[derive(Debug)]
@@ -205,12 +227,7 @@ impl RustType {
         !self.is_only_for_field && names.any(|name| plain(name) == plain(sql))
     }
 
-    /// Whether nothing says how code writes this enum.
-    pub const fn has_ways(&self) -> bool {
-        matches!(self.definition, Definition::Ways(_))
-    }
-
-    /// The same, also if a method writes it.
+    /// Whether nothing says how code writes this enum, or a method writes it.
     pub const fn is_enum_of_code(&self) -> bool {
         matches!(self.definition, Definition::Ways(_) | Definition::ByHand)
     }

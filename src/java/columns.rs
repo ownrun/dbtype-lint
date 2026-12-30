@@ -11,9 +11,6 @@ use crate::stored::{Basic, Native};
 use crate::values::amount::Amounts;
 use crate::values::rule::Rule;
 
-const UNKNOWN: &str = "the linter does not know the type of this field";
-const LIST: &str = "this field holds a list";
-
 /// With these, other code decides what the database gets.
 const CONVERTERS: &[&str] = &["Convert", "Type", "JdbcTypeCode", "JdbcType", "JavaType"];
 
@@ -207,15 +204,15 @@ impl Java {
         let holds = match (ty, &base) {
             (_, Some(base)) => Holds::Basic(base.clone()),
             _ if is_bool => Holds::Bool,
-            (Some(ty), _) if ty.is_array || lists.contains(&ty.last()) => Holds::Unclear(LIST),
+            (Some(ty), _) if ty.is_array || lists.contains(&ty.last()) => Holds::LIST,
             (Some(ty), _) => match self.find(&ty.name, class) {
                 Some(found) if found.shape == Shape::Enum && is_entity => {
                     self.enumerated(member, found)
                 }
                 Some(found) => named(found, found.name.clone()),
-                None => Holds::Unclear(UNKNOWN),
+                None => Holds::UNKNOWN,
             },
-            (None, _) => Holds::Unclear(UNKNOWN),
+            (None, _) => Holds::UNKNOWN,
         };
         let mut column = Column {
             field: format!("{}.{}", class.name, member.name),
@@ -297,9 +294,9 @@ impl Java {
             Some(Value::Name(path)) => match path.last().map(String::as_str) {
                 Some("STRING") => named(found, by_name(found)),
                 Some("ORDINAL") => named(found, by_number(found)),
-                _ => Holds::Unclear(UNKNOWN),
+                _ => Holds::UNKNOWN,
             },
-            Some(_) => Holds::Unclear(UNKNOWN),
+            Some(_) => Holds::UNKNOWN,
         }
     }
 
@@ -307,10 +304,7 @@ impl Java {
     pub(super) fn exposed(&self, class: &Class, member: &Member) -> Option<Column> {
         let call = member.call.as_ref()?;
         let name = self.text(&call.arguments.first()?.1, class, 0)?;
-        let whole = |bits: u32| {
-            let most = 1_i128 << (bits - 1);
-            Some(Values::Number(Amounts::new([(-most, most - 1)])))
-        };
+        let whole = |bits: u32| Some(Values::Number(Amounts::signed(bits)));
         let base = match call.name.as_str() {
             "varchar" | "char" | "text" | "mediumText" | "largeText" => {
                 Some(Values::Text(Rule::any()))
@@ -360,9 +354,9 @@ impl Java {
             (way @ ("enumeration" | "enumerationByName"), _) => match of_enum() {
                 Some(found) if way == "enumeration" => named(found, by_number(found)),
                 Some(found) => named(found, by_name(found)),
-                None => Holds::Unclear(UNKNOWN),
+                None => Holds::UNKNOWN,
             },
-            _ => Holds::Unclear(UNKNOWN),
+            _ => Holds::UNKNOWN,
         };
         let is_nullable =
             call.name == "optReference" || call.then.iter().any(|one| one == "nullable");

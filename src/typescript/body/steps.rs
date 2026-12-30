@@ -9,7 +9,7 @@ use crate::code::children;
 use crate::report::Unreadable;
 use crate::typescript::body::{Body, Known, Returns, STEP, arguments, find};
 use crate::typescript::part;
-use crate::values::checks::{Step, Test};
+use crate::values::checks::{self, Step, Test};
 
 impl<'a> Body<'a> {
     /// The steps of a function with one parameter.
@@ -347,12 +347,7 @@ impl<'a> Body<'a> {
             let test = waiting.drain(..).reduce(Test::or);
             cases.push((test.unwrap_or(Test::Never), body));
         }
-        // `case A:` one after the other, so the last one has the rest inside.
-        let all = cases
-            .into_iter()
-            .rev()
-            .fold(last, |rest, (test, body)| vec![Step::If(test, body, rest)]);
-        steps.extend(all);
+        steps.extend(checks::cases(cases, last));
         Ok(())
     }
 }

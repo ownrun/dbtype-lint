@@ -6,10 +6,10 @@ use crate::python::Python;
 use crate::python::columns::{Field, Types, unread};
 
 use crate::python::modules::{Module, Owner};
-use crate::python::tables::{column_call, row};
+use crate::python::tables::column_call;
 use crate::python::tree::{Attribute, Call, Expr, Item};
 use crate::report::Place;
-use crate::rust::{Column, RustType};
+use crate::rust::{Column, Definition, RustType};
 use crate::stored::Basic;
 
 /// What an annotation says besides the type.
@@ -61,7 +61,8 @@ impl Python {
             .filter_map(|(one, field)| self.sqlmodel_column(one, field, table.is_some(), types));
         let columns: Vec<_> = columns.collect();
         let place = class.place.clone();
-        (!columns.is_empty()).then(|| row(&class.name, place, table, columns))
+        (!columns.is_empty())
+            .then(|| RustType::new(class.name.clone(), place, Definition::row(table, columns)))
     }
 
     /// The fields of a class. The first base wins with all that it has, also from its own bases.

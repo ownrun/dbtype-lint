@@ -6,7 +6,7 @@ use crate::Values;
 use crate::code::{Literal, values_of};
 use crate::compare::plain;
 use crate::python::Python;
-use crate::python::enums::{by_any, by_name, by_value, exact, is_literal};
+use crate::python::enums::{by_any, by_name, by_value, is_literal};
 use crate::python::modules::{Found, Module, Owner};
 use crate::python::tree::{Call, Expr, Item};
 use crate::report::Place;
@@ -17,7 +17,6 @@ use crate::values::amount::Amounts;
 use crate::values::bytes::Bytes;
 use crate::values::rule::Rule;
 
-const UNKNOWN: &str = "the linter does not know the type of this field";
 /// Types of Python and Pydantic that are never NULL.
 const KNOWN: &[&str] = &[
     "str",
@@ -35,7 +34,6 @@ const KNOWN: &[&str] = &[
     "Decimal",
     "UUID",
 ];
-const LIST: &str = "this field holds a list";
 
 /// The types that columns declare: `Enum("a", "b", name="kind")`. Several tables can have the same.
 #[derive(Debug, Default)]
@@ -81,14 +79,14 @@ impl Types {
 
     fn declare(&mut self, name: &str, place: &Place, all: &BTreeSet<Literal>) -> Holds {
         let Some(values) = values_of(all) else {
-            return Holds::Unclear(UNKNOWN);
+            return Holds::UNKNOWN;
         };
         let known = self.all.iter().zip(&self.values);
         let mut known = known.filter(|(ty, own)| ty.name == name && *own == all);
         let path = match known.next() {
             Some((ty, _)) => &ty.place.path,
             None => {
-                let ty = RustType::new(name.to_owned(), place.clone(), exact(values));
+                let ty = RustType::new(name.to_owned(), place.clone(), Definition::exact(values));
                 self.all.push(ty);
                 self.values.push(all.clone());
                 &place.path
@@ -236,7 +234,7 @@ impl Python {
         let (holds, basic) = match (ty, &said) {
             (Some(ty), _) => self.declared(field, (module, ty), said.as_ref(), types),
             (None, Some(said)) => self.annotated(field, said, types),
-            (None, None) => (Holds::Unclear(UNKNOWN), None),
+            (None, None) => (Holds::UNKNOWN, None),
         };
         Some(Column {
             field: field.label.clone(),
@@ -426,7 +424,7 @@ impl Python {
         let (name, call) = match ty {
             Expr::Name(name) => (name, None),
             Expr::Call(call) => (&call.name, Some(call)),
-            _ => return (Holds::Unclear(UNKNOWN), None),
+            _ => return (Holds::UNKNOWN, None),
         };
         if self.find(module, name).is_some() {
             // Such as `EnumText(Status)`. Most of them write the names or the values.
@@ -451,7 +449,7 @@ impl Python {
         }
         let last = name.last().map(|last| last.to_lowercase());
         match last.as_deref().unwrap_or_default() {
-            "enum" => call.map_or((Holds::Unclear(UNKNOWN), None), |call| {
+            "enum" => call.map_or((Holds::UNKNOWN, None), |call| {
                 (self.listed(field, module, call, types), None)
             }),
             "boolean" | "bool" => (Holds::Bool, Some(Basic::Bool)),
@@ -460,7 +458,7 @@ impl Python {
             }
             "array" => {
                 self.declare_inner(module, ty, types, 0);
-                (Holds::Unclear(LIST), None)
+                (Holds::LIST, None)
             }
             // The member of an enum goes to the database as the text or the number that it is.
             last if TEXTS.contains(&last) => {
@@ -475,7 +473,7 @@ impl Python {
             }
             _ => {
                 self.declare_inner(module, ty, types, 0);
-                (Holds::Unclear(UNKNOWN), None)
+                (Holds::UNKNOWN, None)
             }
         }
     }
@@ -586,7 +584,7 @@ impl Python {
             "int" => whole(),
             "bool" => (Holds::Bool, Some(Basic::Bool)),
             "bytes" => basic(Values::Bytes(Bytes::any())),
-            "list" | "List" | "Sequence" | "set" | "Set" => (Holds::Unclear(LIST), None),
+            "list" | "List" | "Sequence" | "set" | "Set" => (Holds::LIST, None),
             _ => {
                 // It can be an enum of another package, and the SQL type of that name is its own then.
                 let own = match said.ty {
@@ -596,7 +594,7 @@ impl Python {
                 types
                     .unsure
                     .extend(own.map(|own| unread(own, &field.place)));
-                (Holds::Unclear(UNKNOWN), None)
+                (Holds::UNKNOWN, None)
             }
         }
     }
@@ -659,7 +657,7 @@ impl Python {
             if let ([Expr::Name(path)], None, true) = (&all[..], own, is_native) {
                 types.unsure.extend(path.last().map(|last| unread(last)));
             }
-            return Holds::Unclear(UNKNOWN);
+            return Holds::UNKNOWN;
         };
         match own {
             Some(own) => types.declare(own, &field.place, &values),

@@ -41,6 +41,19 @@ pub enum Shape {
     Unknown,
 }
 
+impl Shape {
+    /// `Status` in `Status | null`.
+    pub(super) fn without_null(&self) -> &Self {
+        if let Self::Union(parts) = self {
+            let mut others = parts.iter().filter(|part| !matches!(part, Self::Nothing));
+            if let (Some(only), None) = (others.next(), others.next()) {
+                return only;
+            }
+        }
+        self
+    }
+}
+
 /// Every text.
 pub fn texts() -> Values {
     Values::Text(Rule::any())
@@ -48,7 +61,7 @@ pub fn texts() -> Values {
 
 /// Every whole number, as far as a database can hold it.
 pub fn numbers() -> Values {
-    Values::Number(Amounts::new([(i64::MIN.into(), i64::MAX.into())]))
+    Values::Number(Amounts::signed(64))
 }
 
 pub(super) fn shape_of(file: File<'_>, node: Node<'_>) -> Shape {

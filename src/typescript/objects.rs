@@ -71,7 +71,7 @@ impl<'a> TypeScript<'a> {
         types: &mut Vec<RustType>,
     ) -> Option<(Place, Definition)> {
         let file = source.file;
-        let tree = file.parse_part(&file.typescript(), source.range)?;
+        let tree = source.typescript()?;
         let node = find(file, tree.root_node(), schema)?;
         let value = part(node, "value")?;
         let call = without(
@@ -107,16 +107,7 @@ impl<'a> TypeScript<'a> {
         }
         let table = self.tables.get(name).cloned();
         let place = file.place(part(node, "name")?);
-        let (embeds, covers) = (Vec::new(), Vec::new());
-        Some((
-            place,
-            Definition::Row {
-                table,
-                columns,
-                embeds,
-                covers,
-            },
-        ))
+        Some((place, Definition::row(table, columns)))
     }
 
     fn object_field(

@@ -6,8 +6,7 @@ use crate::python::Python;
 use crate::python::columns::{Field, Types};
 use crate::python::modules::{Module, Owner};
 use crate::python::tree::{Attribute, Call, Class, Expr};
-use crate::report::Place;
-use crate::rust::{Column, Definition, RustType};
+use crate::rust::{Definition, RustType};
 
 /// The table of a class.
 enum Table {
@@ -63,23 +62,6 @@ fn is_column(attribute: &Attribute) -> bool {
         Some(value) => column_call(value).is_some(),
         None => mapped(attribute).is_some(),
     }
-}
-
-pub(super) fn row(
-    name: &str,
-    place: Place,
-    table: Option<String>,
-    columns: Vec<Column>,
-) -> RustType {
-    // The columns are complete, also with those of base classes.
-    let (embeds, covers) = (Vec::new(), Vec::new());
-    let definition = Definition::Row {
-        table,
-        columns,
-        embeds,
-        covers,
-    };
-    RustType::new(name.to_owned(), place, definition)
 }
 
 /// `db.Model` of Flask-SQLAlchemy. `models.Model` is the one of Django.
@@ -289,7 +271,8 @@ impl Python {
         });
         let columns: Vec<_> = columns.collect();
         let place = class.place.clone();
-        (!columns.is_empty()).then(|| row(&class.name, place, table, columns))
+        (!columns.is_empty())
+            .then(|| RustType::new(class.name.clone(), place, Definition::row(table, columns)))
     }
 
     /// `orders = Table("orders", metadata, Column("id", Integer))`
@@ -321,6 +304,12 @@ impl Python {
         });
         let columns: Vec<_> = columns.collect();
         let place = call.place.clone();
-        (!columns.is_empty()).then(|| row(name, place, Some(table), columns))
+        (!columns.is_empty()).then(|| {
+            RustType::new(
+                name.to_owned(),
+                place,
+                Definition::row(Some(table), columns),
+            )
+        })
     }
 }

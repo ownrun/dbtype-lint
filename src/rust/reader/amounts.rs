@@ -1,5 +1,6 @@
 //! Numbers in the code, and conditions that compare a number or a length.
 
+use quote::ToTokens;
 use syn::spanned::Spanned as _;
 use syn::{BinOp, Expr, Lit, Pat, RangeLimits, UnOp};
 
@@ -10,6 +11,7 @@ use crate::rust::accepted::integer;
 use crate::rust::syntax::{function_key, matches_arguments, strip};
 use crate::values::amount::Amounts;
 use crate::values::bytes::Bytes;
+use crate::values::checks::{compared_with, turned};
 use crate::values::rule::Rule;
 
 impl<'a> Reader<'a> {
@@ -43,16 +45,10 @@ impl<'a> Reader<'a> {
                     (&binary.right, &binary.left)
                 };
                 let amounts = self.amount(limit).and_then(|limit| {
-                    let found = match (&binary.op, left) {
-                        (BinOp::Gt(_), true) | (BinOp::Lt(_), false) => Amounts::to(limit).not(),
-                        (BinOp::Lt(_), true) | (BinOp::Gt(_), false) => Amounts::from(limit).not(),
-                        (BinOp::Ge(_), true) | (BinOp::Le(_), false) => Amounts::from(limit),
-                        (BinOp::Le(_), true) | (BinOp::Ge(_), false) => Amounts::to(limit),
-                        (BinOp::Eq(_), _) => Amounts::one(limit),
-                        (BinOp::Ne(_), _) => Amounts::except(limit),
-                        _ => return self.refuse(expr.span(), "cannot read this comparison"),
-                    };
-                    Ok(found)
+                    let op = binary.op.to_token_stream().to_string();
+                    let op = if left { op.as_str() } else { turned(&op) };
+                    let found = compared_with(op, limit).map(Ok);
+                    found.unwrap_or_else(|| self.refuse(expr.span(), "cannot read this comparison"))
                 });
                 (&**subject, amounts)
             }

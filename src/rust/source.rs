@@ -9,10 +9,10 @@ use quote::ToTokens;
 use syn::spanned::Spanned as _;
 use syn::{Expr, ImplItem, Item, ItemStruct, Path as SynPath, Type, UseTree, Visibility};
 
-use super::attributes::{NAMED, READ, found, metas, options};
+use super::attributes::{NAMED, READ, derives, found, options};
 use super::embedded::{OWN, Tables};
 use super::model::{Definition, FilePath, Function, RustType};
-use super::syntax::{flat, is_test, last_segment, place};
+use super::syntax::{is_test, last_segment, place};
 use crate::code::Language;
 use crate::report::{Finding, Kind};
 
@@ -202,11 +202,7 @@ impl Crate {
     /// The fields with `#[validate(...)]`, if the struct is a row. Others can be the body of a
     /// request.
     fn read_validated(&mut self, path: &FilePath, item: &ItemStruct) {
-        let derives = metas(&item.attrs).into_iter();
-        let mut derives = derives
-            .filter(|meta| meta.path().is_ident("derive"))
-            .flat_map(|meta| flat(meta.to_token_stream()));
-        let is_row = derives.any(|one| READ.contains(&&*one) || NAMED.contains(&&*one));
+        let is_row = derives(item, READ) || derives(item, NAMED);
         if !is_row || is_test(&item.attrs) {
             return;
         }
@@ -228,14 +224,9 @@ impl Crate {
     }
 
     fn read_type(&mut self, path: &FilePath, name: &syn::Ident, definition: Definition) {
-        self.types.push(RustType {
-            name: name.to_string(),
-            place: place(path, name.span()),
-            definition,
-            path: Arc::clone(path),
-            is_only_for_field: false,
-            is_alone: false,
-        });
+        let place = place(path, name.span());
+        self.types
+            .push(RustType::new(name.to_string(), place, definition));
     }
 
     fn add_function(&mut self, ty: String, name: String, function: Function) {

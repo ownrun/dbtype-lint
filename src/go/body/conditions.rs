@@ -7,7 +7,6 @@ use tree_sitter::Node;
 use crate::Values;
 use crate::code::{File, Literal, children, unescaped};
 use crate::go::body::{Body, CONDITION, Known, Measure};
-use crate::values::amount::Amounts;
 use crate::values::checks::{self, Test, compared_with, turned};
 use crate::values::rule::{Rule, Set};
 
@@ -211,24 +210,12 @@ impl<'a> Body<'a> {
         if measure == Measure::Value && is_equal.is_some() {
             return answered(Test::listed(&BTreeSet::from([limit]))?);
         }
-        let Literal::Number(limit) = limit else {
-            return None;
-        };
-        let amounts = compared_with(op, limit)?;
+        let amounts = compared_with(op, limit.number()?)?;
         Some(match measure {
             Measure::Value => Test::number(&amounts),
             Measure::Characters => Test::length(&amounts),
             Measure::Bytes => Test::units(amounts, 4, self.file.place(left)),
-            Measure::Trimmed => {
-                let lengths = Amounts::from(0);
-                if amounts.and(&lengths) == Amounts::one(0) {
-                    blank()
-                } else if amounts.and(&lengths) == Amounts::from(1) {
-                    blank().not()
-                } else {
-                    return None;
-                }
-            }
+            Measure::Trimmed => checks::empty(&amounts, blank())?,
         })
     }
 
@@ -268,9 +255,7 @@ impl<'a> Body<'a> {
         }
         let name = self.file.text(node);
         let source = self.package.variables.get(name)?;
-        let tree = source
-            .file
-            .parse_part(&tree_sitter_go::LANGUAGE.into(), source.range)?;
+        let tree = source.parse(&tree_sitter_go::LANGUAGE.into())?;
         let mut inner = self.inner();
         inner.file = source.file;
         let mut open = vec![tree.root_node()];
@@ -341,9 +326,7 @@ impl<'a> Body<'a> {
                 rune_of(self.file, rune).map(|_| Test::every(&set.not()).not())
             }
             (_, other) if is_first => {
-                let Literal::Text(text) = self.package.constant(self.file, other)? else {
-                    return None;
-                };
+                let text = self.package.constant(self.file, other)?.text()?;
                 match name {
                     "strings.HasPrefix" => Test::part(&text, true, false),
                     "strings.HasSuffix" => Test::part(&text, false, true),
@@ -445,10 +428,7 @@ impl<'a> Body<'a> {
                 };
                 let limit = match rune_of(self.file, limit) {
                     Some(c) => i128::from(u32::from(c)),
-                    None => match self.package.constant(self.file, limit)? {
-                        Literal::Number(number) => number,
-                        Literal::Text(_) => return None,
-                    },
+                    None => self.package.constant(self.file, limit)?.number()?,
                 };
                 let amounts = compared_with(op, limit)?;
                 Some(Set::of(|c| amounts.has(u32::from(c).into())))
@@ -468,10 +448,8 @@ impl<'a> Body<'a> {
                         _ => None,
                     },
                     [text, only] if is_rune(only) && name == "strings.ContainsRune" => {
-                        match self.package.constant(self.file, text)? {
-                            Literal::Text(text) => Some(Set::of(|c| text.contains(c))),
-                            Literal::Number(_) => None,
-                        }
+                        let text = self.package.constant(self.file, text)?.text()?;
+                        Some(Set::of(|c| text.contains(c)))
                     }
                     _ => None,
                 }

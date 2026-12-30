@@ -2,10 +2,10 @@
 
 use quote::ToTokens;
 use syn::punctuated::Punctuated;
-use syn::{Attribute, Expr, ItemStruct, Lit, Meta, Token, Type};
+use syn::{Attribute, Expr, ItemStruct, Meta, Token, Type};
 
 use super::model::Embed;
-use super::syntax::{flat, last_segment, without_option};
+use super::syntax::{flat, last_segment, text_of, without_option};
 
 /// The traits of structs that a query fills, from sqlx, Diesel and SeaORM.
 pub(super) const READ: &[&str] = &[
@@ -23,15 +23,20 @@ pub(super) const NAMED: &[&str] = &[
     "DeriveEntityModel",
 ];
 
+/// All options of the attributes of these libraries.
+fn options_of(attributes: &[Attribute], libraries: &[&str]) -> Vec<Meta> {
+    let all = libraries
+        .iter()
+        .flat_map(|one| found(attributes, (one, "")));
+    all.flat_map(|meta| options(&meta)).collect()
+}
+
 /// Such as `diesel(select_expression = ...)` and `sea_orm(ignore)`.
 pub(super) fn is_computed(attributes: &[Attribute]) -> bool {
-    let named = ["diesel", "sea_orm"].into_iter();
-    let mut options = named.flat_map(|name| {
-        let all = found(attributes, (name, "")).into_iter();
-        all.flat_map(|meta| options(&meta)).collect::<Vec<_>>()
-    });
+    let options = options_of(attributes, &["diesel", "sea_orm"]);
     let names = ["select_expression", "skip_insertion", "ignore"];
-    options.any(|one| names.iter().any(|name| one.path().is_ident(name)))
+    let is_one = |one: &Meta| names.iter().any(|name| one.path().is_ident(name));
+    options.iter().any(is_one)
 }
 
 /// `sqlx(try_from = "String")` and others turn the value of the column into another one.
@@ -44,12 +49,9 @@ pub(super) fn is_converted(attributes: &[Attribute]) -> bool {
         "unique",
         "indexed",
     ];
-    let named = ["sqlx", "diesel", "sea_orm"].into_iter();
-    let mut options = named.flat_map(|name| {
-        let all = found(attributes, (name, "")).into_iter();
-        all.flat_map(|meta| options(&meta)).collect::<Vec<_>>()
-    });
-    options.any(|one| !known.iter().any(|name| one.path().is_ident(name)))
+    let options = options_of(attributes, &["sqlx", "diesel", "sea_orm"]);
+    let is_known = |one: &Meta| known.iter().any(|name| one.path().is_ident(name));
+    !options.iter().all(is_known)
 }
 
 /// Whether a struct derives one of these traits.
@@ -168,11 +170,5 @@ pub(super) fn literal(option: &Meta) -> Option<String> {
     let Meta::NameValue(pair) = option else {
         return None;
     };
-    match &pair.value {
-        Expr::Lit(value) => match &value.lit {
-            Lit::Str(text) => Some(text.value()),
-            _ => None,
-        },
-        _ => None,
-    }
+    text_of(&pair.value)
 }

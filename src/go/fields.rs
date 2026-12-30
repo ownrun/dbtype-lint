@@ -37,8 +37,6 @@ const PLAIN: &[&str] = &[
     "Int",
     "RawBytes",
 ];
-const UNKNOWN: &str = "the linter does not know the type of this field";
-const LIST: &str = "this field holds a list";
 
 /// The paths of the packages, with the names that the file gives them.
 pub(super) type Imports = Vec<(Option<String>, String)>;
@@ -294,11 +292,9 @@ fn holds(file: File<'_>, imports: &Imports, ty: Node<'_>) -> Holds {
     match ty.kind() {
         "pointer_type" => children(ty)
             .first()
-            .map_or(Holds::Unclear(UNKNOWN), |inner| {
-                holds(file, imports, *inner)
-            }),
+            .map_or(Holds::UNKNOWN, |inner| holds(file, imports, *inner)),
         "slice_type" if text.ends_with("]byte") => Holds::Plain,
-        "slice_type" | "array_type" => Holds::Unclear(LIST),
+        "slice_type" | "array_type" => Holds::LIST,
         "generic_type" => {
             // `sql.Null[Status]`
             let name = ty.child_by_field_name("type").map(|ty| file.text(ty));
@@ -311,7 +307,7 @@ fn holds(file: File<'_>, imports: &Imports, ty: Node<'_>) -> Holds {
                     let inner = inner.first().filter(|_| only.kind() == "type_elem");
                     holds(file, imports, *inner.unwrap_or(only))
                 }
-                _ => Holds::Unclear(UNKNOWN),
+                _ => Holds::UNKNOWN,
             }
         }
         "qualified_type" => match text.rsplit_once('.') {
@@ -323,7 +319,7 @@ fn holds(file: File<'_>, imports: &Imports, ty: Node<'_>) -> Holds {
                 name: name.to_owned(),
                 package: Some(folder_of(imports, package).to_owned()),
             },
-            None => Holds::Unclear(UNKNOWN),
+            None => Holds::UNKNOWN,
         },
         "type_identifier" if text == "bool" => Holds::Bool,
         "type_identifier" => basic(text).map_or_else(
@@ -333,6 +329,6 @@ fn holds(file: File<'_>, imports: &Imports, ty: Node<'_>) -> Holds {
             },
             Holds::Basic,
         ),
-        _ => Holds::Unclear(UNKNOWN),
+        _ => Holds::UNKNOWN,
     }
 }

@@ -8,7 +8,7 @@ use syn::{BinOp, Expr, Lit, Pat, Path as SynPath, RangeLimits, Stmt, UnOp};
 use super::Reader;
 use crate::report::Unreadable;
 use crate::rust::source::one;
-use crate::rust::syntax::{function_key, ident, last_segment, matches_arguments, strip};
+use crate::rust::syntax::{function_key, ident, last_segment, matches_arguments, strip, text_of};
 use crate::values::pattern::Pattern;
 use crate::values::rule::{Rule, Set};
 
@@ -37,12 +37,8 @@ impl<'a> Reader<'a> {
     /// A text in the code, or in a constant.
     pub(super) fn literal_text(&self, expr: &Expr) -> Option<String> {
         match strip(expr) {
-            Expr::Lit(value) => match &value.lit {
-                Lit::Str(text) => Some(text.value()),
-                _ => None,
-            },
             Expr::Path(path) => self.literal_text(self.constant(&path.path)?),
-            _ => None,
+            other => text_of(other),
         }
     }
 
@@ -65,12 +61,9 @@ impl<'a> Reader<'a> {
             Expr::Array(array) => array
                 .elems
                 .iter()
-                .map(|word| match word {
-                    Expr::Lit(value) => match &value.lit {
-                        Lit::Str(text) => Ok(text.value()),
-                        _ => self.refuse(word.span(), "expected a text"),
-                    },
-                    _ => self.refuse(word.span(), "expected a text"),
+                .map(|word| match text_of(word) {
+                    Some(text) => Ok(text),
+                    None => self.refuse(word.span(), "expected a text"),
                 })
                 .collect(),
             _ => self.refuse(expr.span(), "cannot find this list"),

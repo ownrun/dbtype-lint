@@ -33,6 +33,12 @@ impl Amounts {
         Self::new([(value, value)])
     }
 
+    /// All numbers of a signed type with this many bits.
+    pub fn signed(bits: u32) -> Self {
+        let half = 1_i128 << (bits - 1);
+        Self::new([(-half, half - 1)])
+    }
+
     pub fn or(&self, other: &Self) -> Self {
         Self::new(self.0.iter().chain(&other.0).copied())
     }

@@ -3,7 +3,6 @@
 use tree_sitter::Node;
 
 use crate::Values;
-use crate::code::Literal;
 use crate::report::Unreadable;
 use crate::typescript::body::{Body, Returns, arguments, cleaned};
 use crate::typescript::{numbers, part, texts};
@@ -52,19 +51,16 @@ impl<'a> Body<'a> {
         let (of, method) = self.method(node).ok_or_else(unknown)?;
         let (mut steps, base) = self.schema(of)?;
         let first = arguments(node).first().copied();
-        let limit = || match self.all.constant(self.file, first?)? {
-            Literal::Number(number) => Some(number),
-            Literal::Text(_) => None,
-        };
+        let limit = || self.all.constant(self.file, first?)?.number();
         let is_text = matches!(base, Values::Text(_));
         let sized = |amounts: Amounts| match is_text {
             true => Test::units(amounts, 2, self.file.place(node)),
             false => Test::number(&amounts),
         };
         let compared = |op: &str, limit: Option<i128>| Some(sized(compared_with(op, limit?)?));
-        let part_of = |at_start: bool, at_end: bool| match self.all.constant(self.file, first?)? {
-            Literal::Text(text) => Test::part(&text, at_start, at_end),
-            Literal::Number(_) => None,
+        let part_of = |at_start: bool, at_end: bool| {
+            let text = self.all.constant(self.file, first?)?.text()?;
+            Test::part(&text, at_start, at_end)
         };
         let test = match method {
             "optional" | "nullable" | "nullish" | "default" | "describe" | "brand" | "catch"

@@ -79,13 +79,8 @@ impl<'a> TypeScript<'a> {
             Shape::Members(inner) => match &**inner {
                 Shape::TypeOf(name) => match Self::one(&self.constants, name, path) {
                     Some((path, constant)) if constant.is_fixed => {
-                        let pairs = object(&constant.value).map(|pairs| {
-                            let values = pairs.iter();
-                            values
-                                .map(|(_, value)| self.literal(value, path, depth + 1))
-                                .collect()
-                        });
-                        listed(pairs.flatten())
+                        let pairs = object(&constant.value);
+                        listed(pairs.and_then(|pairs| self.literals(pairs, path, depth + 1)))
                     }
                     _ => Found::Unknown,
                 },
@@ -170,20 +165,12 @@ impl<'a> TypeScript<'a> {
 
     /// `keyof typeof X`
     fn keys_of(&self, name: &str, path: &FilePath) -> Option<BTreeSet<Literal>> {
-        match Self::one(&self.constants, name, path) {
-            Some((_, constant)) => object(&constant.value).map(|pairs| {
-                pairs
-                    .iter()
-                    .map(|(key, _)| Literal::Text(key.clone()))
-                    .collect()
-            }),
-            None => Self::one(&self.enums, name, path).map(|(_, members)| {
-                members
-                    .iter()
-                    .map(|(key, _)| Literal::Text(key.clone()))
-                    .collect()
-            }),
-        }
+        let pairs = match Self::one(&self.constants, name, path) {
+            Some((_, constant)) => object(&constant.value)?,
+            None => &Self::one(&self.enums, name, path)?.1,
+        };
+        let keys = pairs.iter().map(|(key, _)| Literal::Text(key.clone()));
+        Some(keys.collect())
     }
 
     /// `typeof X[number]`. Without `as const`, X holds any text.
@@ -231,6 +218,18 @@ impl<'a> TypeScript<'a> {
         }
     }
 
+    fn literals(
+        &self,
+        pairs: &[(String, Value)],
+        path: &FilePath,
+        depth: u8,
+    ) -> Option<BTreeSet<Literal>> {
+        let values = pairs.iter();
+        values
+            .map(|(_, value)| self.literal(value, path, depth))
+            .collect()
+    }
+
     /// The values of a list, of an object or of an enum.
     pub fn list(&self, value: &Value, path: &FilePath, depth: u8) -> Option<BTreeSet<Literal>> {
         if depth > 20 {
@@ -249,21 +248,13 @@ impl<'a> TypeScript<'a> {
                 }
                 Some(all)
             }
-            Value::Object(pairs) => {
-                let values = pairs.iter();
-                values
-                    .map(|(_, value)| self.literal(value, path, depth + 1))
-                    .collect()
-            }
+            Value::Object(pairs) => self.literals(pairs, path, depth + 1),
             Value::Schema(inner) => self.list(inner, path, depth + 1),
             Value::Name(name) => match Self::one(&self.constants, name, path) {
                 Some((path, constant)) => self.list(&constant.value, path, depth + 1),
                 None => {
                     let (path, members) = Self::one(&self.enums, name, path)?;
-                    let values = members.iter();
-                    values
-                        .map(|(_, value)| self.literal(value, path, depth + 1))
-                        .collect()
+                    self.literals(members, path, depth + 1)
                 }
             },
             // `statusEnum.enumValues`

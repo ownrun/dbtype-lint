@@ -391,10 +391,7 @@ impl Body<'_> {
     }
 
     fn number(&self, node: Node<'_>) -> Option<i128> {
-        match (self.literal)(&value_of(self.file, node))? {
-            Literal::Number(number) => Some(number),
-            Literal::Text(_) => None,
-        }
+        (self.literal)(&value_of(self.file, node))?.number()
     }
 
     fn measure(&self, node: Node<'_>) -> Option<Measure> {
@@ -478,10 +475,7 @@ impl Body<'_> {
             return None;
         }
         let is_kotlin = is_kotlin(self.file.path);
-        let text = |node: &Node<'_>| match (self.literal)(&value_of(self.file, *node))? {
-            Literal::Text(text) => Some(text),
-            Literal::Number(_) => None,
-        };
+        let text = |node: &Node<'_>| (self.literal)(&value_of(self.file, *node))?.text();
         let is_blank = |c: char| is_blank(c, is_kotlin);
         if self.is_value(owner) {
             return match (name, arguments) {

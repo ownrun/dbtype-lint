@@ -8,9 +8,8 @@ use crate::python::Python;
 use crate::python::columns::{Field, Types, basic, named, whole};
 use crate::python::enums::by_value;
 use crate::python::modules::{Found, Module, Owner};
-use crate::python::tables::row;
 use crate::python::tree::{Attribute, Call, Class, Expr, Item};
-use crate::rust::{Column, Holds, RustType};
+use crate::rust::{Column, Definition, Holds, RustType};
 use crate::stored::{Basic, Native};
 use crate::values::bytes::Bytes;
 use crate::values::rule::Rule;
@@ -703,7 +702,11 @@ impl Python {
                 },
             });
         }
-        let mut row = row(&class.name, class.place.clone(), Some(table), columns);
+        let mut row = RustType::new(
+            class.name.clone(),
+            class.place.clone(),
+            Definition::row(Some(table), columns),
+        );
         row.is_alone = true;
         Some(row)
     }

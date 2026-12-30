@@ -20,9 +20,7 @@ impl<'a> TypeScript<'a> {
         path: &FilePath,
     ) -> Option<(Values, Result<Reading, Unreadable>)> {
         let source = self.source(name, path)?;
-        let tree = source
-            .file
-            .parse_part(&source.file.typescript(), source.range)?;
+        let tree = source.typescript()?;
         let node = find(source.file, tree.root_node(), name)?;
         let value = part(node, "value")?;
         let is_whole = Cell::new(false);
@@ -56,9 +54,7 @@ impl<'a> TypeScript<'a> {
         let is_maker = |returns: &Returns| matches!(returns, Returns::Made(_));
         let has_checks = all.iter().any(|(_, _, returns)| !is_maker(returns));
         let read = |(name, source, returns): &(&str, Source<'a>, &Returns)| {
-            let tree = source
-                .file
-                .parse_part(&source.file.typescript(), source.range)?;
+            let tree = source.typescript()?;
             let node = find(source.file, tree.root_node(), name)?;
             let is_whole = Cell::new(false);
             let mut body = Body::new(self, source.file, (ty, base), &is_whole);
@@ -91,9 +87,7 @@ impl<'a> TypeScript<'a> {
         if row.table.is_some() || *source.file.path != row.place.path {
             return None;
         }
-        let tree = source
-            .file
-            .parse_part(&source.file.typescript(), source.range)?;
+        let tree = source.typescript()?;
         let node = find(source.file, tree.root_node(), "constructor")?;
         let [input] = children(part(node, "parameters")?)[..] else {
             return None;
@@ -133,16 +127,8 @@ impl<'a> TypeScript<'a> {
         shape: &Shape,
         place: &Place,
     ) -> Option<Result<Reading, Unreadable>> {
-        let base = match shape {
-            Shape::Plain(base) => base,
-            Shape::Union(parts) => {
-                let mut others = parts.iter().filter(|one| !matches!(one, Shape::Nothing));
-                match (others.next(), others.next()) {
-                    (Some(Shape::Plain(base)), None) => base,
-                    _ => return None,
-                }
-            }
-            _ => return None,
+        let Shape::Plain(base) = shape.without_null() else {
+            return None;
         };
         let test = class_validator::test(self, checks, base)?;
         Some(checks::reading(&[Step::Must(test)], (base, base), place))
