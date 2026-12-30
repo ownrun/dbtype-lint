@@ -67,7 +67,7 @@ jobs:
 
   # The pull request with a new version builds these too, so a release does not find out that it cannot.
   binaries:
-    if: needs.test.outputs.is_new == 'true'
+    if: always()
     needs: test
     strategy:
       matrix:
@@ -119,7 +119,7 @@ jobs:
 
   # GitHub is often short of runners with macOS, so only a release waits for one, and it builds both.
   binaries-macos:
-    if: github.event_name == 'push' && needs.test.outputs.is_new == 'true'
+    if: always()
     needs: test
     runs-on: macos-latest
     env:
