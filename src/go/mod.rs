@@ -108,26 +108,19 @@ pub fn only_input(node: Node<'_>) -> Option<Node<'_>> {
 
 /// All values of a type of Go.
 pub fn basic(name: &str) -> Option<Values> {
-    let number = |bits: u32, is_signed: bool| {
-        let half = 1_i128 << (bits - 1);
-        let (from, to) = if is_signed {
-            (-half, half - 1)
-        } else {
-            (0, half + (half - 1))
-        };
-        Some(Values::Number(Amounts::new([(from, to)])))
-    };
+    let signed = |bits: u32| Some(Values::Number(Amounts::signed(bits)));
+    let unsigned = |bits: u32| Some(Values::Number(Amounts::new([(0, (1 << bits) - 1)])));
     match name {
         "string" => Some(Values::Text(Rule::any())),
         "[]byte" => Some(Values::Bytes(Bytes::any())),
-        "int8" => number(8, true),
-        "int16" => number(16, true),
-        "int32" | "rune" => number(32, true),
-        "int" | "int64" => number(64, true),
-        "uint8" | "byte" => number(8, false),
-        "uint16" => number(16, false),
-        "uint32" => number(32, false),
-        "uint" | "uint64" => number(64, false),
+        "int8" => signed(8),
+        "int16" => signed(16),
+        "int32" | "rune" => signed(32),
+        "int" | "int64" => signed(64),
+        "uint8" | "byte" => unsigned(8),
+        "uint16" => unsigned(16),
+        "uint32" => unsigned(32),
+        "uint" | "uint64" => unsigned(64),
         _ => None,
     }
 }
@@ -277,7 +270,7 @@ impl<'a> Package<'a> {
             let definition = if self.writes_by_hand(name) {
                 Definition::ByHand
             } else if is_rule {
-                Definition::Given(Ok(Reading::exact(base)))
+                Definition::exact(base)
             } else {
                 self.values(name, &base)
             };

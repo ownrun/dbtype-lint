@@ -3,6 +3,7 @@
 use crate::known::KnownLine;
 use crate::report::{Finding, Kind, Place, Unreadable};
 use crate::rust::{Field, Held};
+use crate::sql::migrations::last;
 use crate::stored::is_shared;
 use crate::values::amount::Amounts;
 use crate::values::rule::Rule;
@@ -10,8 +11,8 @@ use crate::{Partly, Values, rust, sql};
 
 /// The name without schema, separators and capitals. `context.space_name` and `SpaceName` are equal.
 pub(super) fn plain(name: &str) -> String {
-    let last = name.rsplit('.').next().unwrap_or(name);
-    last.chars()
+    last(name)
+        .chars()
         .filter(|c| c.is_alphanumeric())
         .flat_map(char::to_lowercase)
         .collect()
@@ -26,8 +27,8 @@ pub(super) fn is_table(own: &str, sql: &str) -> bool {
 
 /// The usual Rust name for an SQL type, for messages.
 fn rust_name(name: &str) -> String {
-    let last = name.rsplit('.').next().unwrap_or(name);
-    last.split('_')
+    last(name)
+        .split('_')
         .flat_map(|word| {
             let mut chars = word.chars();
             let first = chars.next().map(|c| c.to_ascii_uppercase());

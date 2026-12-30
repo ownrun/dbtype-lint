@@ -1,6 +1,8 @@
 //! Read Python: enums, `Literal` types, and the tables of SQLAlchemy, SQLModel and Django.
 
+mod choices;
 mod columns;
+mod declarations;
 mod django;
 mod enums;
 mod modules;
@@ -15,11 +17,12 @@ use std::sync::Arc;
 use crate::code::{File, Language, values_of};
 use crate::compare::plain;
 use crate::python::columns::Types;
-use crate::python::enums::{exact, is_literal};
+use crate::python::declarations::top;
+use crate::python::enums::is_literal;
 use crate::python::modules::{Module, Owner};
-use crate::python::tree::{Expr, Item, Top, top};
+use crate::python::tree::{Expr, Item, Top};
 use crate::report::Finding;
-use crate::rust::RustType;
+use crate::rust::{Definition, RustType};
 
 #[derive(Debug, Default)]
 pub struct Python {
@@ -89,8 +92,9 @@ impl Python {
                     Item::Value(Expr::Of(of, all), place) if is_literal(of) => {
                         let values = self.literals(module, all, 0);
                         let values = values.and_then(|all| values_of(&all));
-                        let new =
-                            |values| RustType::new(name.clone(), place.clone(), exact(values));
+                        let new = |values| {
+                            RustType::new(name.clone(), place.clone(), Definition::exact(values))
+                        };
                         found.extend(values.map(new));
                     }
                     Item::Value(Expr::Call(call), _) if call.last() == "Table" => {

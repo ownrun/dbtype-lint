@@ -390,12 +390,10 @@ pub(super) fn integer(name: &str) -> Option<Amounts> {
         "8" | "16" | "32" | "64" => bits.parse().ok()?,
         _ => return None,
     };
-    let half = 1_i128 << (bits - 1);
-    Some(Amounts::new([if signed {
-        (-half, half - 1)
-    } else {
-        (0, half * 2 - 1)
-    }]))
+    Some(match signed {
+        true => Amounts::signed(bits),
+        false => Amounts::new([(0, (1 << bits) - 1)]),
+    })
 }
 
 /// Where a newtype can check its text, in the order of preference.

@@ -3,7 +3,7 @@
 use tree_sitter::Node;
 
 use crate::Values;
-use crate::code::{File, Literal, children};
+use crate::code::{File, children};
 use crate::report::{Place, Unreadable};
 use crate::typescript::{TypeScript, Value, part, value_of};
 use crate::values::amount::Amounts;
@@ -110,14 +110,8 @@ impl Check {
     fn test(&self, all: &TypeScript<'_>, base: &Values) -> Option<Test> {
         let is_text = matches!(base, Values::Text(_));
         let argument = |at: usize| all.constant_of(self.arguments.get(at)?, &self.place.path);
-        let number = |at: usize| match argument(at)? {
-            Literal::Number(number) => Some(number),
-            Literal::Text(_) => None,
-        };
-        let text = || match argument(0)? {
-            Literal::Text(text) => Some(text),
-            Literal::Number(_) => None,
-        };
+        let number = |at: usize| argument(at)?.number();
+        let text = || argument(0)?.text();
         let listed = || {
             let list = all.list(self.arguments.first()?, &self.place.path, 0)?;
             Test::listed(&list)

@@ -13,7 +13,9 @@ use super::attributes::{found, literal, metas, options};
 use super::model::{FilePath, Function, Reading, RustType};
 use super::reader::Reader;
 use super::source::Crate;
-use super::syntax::{ident, is_err, is_error, is_test, last_segment, parameter, place};
+use super::syntax::{
+    ident, is_call, is_err, is_error, is_test, last_segment, parameter, place, text_of,
+};
 use crate::Values;
 use crate::report::Unreadable;
 use crate::values::amount::Amounts;
@@ -61,17 +63,13 @@ fn matched_numbers(function: &Function) -> Option<BTreeSet<i128>> {
     if ident(&test.expr) != parameter(function) {
         return None;
     }
-    let is_ok = |expr: &Expr| {
-        matches!(expr, Expr::Call(call)
-            if matches!(&*call.func, Expr::Path(path) if path.path.is_ident("Ok")))
-    };
     let (last, arms) = test.arms.split_last()?;
     let is_rest = matches!(last.pat, Pat::Ident(_) | Pat::Wild(_)) && last.guard.is_none();
     if !is_rest || !(is_error(&last.body) || is_err(&last.body)) {
         return None;
     }
     let numbers = arms.iter().map(|arm| match (&arm.pat, &arm.guard) {
-        (Pat::Lit(value), None) if is_ok(&arm.body) => match &value.lit {
+        (Pat::Lit(value), None) if is_call(&arm.body, "Ok") => match &value.lit {
             Lit::Int(number) => number.base10_parse().ok(),
             _ => None,
         },
@@ -101,10 +99,6 @@ pub(super) fn texts_of_variants(function: &Function) -> Option<BTreeMap<String, 
 /// The text of `"ready"`, `write!(f, "ready")` or `f.write_str("ready")`.
 fn written_text(body: &Expr) -> Option<String> {
     match body {
-        Expr::Lit(value) => match &value.lit {
-            Lit::Str(text) => Some(text.value()),
-            _ => None,
-        },
         Expr::Macro(call) if call.mac.path.is_ident("write") => {
             let parts = Punctuated::<Expr, Token![,]>::parse_terminated;
             let parts = call.mac.parse_body_with(parts).ok()?;
@@ -112,7 +106,7 @@ fn written_text(body: &Expr) -> Option<String> {
             (!text.contains(['{', '}'])).then_some(text)
         }
         Expr::MethodCall(call) if call.method == "write_str" => written_text(call.args.first()?),
-        _ => None,
+        _ => text_of(body),
     }
 }
 
@@ -250,8 +244,9 @@ fn used_variants(item: &ItemEnum) -> impl Iterator<Item = &syn::Variant> {
 }
 
 /// The texts of an enum. `sqlx` and Diesel write to the database, so they decide, and SeaORM if
-/// neither they nor `as_str` say something else. Without them, `as_str`, `strum` and `serde` must agree, and `serde` alone only shows what JSON gets. `Display`
-/// can be for people, so it only counts next to a `serde` that agrees.
+/// neither they nor `as_str` say something else. Without them, `as_str`, `strum` and `serde` must
+/// agree, and `serde` alone only shows what JSON gets. `Display` can be for people, so it only counts
+/// next to a `serde` that agrees.
 pub(super) fn enum_rule(
     path: &FilePath,
     item: &ItemEnum,

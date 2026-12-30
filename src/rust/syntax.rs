@@ -6,8 +6,8 @@ use proc_macro2::{Delimiter, Span, TokenStream, TokenTree};
 use quote::ToTokens;
 use syn::parse::Parser as _;
 use syn::{
-    Attribute, Block, Expr, FnArg, GenericArgument, Pat, Path as SynPath, PathArguments, Stmt,
-    Token, Type, UnOp,
+    Attribute, Block, Expr, ExprLit, FnArg, GenericArgument, Lit, Pat, Path as SynPath,
+    PathArguments, Stmt, Token, Type, UnOp,
 };
 
 use super::model::{FilePath, Function};
@@ -46,9 +46,25 @@ pub(super) fn is_test(attributes: &[Attribute]) -> bool {
     })
 }
 
-pub(super) fn is_err(expr: &Expr) -> bool {
+/// Whether this is a call such as `Ok(...)`.
+pub(super) fn is_call(expr: &Expr, name: &str) -> bool {
     matches!(expr, Expr::Call(call)
-        if matches!(&*call.func, Expr::Path(path) if path.path.is_ident("Err")))
+        if matches!(&*call.func, Expr::Path(path) if path.path.is_ident(name)))
+}
+
+pub(super) fn is_err(expr: &Expr) -> bool {
+    is_call(expr, "Err")
+}
+
+/// The text of `"text"`.
+pub(super) fn text_of(expr: &Expr) -> Option<String> {
+    match expr {
+        Expr::Lit(ExprLit {
+            lit: Lit::Str(text),
+            ..
+        }) => Some(text.value()),
+        _ => None,
+    }
 }
 
 /// Every token, also inside of brackets.

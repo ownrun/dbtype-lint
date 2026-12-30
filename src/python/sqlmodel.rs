@@ -4,9 +4,8 @@ use std::collections::BTreeMap;
 
 use crate::python::Python;
 use crate::python::columns::{Field, Types, unread};
-
 use crate::python::modules::{Module, Owner};
-use crate::python::tables::{column_call, row};
+use crate::python::tables::column_call;
 use crate::python::tree::{Attribute, Call, Expr, Item};
 use crate::report::Place;
 use crate::rust::{Column, RustType};
@@ -40,6 +39,37 @@ fn has_none(call: &Call) -> bool {
     matches!(default, Some(Expr::None))
 }
 
+/// Whether nobody can tell what this `Field` says. The names in one of another file mean something
+/// there. And versions of SQLModel differ in what they take from one in `Annotated`, so `own` is the one
+/// that is the value of the attribute.
+fn is_hidden(field: &Call, own: Option<&Call>, is_here: bool) -> bool {
+    let is_own = own.is_some_and(|own| std::ptr::eq(own, field));
+    let has = |names: &[&str]| names.iter().any(|name| field.named(name).is_some());
+    field.has_more
+        || has(&["sa_type"]) && !(is_here && (is_own || own.is_none()))
+        || has(&["sa_column", "sa_column_kwargs"]) && !(is_here && is_own)
+        || has(&["nullable", "primary_key"]) && !is_own
+}
+
+/// Add what `sa_column_kwargs` gives to the column.
+fn add_options(column: &mut Call, more: &Expr) {
+    match more {
+        Expr::Map(all) => {
+            for (key, value) in all {
+                match key {
+                    Expr::Text(key) => column.arguments.push((key.clone(), value.clone())),
+                    _ => column.has_more = true,
+                }
+            }
+        }
+        Expr::Call(all) if all.name[..] == ["dict"] => {
+            column.arguments.extend(all.arguments.iter().cloned());
+            column.has_more |= all.has_more;
+        }
+        _ => column.has_more = true,
+    }
+}
+
 impl Python {
     /// The columns of a class with `table=True`.
     pub(super) fn sqlmodel(&self, owner: Owner<'_>, types: &mut Types) -> Option<RustType> {
@@ -50,8 +80,7 @@ impl Python {
             return None;
         }
         // Of two classes in `if` and `else`, nobody knows which one counts.
-        let is_unsure = |one: &Owner<'_>| one.module.unsure.contains(&one.class.name);
-        if line.iter().any(is_unsure) {
+        if line.iter().any(|one| one.is_unsure()) {
             return None;
         }
         let table = self.sqlmodel_table(owner, &line)?;
@@ -61,7 +90,7 @@ impl Python {
             .filter_map(|(one, field)| self.sqlmodel_column(one, field, table.is_some(), types));
         let columns: Vec<_> = columns.collect();
         let place = class.place.clone();
-        (!columns.is_empty()).then(|| row(&class.name, place, table, columns))
+        (!columns.is_empty()).then(|| RustType::row(class.name.clone(), place, table, columns))
     }
 
     /// The fields of a class. The first base wins with all that it has, also from its own bases.
@@ -181,18 +210,8 @@ impl Python {
             call: None,
             is_certain,
         };
-        // The names in a `Field` of another file mean something there. And versions of SQLModel differ in
-        // what they take from one in `Annotated`.
-        let is_hidden = |(from, one): &(&Module, &Call)| {
-            let is_own = own.is_some_and(|own| std::ptr::eq(own, *one));
-            let is_here = std::ptr::eq(*from, module);
-            let has = |names: &[&str]| names.iter().any(|name| one.named(name).is_some());
-            one.has_more
-                || has(&["sa_type"]) && !(is_here && (is_own || own.is_none()))
-                || has(&["sa_column", "sa_column_kwargs"]) && !(is_here && is_own)
-                || has(&["nullable", "primary_key"]) && !is_own
-        };
-        call.has_more |= noted.fields.iter().any(is_hidden);
+        let mut all = noted.fields.iter();
+        call.has_more |= all.any(|(from, one)| is_hidden(one, own, std::ptr::eq(*from, module)));
         let option = |name: &str| {
             let value = noted.fields.first().and_then(|(_, one)| one.named(name));
             value.filter(|value| !matches!(value, Expr::None))
@@ -212,21 +231,8 @@ impl Python {
             if let Some(ty) = option("sa_type") {
                 call.arguments.push(("type_".to_owned(), ty.clone()));
             }
-            match option("sa_column_kwargs").map(|one| self.follow(module, one, 0).1) {
-                Some(Expr::Map(all)) => {
-                    for (key, value) in all {
-                        match key {
-                            Expr::Text(key) => call.arguments.push((key.clone(), value.clone())),
-                            _ => call.has_more = true,
-                        }
-                    }
-                }
-                Some(Expr::Call(all)) if all.name[..] == ["dict"] => {
-                    call.arguments.extend(all.arguments.iter().cloned());
-                    call.has_more |= all.has_more;
-                }
-                Some(_) => call.has_more = true,
-                None => {}
+            if let Some(more) = option("sa_column_kwargs") {
+                add_options(&mut call, self.follow(module, more, 0).1);
             }
         }
         const KEPT: [&str; 2] = ["nullable", "primary_key"];
@@ -257,11 +263,8 @@ impl Python {
         if call.named("type_").is_none() && matches!(found.native.basic, Some(Basic::Text)) {
             let mut all = noted.fields.iter();
             let length = all.find_map(|(from, one)| Some((from, one.named("max_length")?)));
-            let length = length.map(|(from, length)| self.follow(from, length, 0).1);
-            found.native.longest = match length {
-                Some(Expr::Number(length)) => usize::try_from(*length).ok(),
-                _ => None,
-            };
+            found.native.longest =
+                length.and_then(|(from, length)| self.follow(from, length, 0).1.length());
         }
         Some(found)
     }

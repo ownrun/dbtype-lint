@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use crate::report::{Place, Unreadable};
+use crate::sql::dropped::words;
 use crate::sql::migrations::table::{Body, Failure, Table, Type};
 use crate::sql::migrations::{Migrations, last};
 
@@ -42,9 +43,7 @@ impl Migrations {
     /// Doubt everything that the text names.
     pub(super) fn doubt_words(&mut self, text: &str, why: &str, here: &Place) -> bool {
         let text = text.to_lowercase();
-        let words: BTreeSet<_> = text
-            .split(|c: char| !c.is_alphanumeric() && c != '_')
-            .collect();
+        let words = words(&text);
         self.doubt(why, here, |name| words.contains(last(name)))
     }
 

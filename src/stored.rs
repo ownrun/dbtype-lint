@@ -9,6 +9,7 @@ use crate::compare::{is_table, label, plain};
 use crate::report::{Finding, Kind, Place};
 use crate::rust::{Crate, Field, Held};
 use crate::sql::database::Database;
+use crate::sql::migrations::last;
 use crate::sql::{Item, Schema};
 use crate::values::amount::Amounts;
 use crate::values::rule::{Rule, quoted};
@@ -103,11 +104,10 @@ pub fn findings(schema: &Schema, source: &Crate) -> Vec<(String, Finding)> {
 pub fn is_shared(schema: &Schema, column: &str) -> bool {
     let table = |name: &str| name.rsplit_once('.').map(|(table, _)| table.to_owned());
     let own = table(column).unwrap_or_default();
-    let last = |name: &str| plain(name);
     schema
         .tables
         .keys()
-        .any(|other| *other != own && last(other) == last(&own))
+        .any(|other| *other != own && plain(other) == plain(&own))
 }
 
 fn finding(title: String, item: &Item, sql: &str, field: &Field<'_>, code: &str) -> Finding {
@@ -138,7 +138,7 @@ fn null(
     // With a default, nearly no row is NULL. A query can replace NULL with `COALESCE`.
     let has_default = item.default.as_ref();
     let has_default = has_default.is_some_and(|(value, _)| value.to_string() != "NULL");
-    let column = name.rsplit('.').next().unwrap_or(name);
+    let column = last(name);
     let is_filled = has_default || source.replaced.contains(column);
     let takes_null =
         item.takes_null == Some(true) && !has_rule && !is_filled && !schema.is_never_null(item);

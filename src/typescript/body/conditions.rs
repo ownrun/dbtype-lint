@@ -133,19 +133,12 @@ impl<'a> Body<'a> {
         if measure == Measure::Value && is_equal.is_some() {
             return answered(Test::listed(&BTreeSet::from([limit]))?);
         }
-        let Literal::Number(limit) = limit else {
-            return None;
-        };
-        let amounts = compared_with(op, limit)?;
+        let amounts = compared_with(op, limit.number()?)?;
         match measure {
             Measure::Value => Some(Test::number(&amounts)),
             Measure::Characters => Some(Test::length(&amounts)),
             Measure::Units => Some(Test::units(amounts, 2, self.file.place(left))),
-            Measure::Trimmed => match amounts.and(&Amounts::from(0)) {
-                found if found == Amounts::one(0) => Some(Test::every(&space())),
-                found if found == Amounts::from(1) => Some(Test::every(&space()).not()),
-                _ => None,
-            },
+            Measure::Trimmed => checks::trimmed_length(&amounts, Test::every(&space())),
         }
     }
 
@@ -182,9 +175,7 @@ impl<'a> Body<'a> {
             return None;
         };
         if self.is_value(of) {
-            let Literal::Text(text) = self.all.constant(self.file, argument)? else {
-                return None;
-            };
+            let text = self.all.constant(self.file, argument)?.text()?;
             return Test::part(&text, method == "startsWith", method == "endsWith")
                 .filter(|_| ["startsWith", "endsWith", "includes"].contains(&method));
         }
@@ -210,10 +201,7 @@ impl<'a> Body<'a> {
             }
             "new_expression" if body.file.text(part(value, "constructor")?) == "RegExp" => {
                 let mut all = arguments(value).into_iter();
-                let mut text = || match body.all.constant(body.file, all.next()?)? {
-                    Literal::Text(text) => Some(text),
-                    Literal::Number(_) => None,
-                };
+                let mut text = || body.all.constant(body.file, all.next()?)?.text();
                 let pattern = text()?;
                 let has_flags = arguments(value).len() > 1;
                 let flags = if has_flags { text()? } else { String::new() };

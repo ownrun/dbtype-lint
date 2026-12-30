@@ -4,12 +4,10 @@ use std::collections::BTreeSet;
 
 use crate::code::{Literal, values_of};
 use crate::report::{Finding, Place, Unreadable};
-use crate::rust::{Column, Definition, Holds, Reading, RustType};
+use crate::rust::{Column, Definition, Holds, RustType};
 use crate::stored::Basic;
 use crate::typescript::resolve::Found;
 use crate::typescript::{Shape, TypeScript};
-
-const UNKNOWN: &str = "the linter does not know the type of this field";
 
 impl<'a> TypeScript<'a> {
     /// The types of all files.
@@ -88,13 +86,7 @@ impl<'a> TypeScript<'a> {
         types: &mut Vec<RustType>,
     ) -> Holds {
         let path = &column.place.path;
-        let mut named = shape;
-        if let Shape::Union(parts) = shape {
-            let mut others = parts.iter().filter(|part| !matches!(part, Shape::Nothing));
-            if let (Some(only), None) = (others.next(), others.next()) {
-                named = only;
-            }
-        }
+        let named = shape.without_null();
         let found = self.resolve(shape, path, 0);
         if let Shape::Name(name) = named {
             let has_rule = matches!(found, Found::Plain(_)) && self.types.contains_key(name);
@@ -119,7 +111,7 @@ impl<'a> TypeScript<'a> {
                 }
                 own_type(column, given(&values, &column.place), types)
             }
-            Found::Nothing | Found::Unknown => Holds::Unclear(UNKNOWN),
+            Found::Nothing | Found::Unknown => Holds::UNKNOWN,
         }
     }
 }
@@ -143,10 +135,7 @@ pub(super) fn own_type(
 }
 
 fn given(values: &BTreeSet<Literal>, place: &Place) -> Definition {
-    values_of(values).map_or_else(
-        || unread(place),
-        |values| Definition::Given(Ok(Reading::exact(values))),
-    )
+    values_of(values).map_or_else(|| unread(place), Definition::exact)
 }
 
 fn unread(place: &Place) -> Definition {

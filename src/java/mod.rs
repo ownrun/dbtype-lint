@@ -14,7 +14,7 @@ use crate::code::{Literal, values_of};
 use crate::java::columns::Names;
 use crate::java::model::{Annotation, Class, Entry, Shape, Value, basic, by_name, by_number};
 use crate::report::Finding;
-use crate::rust::{Definition, Reading, RustType};
+use crate::rust::{Definition, RustType};
 use crate::values::amount::Amounts;
 use crate::values::checks;
 use crate::values::rule::Rule;
@@ -38,14 +38,13 @@ impl Java {
                 let mut add = |name: String, definition: Definition| {
                     found.push(RustType::new(name, class.place.clone(), definition));
                 };
-                let exact = |values: Values| Definition::Given(Ok(Reading::exact(values)));
                 let names = class.entries.iter().map(|one| one.name.clone());
                 let names = Values::Text(Rule::listed(names));
-                add(by_name(class), exact(names));
+                add(by_name(class), Definition::exact(names));
                 let last = i128::try_from(class.entries.len()).unwrap_or(i128::MAX) - 1;
                 add(
                     by_number(class),
-                    exact(Values::Number(Amounts::new([(0, last)]))),
+                    Definition::exact(Values::Number(Amounts::new([(0, last)]))),
                 );
                 add(class.name.clone(), Definition::Ways(self.ways(class)));
             } else if class.table().is_none()
@@ -99,16 +98,8 @@ impl Java {
                     self.columns(base, member, &names, &mut (&mut columns, &mut found));
                 }
             }
-            // The columns are complete, also with those of base classes.
-            let (embeds, covers) = (Vec::new(), Vec::new());
-            let definition = Definition::Row {
-                table,
-                columns,
-                embeds,
-                covers,
-            };
-            let ty = RustType::new(class.name.clone(), class.place.clone(), definition);
-            found.push(ty);
+            let (name, place) = (class.name.clone(), class.place.clone());
+            found.push(RustType::row(name, place, table, columns));
         }
         (found, self.findings)
     }
@@ -205,10 +196,7 @@ impl Java {
     }
 
     fn text(&self, value: &Value, class: &Class, depth: u8) -> Option<String> {
-        match self.literal(value, class, depth)? {
-            Literal::Text(text) => Some(text),
-            Literal::Number(_) => None,
-        }
+        self.literal(value, class, depth)?.text()
     }
 
     /// The class that a name means in another class.

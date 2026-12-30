@@ -4,16 +4,12 @@ use std::ops::ControlFlow;
 use std::path::Path;
 use std::sync::Arc;
 
-use sqlparser::ast::{
-    ArrayElemTypeDef, CharacterLength, DataType, Expr, Spanned as _, visit_expressions_mut,
-};
+use sqlparser::ast::{DataType, Expr, Spanned as _, visit_expressions_mut};
 
 use crate::Values;
 use crate::report::{Place, Unreadable};
 use crate::sql::database::{Collation, Database};
-use crate::sql::{File, key};
-use crate::values::amount::Amounts;
-use crate::values::bytes::Bytes;
+use crate::sql::place;
 use crate::values::rule::Rule;
 
 /// An SQL type or a column.
@@ -52,22 +48,15 @@ impl Item {
     /// An enum.
     pub fn listed(place: Place, words: impl IntoIterator<Item = String>) -> Self {
         Self {
-            place,
-            value: "value".to_owned(),
-            is_type: true,
             data_type: ValueType::Known(Values::Text(Rule::listed(words))),
-            database: Database::Postgres,
-            collation: Collation::default(),
-            is_array: false,
-            is_reference: false,
-            checks: Vec::new(),
-            default: None,
-            doubt: None,
-            retyped: None,
-            takes_null: None,
-            is_filled: false,
-            is_computed: false,
-            resized: None,
+            ..Self::new(
+                Database::Postgres,
+                place,
+                None,
+                &DataType::Text,
+                Vec::new(),
+                None,
+            )
         }
     }
 
@@ -97,7 +86,7 @@ impl Item {
         default: Option<(Expr, Arc<Path>)>,
     ) -> Self {
         let (data_type, is_array) = database.value_type(data_type);
-        let located = |(expr, path): (Expr, Arc<Path>)| located(&File { path: &path }, &expr);
+        let located = |(expr, path): (Expr, Arc<Path>)| located(&path, &expr);
         Self {
             place,
             value: column.unwrap_or("value").to_owned(),
@@ -131,7 +120,7 @@ pub enum ValueType {
 }
 
 /// The rule and its place. A rule can only use its own table, so `orders.status` is `status`.
-pub(super) fn located(file: &File<'_>, expr: &Expr) -> (Expr, Place) {
+pub(super) fn located(path: &Arc<Path>, expr: &Expr) -> (Expr, Place) {
     let mut short = expr.clone();
     let _ = visit_expressions_mut(&mut short, |expr| {
         if let Expr::CompoundIdentifier(parts) = expr
@@ -141,44 +130,5 @@ pub(super) fn located(file: &File<'_>, expr: &Expr) -> (Expr, Place) {
         }
         ControlFlow::<()>::Continue(())
     });
-    (short, file.place(expr.span()))
-}
-
-/// The type of the values, and whether there is a list of them.
-pub fn postgres_type(data_type: &DataType) -> (ValueType, bool) {
-    let number = |from: i64, to: i64| {
-        let range = (i128::from(from), i128::from(to));
-        ValueType::Known(Values::Number(Amounts::new([range])))
-    };
-    let value = match data_type {
-        DataType::Array(ArrayElemTypeDef::SquareBracket(element, _)) => {
-            return (postgres_type(element).0, true);
-        }
-        DataType::Text => ValueType::Known(Values::Text(Rule::any())),
-        DataType::Varchar(length)
-        | DataType::CharVarying(length)
-        | DataType::CharacterVarying(length) => ValueType::Known(Values::Text(match length {
-            Some(CharacterLength::IntegerLength { length, .. }) => {
-                Rule::length(0, usize::try_from(*length).ok())
-            }
-            _ => Rule::any(),
-        })),
-        DataType::SmallInt(_) | DataType::Int2(_) => number(i16::MIN.into(), i16::MAX.into()),
-        DataType::Int(_) | DataType::Integer(_) | DataType::Int4(_) => {
-            number(i32::MIN.into(), i32::MAX.into())
-        }
-        DataType::BigInt(_) | DataType::Int8(_) => number(i64::MIN, i64::MAX),
-        DataType::Bytea => ValueType::Known(Values::Bytes(Bytes::any())),
-        DataType::Char(_) | DataType::Character(_) => {
-            ValueType::OddText("char(n) ignores spaces at the end, use text or varchar")
-        }
-        DataType::Custom(name, _) => match key(name).as_str() {
-            "bpchar" => ValueType::OddText("bpchar ignores spaces at the end, use text or varchar"),
-            "citext" => ValueType::OddText("citext ignores capitals, Rust does not"),
-            "name" => ValueType::OddText("PostgreSQL cuts a long name instead of refusing it"),
-            name => ValueType::Named(name.to_owned()),
-        },
-        _ => ValueType::Other,
-    };
-    (value, false)
+    (short, place(path, expr.span()))
 }

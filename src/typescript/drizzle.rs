@@ -76,10 +76,7 @@ const BUILDERS: &[&str] = &[
 fn drizzle_native(file: File<'_>, table: Node<'_>, node: Node<'_>) -> Native {
     let text: String = file.text(node).split_whitespace().collect();
     let name = text.split(['(', '.']).next().unwrap_or_default();
-    let whole = |bits: u32| {
-        let half = 1_i128 << (bits - 1);
-        Some(Basic::Whole(Amounts::new([(-half, half - 1)])))
-    };
+    let whole = |bits: u32| Some(Basic::Whole(Amounts::signed(bits)));
     let (is_mysql, is_unsigned) = (
         file.text(table) == "mysqlTable",
         text.contains("unsigned:true"),

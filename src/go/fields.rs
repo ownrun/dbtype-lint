@@ -37,8 +37,6 @@ const PLAIN: &[&str] = &[
     "Int",
     "RawBytes",
 ];
-const UNKNOWN: &str = "the linter does not know the type of this field";
-const LIST: &str = "this field holds a list";
 
 /// The paths of the packages, with the names that the file gives them.
 pub(super) type Imports = Vec<(Option<String>, String)>;
@@ -82,6 +80,29 @@ fn import_of<'b>(imports: &'b Imports, package: &str) -> &'b str {
     path.map_or("", |(_, path)| path)
 }
 
+/// The tag of a field. Go allows both `...` and "...".
+fn tag_of(file: File<'_>, field: Node<'_>) -> String {
+    let tag = field.child_by_field_name("tag").map(|tag| file.text(tag));
+    tag.map_or_else(String::new, |tag| match tag.strip_prefix('"') {
+        Some(text) => unescaped(text.strip_suffix('"').unwrap_or(text)).unwrap_or_default(),
+        None => tag.trim_matches('`').to_owned(),
+    })
+}
+
+/// What `validate:"max=20"` accepts. Without the name of a column, the struct can be the body of a
+/// request.
+fn rule_of(tag: &str, column: &Column) -> Option<Result<Reading, Unreadable>> {
+    let Holds::Basic(base) = &column.holds else {
+        return None;
+    };
+    if !column.is_explicit {
+        return None;
+    }
+    let rules = ["validate", "binding"].map(|key| option(tag, key));
+    let rules: Vec<_> = rules.into_iter().flatten().collect();
+    body::tag(&rules, base, &column.place)
+}
+
 /// The table that a tag names, and the columns.
 pub(super) fn fields(
     file: File<'_>,
@@ -95,12 +116,7 @@ pub(super) fn fields(
     let lists = children(node).into_iter();
     let all = lists.flat_map(children);
     for field in all.filter(|node| node.kind() == "field_declaration") {
-        let tag = field.child_by_field_name("tag").map(|tag| file.text(tag));
-        // Go allows both `...` and "...".
-        let tag = tag.map_or_else(String::new, |tag| match tag.strip_prefix('"') {
-            Some(text) => unescaped(text.strip_suffix('"').unwrap_or(text)).unwrap_or_default(),
-            None => tag.trim_matches('`').to_owned(),
-        });
+        let tag = tag_of(file, field);
         let tag = tag.as_str();
         if let Some(found) = option(tag, "bun").and_then(|tag| {
             let mut parts = tag.split(',');
@@ -148,21 +164,14 @@ pub(super) fn fields(
             if file.text(field).starts_with('*') {
                 column.native.takes_null = Some(true);
             }
-            // Without the name of a column, the struct can be the body of a request.
-            if let (Holds::Basic(base), true, true) = (
-                &column.holds,
-                column.is_explicit,
-                ty.kind() != "pointer_type",
-            ) {
-                let rules = ["validate", "binding"].map(|key| option(tag, key));
-                let rules: Vec<_> = rules.into_iter().flatten().collect();
-                if let Some(reading) = body::tag(&rules, base, &column.place) {
-                    column.holds = Holds::Named {
-                        name: column.field.clone(),
-                        package: None,
-                    };
-                    ruled.push((column.clone(), reading));
-                }
+            if ty.kind() != "pointer_type"
+                && let Some(reading) = rule_of(tag, &column)
+            {
+                column.holds = Holds::Named {
+                    name: column.field.clone(),
+                    package: None,
+                };
+                ruled.push((column.clone(), reading));
             }
             columns.push(column);
         }
@@ -294,11 +303,9 @@ fn holds(file: File<'_>, imports: &Imports, ty: Node<'_>) -> Holds {
     match ty.kind() {
         "pointer_type" => children(ty)
             .first()
-            .map_or(Holds::Unclear(UNKNOWN), |inner| {
-                holds(file, imports, *inner)
-            }),
+            .map_or(Holds::UNKNOWN, |inner| holds(file, imports, *inner)),
         "slice_type" if text.ends_with("]byte") => Holds::Plain,
-        "slice_type" | "array_type" => Holds::Unclear(LIST),
+        "slice_type" | "array_type" => Holds::LIST,
         "generic_type" => {
             // `sql.Null[Status]`
             let name = ty.child_by_field_name("type").map(|ty| file.text(ty));
@@ -311,7 +318,7 @@ fn holds(file: File<'_>, imports: &Imports, ty: Node<'_>) -> Holds {
                     let inner = inner.first().filter(|_| only.kind() == "type_elem");
                     holds(file, imports, *inner.unwrap_or(only))
                 }
-                _ => Holds::Unclear(UNKNOWN),
+                _ => Holds::UNKNOWN,
             }
         }
         "qualified_type" => match text.rsplit_once('.') {
@@ -323,7 +330,7 @@ fn holds(file: File<'_>, imports: &Imports, ty: Node<'_>) -> Holds {
                 name: name.to_owned(),
                 package: Some(folder_of(imports, package).to_owned()),
             },
-            None => Holds::Unclear(UNKNOWN),
+            None => Holds::UNKNOWN,
         },
         "type_identifier" if text == "bool" => Holds::Bool,
         "type_identifier" => basic(text).map_or_else(
@@ -333,6 +340,6 @@ fn holds(file: File<'_>, imports: &Imports, ty: Node<'_>) -> Holds {
             },
             Holds::Basic,
         ),
-        _ => Holds::Unclear(UNKNOWN),
+        _ => Holds::UNKNOWN,
     }
 }

@@ -3,24 +3,20 @@
 use std::collections::BTreeSet;
 
 use crate::Values;
-use crate::code::Literal;
 use crate::python::Python;
-use crate::python::columns::{Field, Types, basic, named, whole};
-use crate::python::enums::by_value;
+use crate::python::columns::{Field, Types, basic, whole};
 use crate::python::modules::{Found, Module, Owner};
-use crate::python::tables::row;
 use crate::python::tree::{Attribute, Call, Class, Expr, Item};
 use crate::rust::{Column, Holds, RustType};
 use crate::stored::{Basic, Native};
 use crate::values::bytes::Bytes;
 use crate::values::rule::Rule;
 
-const CHOICES: &str = "the linter cannot read the `choices` of this field";
 const UNKNOWN: &str = "the linter does not know the values of this field";
 
 /// What a field is in the database.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub(super) enum Kind {
     /// With the length that Django takes if the code names none.
     Text(Option<usize>),
     Whole,
@@ -61,38 +57,8 @@ fn last(class: &Class) -> &str {
     class.name.rsplit('.').next().unwrap_or(&class.name)
 }
 
-fn option<'a>(all: &'a [Attribute], name: &str) -> Option<&'a Expr> {
+pub(super) fn option<'a>(all: &'a [Attribute], name: &str) -> Option<&'a Expr> {
     all.iter().find(|one| one.name == name)?.value.as_ref()
-}
-
-/// Whether `[(one, one) for one in STATES]` takes the things as they are, or `one.value`.
-fn takes_all(code: &str) -> Option<bool> {
-    let (pair, rest) = code
-        .strip_prefix('[')?
-        .trim_start()
-        .strip_prefix('(')?
-        .split_once(" for ")?;
-    let (name, rest) = rest.split_once(" in ")?;
-    let (first, _) = pair.split_once(',')?;
-    let is_plain = !rest.contains(" if ") && !name.contains(',');
-    match first.trim().strip_prefix(name.trim())? {
-        "" if is_plain => Some(true),
-        ".value" if is_plain => Some(false),
-        _ => None,
-    }
-}
-
-/// The values as the field stores them: `(1, "One")` in a `CharField` is `1` as a text.
-fn stored(all: BTreeSet<Literal>, kind: Kind) -> BTreeSet<Literal> {
-    let turned = |one: Literal| match (one, kind) {
-        (Literal::Number(number), Kind::Text(_)) => Literal::Text(number.to_string()),
-        (Literal::Text(text), Kind::Whole) => match text.parse() {
-            Ok(number) => Literal::Number(number),
-            Err(_) => Literal::Text(text),
-        },
-        (one, _) => one,
-    };
-    all.into_iter().map(turned).collect()
 }
 
 /// The classes that say the label of an app. They can be in another file than `apps.py`.
@@ -139,21 +105,14 @@ impl Python {
         };
         let is_field = last.ends_with("Field") || kind == Kind::Key;
         if !is_django(&call.name) {
-            let is_own = match self
-                .find_in(owner, &call.name)
-                .map(|found| (found.module, found.item))
-            {
-                Some((module, Item::Class(class))) => self.is_field(Owner { module, class }),
-                Some(_) => false,
+            let is_own = match self.find_in(owner, &call.name) {
+                Some(found) => found.class().is_some_and(|class| self.is_field(class)),
                 None => is_field || last.ends_with("ForeignKey"),
             };
             return is_own.then_some((Kind::Own, None));
         }
         let length = match (kind, call.named("max_length")) {
-            (Kind::Text(_), Some(length)) => match self.constant(owner, length) {
-                (_, Expr::Number(length)) => usize::try_from(*length).ok(),
-                _ => None,
-            },
+            (Kind::Text(_), Some(length)) => self.constant(owner, length).1.length(),
             (Kind::Text(usual), None) => usual,
             _ => None,
         };
@@ -162,8 +121,8 @@ impl Python {
 
     /// Whether nobody can read what a call gives, such as `key = make_key()`.
     fn makes_any(&self, owner: Owner<'_>, call: &Call) -> bool {
-        let found = self.find_in(owner, &call.name).map(|found| found.item);
-        !matches!(found, Some(Item::Class(_)))
+        let found = self.find_in(owner, &call.name);
+        found.and_then(Found::class).is_none()
     }
 
     /// Whether a class of the project is a field, such as `class Lower(models.CharField)`.
@@ -198,17 +157,9 @@ impl Python {
 
     /// The class `Meta` in a model.
     fn own_meta<'a>(&'a self, owner: Owner<'a>) -> Option<Owner<'a>> {
-        match owner
-            .module
-            .items
-            .get(&format!("{}.Meta", owner.class.name))?
-        {
-            Item::Class(class) => Some(Owner {
-                module: owner.module,
-                class,
-            }),
-            _ => None,
-        }
+        let module = owner.module;
+        let item = module.items.get(&format!("{}.Meta", owner.class.name))?;
+        Found { module, item }.class()
     }
 
     /// No `Meta` below it takes this over.
@@ -299,7 +250,11 @@ impl Python {
     }
 
     /// What a name stands for, also in a class: `Order.SIZES`.
-    fn constant<'a>(&'a self, owner: Owner<'a>, value: &'a Expr) -> (Owner<'a>, &'a Expr) {
+    pub(super) fn constant<'a>(
+        &'a self,
+        owner: Owner<'a>,
+        value: &'a Expr,
+    ) -> (Owner<'a>, &'a Expr) {
         self.constant_in(owner, value, 0)
     }
 
@@ -333,13 +288,8 @@ impl Python {
         };
         if depth < 9
             && let Some((one, outer)) = name.split_last()
-            && let Some(found) = self.find_in(owner, outer)
-            && let Item::Class(class) = found.item
+            && let Some(inner) = self.find_in(owner, outer).and_then(Found::class)
         {
-            let inner = Owner {
-                module: found.module,
-                class,
-            };
             let line = self.line(inner);
             let mut line = line
                 .iter()
@@ -349,189 +299,6 @@ impl Python {
             }
         }
         (owner, value)
-    }
-
-    /// The class that `Status`, `Status.choices` or `Status.NEW` is about.
-    fn choices_class<'a>(&'a self, owner: Owner<'a>, name: &[String]) -> Option<Owner<'a>> {
-        let (first, rest) = name.split_first()?;
-        // `Status = OrderStatus` in the class
-        let (owner, name) = match option(&owner.class.attributes, first) {
-            Some(Expr::Name(other)) if other != name => {
-                (owner, other.iter().chain(rest).cloned().collect())
-            }
-            Some(_) => return None,
-            None => (owner, name.to_vec()),
-        };
-        let class_of = |found: Found<'a>| match found.item {
-            Item::Class(class) => Some(Owner {
-                module: found.module,
-                class,
-            }),
-            _ => None,
-        };
-        let inherited = || {
-            let (last, outer) = name.split_last()?;
-            let line = self.line(class_of(self.find_in(owner, outer)?)?);
-            line.into_iter().find_map(|one| {
-                let item = one
-                    .module
-                    .items
-                    .get(&format!("{}.{last}", one.class.name))?;
-                let module = one.module;
-                class_of(Found { module, item })
-            })
-        };
-        let found = self.find_in(owner, &name).and_then(class_of);
-        let found = found.or_else(inherited);
-        found.filter(|one| self.kind(*one, 0).is_enum)
-    }
-
-    /// The value of one choice: `"new"`, `NEW`, `Status.NEW` or `Status.NEW.value`.
-    fn choice(&self, owner: Owner<'_>, value: &Expr) -> Option<Literal> {
-        let short;
-        let value = match value {
-            Expr::Name(name) if name.last().is_some_and(|last| last == "value") => {
-                short = Expr::Name(name[..name.len() - 1].to_vec());
-                &short
-            }
-            value => value,
-        };
-        match self.constant(owner, value).1 {
-            Expr::Text(text) => Some(Literal::Text(text.clone())),
-            Expr::Number(number) => Some(Literal::Number(*number)),
-            // The member of a `TextChoices` has its label too.
-            Expr::List(all) => match &all[..] {
-                [Expr::Text(text), _] => Some(Literal::Text(text.clone())),
-                [Expr::Number(number), _] => Some(Literal::Number(*number)),
-                _ => None,
-            },
-            _ => None,
-        }
-    }
-
-    /// The values of `[("s", "Small"), ("Large", [("l", "L")])]`. Nothing if one cannot be read.
-    fn listed_choices(
-        &self,
-        owner: Owner<'_>,
-        value: &Expr,
-        depth: u8,
-    ) -> Option<BTreeSet<Literal>> {
-        let (owner, value) = self.constant(owner, value);
-        let pairs: Vec<_> = match value {
-            _ if depth > 3 => return None,
-            Expr::List(all) => {
-                let pairs = all.iter().map(|one| match self.constant(owner, one).1 {
-                    Expr::List(pair) => match &pair[..] {
-                        [value, label] => Some((value, label)),
-                        _ => None,
-                    },
-                    _ => None,
-                });
-                pairs.collect::<Option<_>>()?
-            }
-            Expr::Each(code, from) => {
-                let is_plain = takes_all(code)?;
-                if let Some(class) = self.choices_class(owner, from) {
-                    let all = self.members(class, self.kind(class, 0))?.values;
-                    return all.filter(|_| !is_plain);
-                }
-                let from = Expr::Name(from.clone());
-                let (owner, all) = self.constant(owner, &from);
-                return match all {
-                    Expr::List(all) if is_plain => {
-                        all.iter().map(|one| self.choice(owner, one)).collect()
-                    }
-                    _ => None,
-                };
-            }
-            Expr::Map(all) => all.iter().map(|(value, label)| (value, label)).collect(),
-            _ => return None,
-        };
-        let mut found = BTreeSet::new();
-        for (value, label) in pairs {
-            match (value, self.constant(owner, label).1) {
-                (_, Expr::List(_) | Expr::Map(_)) => {
-                    found.extend(self.listed_choices(owner, label, depth + 1)?);
-                }
-                // The label of the empty choice.
-                (Expr::None, _) => {}
-                _ => {
-                    found.insert(self.choice(owner, value)?);
-                }
-            }
-        }
-        Some(found)
-    }
-
-    /// What `choices` leaves for a field. Nothing if it has none.
-    fn chosen(
-        &self,
-        owner: Owner<'_>,
-        field: &Field<'_>,
-        (call, kind): (&Call, Kind),
-        types: &mut Types,
-    ) -> Option<Holds> {
-        let choices = call.named("choices")?;
-        // `KINDS = Kind.choices`
-        let (from, choices) = self.constant(owner, choices);
-        let flag = |name: &str| match call.named(name) {
-            None if !call.has_more => Some(false),
-            Some(Expr::Flag(flag)) => Some(*flag),
-            _ => None,
-        };
-        let (blank, null) = (flag("blank"), flag("null"));
-        // Django stores "" for a text field that nobody fills in. With NULL it can be both.
-        let is_empty = blank == Some(true) && null == Some(false);
-        let mut more = BTreeSet::new();
-        if !is_empty && blank != Some(false) && matches!(kind, Kind::Text(_)) {
-            more.insert(Literal::Text(String::new()));
-        }
-        // Django stores the default without a look at the choices.
-        let usual = ["default", "db_default"].map(|name| call.named(name));
-        for usual in usual.into_iter().flatten() {
-            more.extend(self.choice(owner, usual));
-        }
-        let more = stored(more, kind);
-        let class = match choices {
-            Expr::Name(name) => {
-                let is_listed = name.last().is_some_and(|last| last == "choices");
-                let inner = if is_listed {
-                    &name[..name.len() - 1]
-                } else {
-                    name
-                };
-                // `Role.choices` of another enum is a method or a list of its own.
-                let class = self.choices_class(from, inner);
-                class.filter(|class| self.kind(*class, 0).is_labeled && !class.class.has("choices"))
-            }
-            _ => None,
-        };
-        let all = match class {
-            Some(class) => {
-                let members = self.members(class, self.kind(class, 0));
-                let values = members.and_then(|all| all.values);
-                let is_whole =
-                    |all: &BTreeSet<_>| more.is_subset(all) && *all == stored(all.clone(), kind);
-                if !is_empty && values.as_ref().is_some_and(is_whole) {
-                    let name = by_value(&class.class.name);
-                    return Some(named(name, &class.class.place.path));
-                }
-                values
-            }
-            None => self.listed_choices(from, choices, 0),
-        };
-        let Some(all) = all else {
-            return Some(Holds::Unclear(CHOICES));
-        };
-        let mut all = stored(all, kind);
-        let is_text = all.iter().all(|one| matches!(one, Literal::Text(_)));
-        if all.is_empty() {
-            return None;
-        }
-        if is_empty && is_text {
-            all.insert(Literal::Text(String::new()));
-        }
-        Some(types.declare_choices(field, &all, &more))
     }
 
     fn django_column(
@@ -608,12 +375,45 @@ impl Python {
         })
     }
 
+    /// Whether a base that nobody can read here can bring a key.
+    fn has_unread_base(&self, owner: Owner<'_>) -> bool {
+        let is_known = |base: &Expr| match base {
+            Expr::Name(name) | Expr::Of(name, _) => {
+                let last = name.last().map_or("", String::as_str);
+                match self.find_in(owner, name) {
+                    Some(found) => found.class().is_some_and(|base| {
+                        !std::ptr::eq(base.class, owner.class) && !base.is_unsure()
+                    }),
+                    // Others in Django, such as `Group`, have a key.
+                    None => {
+                        last == "object" || last != "AbstractBaseSession" && is_model_base(name)
+                    }
+                }
+            }
+            _ => false,
+        };
+        owner.class.has_more || !owner.class.bases.iter().all(is_known)
+    }
+
+    /// Whether a field is the key of its table, or something that can be one.
+    fn may_be_key(&self, owner: Owner<'_>, value: &Expr, call: &Call) -> bool {
+        if call.named("primary_key").is_some()
+            || call.has_more
+            || call.last() == "CompositePrimaryKey"
+        {
+            return true;
+        }
+        match self.field_kind(owner, value) {
+            Some((kind, _)) => kind == Kind::Own || has_name(call, kind),
+            None => !is_django(&call.name) && self.makes_any(owner, call),
+        }
+    }
+
     /// The columns of a class that Django has a table for.
     pub(super) fn django_model(&self, owner: Owner<'_>, types: &mut Types) -> Option<RustType> {
         let class = owner.class;
         let is_proxy = || matches!(self.option(owner, "proxy"), Some((_, Expr::Flag(true))));
-        let is_unsure = |one: Owner<'_>| one.module.unsure.contains(&one.class.name);
-        if is_unsure(owner) || !self.is_model(owner) || self.is_abstract_model(owner) || is_proxy()
+        if owner.is_unsure() || !self.is_model(owner) || self.is_abstract_model(owner) || is_proxy()
         {
             return None;
         }
@@ -641,25 +441,8 @@ impl Python {
         for one in &line {
             let is_left_out = above.contains(&std::ptr::from_ref(one.class))
                 || !self.is_model(*one)
-                || is_unsure(*one);
-            let is_known = |base: &Expr| match base {
-                Expr::Name(name) | Expr::Of(name, _) => {
-                    let last = name.last().map_or("", String::as_str);
-                    let found = self.find_in(*one, name);
-                    match found.map(|found| (found.module, found.item)) {
-                        Some((module, Item::Class(class))) => {
-                            !std::ptr::eq(class, one.class) && !module.unsure.contains(&class.name)
-                        }
-                        Some(_) => false,
-                        // Others in Django, such as `Group`, have a key.
-                        None => {
-                            last == "object" || last != "AbstractBaseSession" && is_model_base(name)
-                        }
-                    }
-                }
-                _ => false,
-            };
-            has_key |= one.class.has_more || !one.class.bases.iter().all(is_known);
+                || one.is_unsure();
+            has_key |= self.has_unread_base(*one);
             seen.extend(one.class.changed.iter().map(String::as_str));
             for attribute in &one.class.attributes {
                 // Without a value, it only is for tools that check types.
@@ -670,15 +453,7 @@ impl Python {
                     continue;
                 }
                 if let Expr::Call(call) = value {
-                    let key = call.named("primary_key");
-                    has_key |= key.is_some()
-                        || call.has_more
-                        || call.last() == "CompositePrimaryKey"
-                        || attribute.name == "id";
-                    let kind = self.field_kind(*one, value).map(|(kind, _)| kind);
-                    has_key |= kind == Some(Kind::Own)
-                        || kind.is_some_and(|kind| has_name(call, kind))
-                        || kind.is_none() && !is_django(&call.name) && self.makes_any(*one, call);
+                    has_key |= attribute.name == "id" || self.may_be_key(*one, value, call);
                 }
                 if is_forked && !std::ptr::eq(one.class, class) && count(&attribute.name) > 1 {
                     continue;
@@ -703,7 +478,12 @@ impl Python {
                 },
             });
         }
-        let mut row = row(&class.name, class.place.clone(), Some(table), columns);
+        let mut row = RustType::row(
+            class.name.clone(),
+            class.place.clone(),
+            Some(table),
+            columns,
+        );
         row.is_alone = true;
         Some(row)
     }

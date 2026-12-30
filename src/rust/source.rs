@@ -7,12 +7,12 @@ use std::sync::Arc;
 use proc_macro2::{Delimiter, Group, Span, TokenStream, TokenTree};
 use quote::ToTokens;
 use syn::spanned::Spanned as _;
-use syn::{Expr, ImplItem, Item, ItemStruct, Path as SynPath, Type, UseTree, Visibility};
+use syn::{Expr, ImplItem, Item, ItemImpl, ItemStruct, Path as SynPath, Type, UseTree, Visibility};
 
-use super::attributes::{NAMED, READ, found, metas, options};
+use super::attributes::{NAMED, READ, derives, found, options};
 use super::embedded::{OWN, Tables};
 use super::model::{Definition, FilePath, Function, RustType};
-use super::syntax::{flat, is_test, last_segment, place};
+use super::syntax::{is_test, last_segment, place};
 use crate::code::Language;
 use crate::report::{Finding, Kind};
 
@@ -147,44 +147,7 @@ impl Crate {
             Item::Static(item) if !is_test(&item.attrs) => {
                 self.add_constant(path, String::new(), &item.ident, *item.expr);
             }
-            Item::Impl(item) if !is_test(&item.attrs) => {
-                let Type::Path(ty) = &*item.self_ty else {
-                    return;
-                };
-                // Reading a stored value back makes no new one.
-                let trait_name = item.trait_.as_ref().map(|(_, path, _)| last_segment(path));
-                if matches!(
-                    trait_name.as_deref(),
-                    Some("Decode" | "FromRow" | "FromSql")
-                ) {
-                    return;
-                }
-                let made_from = item.trait_.as_ref().map(|(_, path, _)| conversion(path));
-                let ty = last_segment(&ty.path);
-                item.items.into_iter().for_each(|item| match item {
-                    ImplItem::Fn(item) if !is_test(&item.attrs) => {
-                        let function = Function {
-                            is_public: made_from.is_some()
-                                || !matches!(item.vis, Visibility::Inherited),
-                            signature: item.sig,
-                            block: item.block,
-                            path: Arc::clone(path),
-                        };
-                        let own = function.signature.ident.to_string();
-                        let name = match &made_from {
-                            Some(Some(name)) => (*name).to_owned(),
-                            // Not a function that is called by this name alone.
-                            Some(None) => format!("{}::{own}", trait_name.as_deref().unwrap_or("")),
-                            None => own,
-                        };
-                        self.add_function(ty.clone(), name, function);
-                    }
-                    ImplItem::Const(item) => {
-                        self.add_constant(path, ty.clone(), &item.ident, item.expr);
-                    }
-                    _ => {}
-                });
-            }
+            Item::Impl(item) if !is_test(&item.attrs) => self.read_impl(path, item),
             Item::Macro(item) => match item.ident {
                 Some(name) => {
                     if let Some(definition) = macro_definition(item.mac.tokens) {
@@ -199,14 +162,48 @@ impl Crate {
         });
     }
 
+    fn read_impl(&mut self, path: &FilePath, item: ItemImpl) {
+        let Type::Path(ty) = &*item.self_ty else {
+            return;
+        };
+        // Reading a stored value back makes no new one.
+        let trait_name = item.trait_.as_ref().map(|(_, path, _)| last_segment(path));
+        if matches!(
+            trait_name.as_deref(),
+            Some("Decode" | "FromRow" | "FromSql")
+        ) {
+            return;
+        }
+        let made_from = item.trait_.as_ref().map(|(_, path, _)| conversion(path));
+        let ty = last_segment(&ty.path);
+        item.items.into_iter().for_each(|item| match item {
+            ImplItem::Fn(item) if !is_test(&item.attrs) => {
+                let function = Function {
+                    is_public: made_from.is_some() || !matches!(item.vis, Visibility::Inherited),
+                    signature: item.sig,
+                    block: item.block,
+                    path: Arc::clone(path),
+                };
+                let own = function.signature.ident.to_string();
+                let name = match &made_from {
+                    Some(Some(name)) => (*name).to_owned(),
+                    // Not a function that is called by this name alone.
+                    Some(None) => format!("{}::{own}", trait_name.as_deref().unwrap_or("")),
+                    None => own,
+                };
+                self.add_function(ty.clone(), name, function);
+            }
+            ImplItem::Const(item) => {
+                self.add_constant(path, ty.clone(), &item.ident, item.expr);
+            }
+            _ => {}
+        });
+    }
+
     /// The fields with `#[validate(...)]`, if the struct is a row. Others can be the body of a
     /// request.
     fn read_validated(&mut self, path: &FilePath, item: &ItemStruct) {
-        let derives = metas(&item.attrs).into_iter();
-        let mut derives = derives
-            .filter(|meta| meta.path().is_ident("derive"))
-            .flat_map(|meta| flat(meta.to_token_stream()));
-        let is_row = derives.any(|one| READ.contains(&&*one) || NAMED.contains(&&*one));
+        let is_row = derives(item, READ) || derives(item, NAMED);
         if !is_row || is_test(&item.attrs) {
             return;
         }
@@ -228,14 +225,9 @@ impl Crate {
     }
 
     fn read_type(&mut self, path: &FilePath, name: &syn::Ident, definition: Definition) {
-        self.types.push(RustType {
-            name: name.to_string(),
-            place: place(path, name.span()),
-            definition,
-            path: Arc::clone(path),
-            is_only_for_field: false,
-            is_alone: false,
-        });
+        let place = place(path, name.span());
+        self.types
+            .push(RustType::new(name.to_string(), place, definition));
     }
 
     fn add_function(&mut self, ty: String, name: String, function: Function) {

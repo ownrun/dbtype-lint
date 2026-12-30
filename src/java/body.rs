@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use tree_sitter::Node;
 
-use crate::code::{File, Literal, children};
+use crate::code::{File, Literal, children, has_token};
 use crate::java::model::Value;
 use crate::java::tree::{is_kotlin, modifiers, value_of};
 use crate::report::Unreadable;
@@ -367,9 +367,7 @@ impl Body<'_> {
             ("binary_expression", "||", [one, two]) => return self.test(*one).or(self.test(*two)),
             ("binary_expression", _, [left, right]) => self.compared(*left, operator, *right),
             ("in_expression", _, [left, range]) => {
-                let is_not = node
-                    .children(&mut node.walk())
-                    .any(|part| part.kind() == "!in");
+                let is_not = has_token(node, &["!in"]);
                 let test = self.between(*left, *range);
                 test.map(|test| if is_not { test.not() } else { test })
             }
@@ -391,10 +389,7 @@ impl Body<'_> {
     }
 
     fn number(&self, node: Node<'_>) -> Option<i128> {
-        match (self.literal)(&value_of(self.file, node))? {
-            Literal::Number(number) => Some(number),
-            Literal::Text(_) => None,
-        }
+        (self.literal)(&value_of(self.file, node))?.number()
     }
 
     fn measure(&self, node: Node<'_>) -> Option<Measure> {
@@ -448,9 +443,7 @@ impl Body<'_> {
     fn between(&self, value: Node<'_>, range: Node<'_>) -> Option<Test> {
         let (from, to) = match (range.kind(), &children(range)[..]) {
             ("range_expression", [from, to]) => {
-                let is_open = range
-                    .children(&mut range.walk())
-                    .any(|part| part.kind() == "..<");
+                let is_open = has_token(range, &["..<"]);
                 (self.number(*from)?, self.number(*to)? - i128::from(is_open))
             }
             ("infix_expression", [from, name, to]) if self.file.text(*name) == "until" => {
@@ -478,10 +471,7 @@ impl Body<'_> {
             return None;
         }
         let is_kotlin = is_kotlin(self.file.path);
-        let text = |node: &Node<'_>| match (self.literal)(&value_of(self.file, *node))? {
-            Literal::Text(text) => Some(text),
-            Literal::Number(_) => None,
-        };
+        let text = |node: &Node<'_>| (self.literal)(&value_of(self.file, *node))?.text();
         let is_blank = |c: char| is_blank(c, is_kotlin);
         if self.is_value(owner) {
             return match (name, arguments) {

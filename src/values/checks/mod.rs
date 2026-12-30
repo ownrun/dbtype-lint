@@ -1,4 +1,4 @@
-//! What a function lets through that checks a value, in other languages than Rust.
+//! What a function lets through that checks a value.
 
 mod pattern;
 mod test;
@@ -13,7 +13,7 @@ use crate::rust::Reading;
 use crate::values::rule::Rule;
 
 pub use pattern::class;
-pub use test::{Test, compared_with, turned};
+pub use test::{Test, compared_with, trimmed_length, turned};
 
 struct Eval<'a> {
     all: &'a Values,
@@ -36,6 +36,12 @@ pub enum Step {
     Make(Literal),
     /// The value is cleaned up. These texts stay as they are.
     Clean(Rule, Place),
+}
+
+/// The cases of a `switch`, one after the other, so the last one has the rest inside.
+pub fn cases(all: Vec<(Test, Vec<Step>)>, rest: Vec<Step>) -> Vec<Step> {
+    let all = all.into_iter().rev();
+    all.fold(rest, |rest, (test, body)| vec![Step::If(test, body, rest)])
 }
 
 /// What a function gives back: constants, and the values that it got and that pass the test.

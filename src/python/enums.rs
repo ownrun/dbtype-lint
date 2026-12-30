@@ -2,12 +2,11 @@
 
 use std::collections::BTreeSet;
 
-use crate::Values;
 use crate::code::{Literal, values_of};
 use crate::python::Python;
 use crate::python::modules::{Module, Owner};
 use crate::python::tree::Expr;
-use crate::rust::{Definition, Reading, RustType};
+use crate::rust::{Definition, RustType};
 
 /// What the bases of a class make of it.
 #[derive(Debug, Clone, Copy, Default)]
@@ -42,10 +41,6 @@ pub(super) fn by_value(name: &str) -> String {
 /// For columns where nothing says which of them the database gets.
 pub(super) fn by_any(name: &str) -> String {
     format!("{name} by name or value")
-}
-
-pub(super) const fn exact(values: Values) -> Definition {
-    Definition::Given(Ok(Reading::exact(values)))
 }
 
 impl Python {
@@ -125,15 +120,13 @@ impl Python {
             let value = match value {
                 // A function is no member.
                 Expr::Lambda(_) => continue,
-                Expr::Text(text) => Some(Literal::Text(text.clone())),
-                Expr::Number(number) => Some(Literal::Number(*number)),
                 Expr::Call(call) if call.last() == "auto" && kind.is_lower => {
                     Some(Literal::Text(one.name.to_lowercase()))
                 }
                 Expr::Call(call) if call.last() == "auto" && kind.is_labeled && kind.is_text => {
                     Some(Literal::Text(one.name.clone()))
                 }
-                _ => None,
+                value => value.literal(),
             };
             // The second name of a value is no member of its own.
             if value.is_some() && values.contains(&value) {
@@ -169,13 +162,13 @@ impl Python {
             };
         };
         let of = |all: &BTreeSet<Literal>| values_of(all);
-        let names = of(&members.names).map(|all| new(by_name(&class.name), exact(all)));
+        let names = of(&members.names).map(|all| new(by_name(&class.name), Definition::exact(all)));
         let values = members.values.as_ref().and_then(of);
         let values = values.map(|all| {
             let more = all.clone();
             let definition = match kind.is_labeled {
                 true => Definition::Choices { all, more },
-                false => exact(all),
+                false => Definition::exact(all),
             };
             new(by_value(&class.name), definition)
         });
@@ -197,17 +190,13 @@ impl Python {
         let mut found = BTreeSet::new();
         for one in all {
             match self.follow(module, one, 0) {
-                (_, Expr::Text(text)) => {
-                    found.insert(Literal::Text(text.clone()));
-                }
-                (_, Expr::Number(number)) => {
-                    found.insert(Literal::Number(*number));
-                }
                 (_, Expr::None) => {}
                 (module, Expr::Of(name, inner)) if is_literal(name) && depth < 9 => {
                     found.extend(self.literals(module, inner, depth + 1)?);
                 }
-                _ => return None,
+                (_, one) => {
+                    found.insert(one.literal()?);
+                }
             }
         }
         Some(found)

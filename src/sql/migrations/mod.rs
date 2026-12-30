@@ -124,7 +124,7 @@ pub(crate) fn find<T>(all: &BTreeMap<String, T>, name: &str) -> Option<String> {
     }
 }
 
-fn is_in(expr: &Expr, column: &str) -> bool {
+pub(super) fn is_in(expr: &Expr, column: &str) -> bool {
     let words = values_in(&expr.to_string());
     words.iter().any(|word| word.eq_ignore_ascii_case(column))
 }

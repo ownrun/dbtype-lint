@@ -1,4 +1,4 @@
-//! What the readers of the languages other than Rust share.
+//! What the readers of the languages share. Most of it is for all but Rust.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -102,16 +102,26 @@ pub enum Literal {
     Number(i128),
 }
 
+impl Literal {
+    pub fn text(self) -> Option<String> {
+        match self {
+            Self::Text(text) => Some(text),
+            Self::Number(_) => None,
+        }
+    }
+
+    pub const fn number(&self) -> Option<i128> {
+        match self {
+            Self::Number(number) => Some(*number),
+            Self::Text(_) => None,
+        }
+    }
+}
+
 /// The values of a list. Nothing if it is empty, or has texts and numbers.
 pub fn values_of(all: &BTreeSet<Literal>) -> Option<Values> {
-    let texts = all.iter().map(|one| match one {
-        Literal::Text(text) => Some(text.clone()),
-        Literal::Number(_) => None,
-    });
-    let numbers = all.iter().map(|one| match one {
-        Literal::Number(number) => Some((*number, *number)),
-        Literal::Text(_) => None,
-    });
+    let texts = all.iter().map(|one| one.clone().text());
+    let numbers = all.iter().map(|one| Some((one.number()?, one.number()?)));
     if all.is_empty() {
         return None;
     }
@@ -127,6 +137,20 @@ pub struct Source<'a> {
     pub range: Range,
 }
 
+impl Source<'_> {
+    /// Only this part of the file. The places stay the same.
+    pub fn parse(&self, grammar: &Grammar) -> Option<Tree> {
+        let mut parser = Parser::new();
+        parser.set_language(grammar).ok()?;
+        parser.set_included_ranges(&[self.range]).ok()?;
+        parser.parse(self.file.text, None)
+    }
+
+    pub fn parse_typescript(&self) -> Option<Tree> {
+        self.parse(&self.file.typescript())
+    }
+}
+
 /// A file that is being read.
 #[derive(Debug, Clone, Copy)]
 pub struct File<'a> {
@@ -138,14 +162,6 @@ impl<'a> File<'a> {
     pub fn parse(&self, grammar: &Grammar) -> Option<Tree> {
         let mut parser = Parser::new();
         parser.set_language(grammar).ok()?;
-        parser.parse(self.text, None)
-    }
-
-    /// Only this part of the file. The places stay the same.
-    pub fn parse_part(&self, grammar: &Grammar, part: Range) -> Option<Tree> {
-        let mut parser = Parser::new();
-        parser.set_language(grammar).ok()?;
-        parser.set_included_ranges(&[part]).ok()?;
         parser.parse(self.text, None)
     }
 
@@ -240,6 +256,12 @@ pub fn children(node: Node<'_>) -> Vec<Node<'_>> {
     node.named_children(&mut node.walk())
         .filter(|child| !child.kind().ends_with("comment"))
         .collect()
+}
+
+/// Whether one of these words or signs is directly in it: `+` in `a + b`.
+pub fn has_token(node: Node<'_>, kinds: &[&str]) -> bool {
+    node.children(&mut node.walk())
+        .any(|part| kinds.contains(&part.kind()))
 }
 
 /// A whole number such as `1_000` or `0x20`.

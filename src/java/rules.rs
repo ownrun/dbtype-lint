@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use crate::Values;
-use crate::code::{File, Literal};
+use crate::code::File;
 use crate::java::Java;
 use crate::java::body::Body;
 use crate::java::model::{Class, Member};
@@ -97,10 +97,7 @@ impl Java {
             if PLAIN.contains(&one.name.as_str()) {
                 continue;
             }
-            let number = |names: &[&str]| match self.literal(one.argument(names)?, class, 0)? {
-                Literal::Number(number) => Some(number),
-                Literal::Text(_) => None,
-            };
+            let number = |names: &[&str]| self.literal(one.argument(names)?, class, 0)?.number();
             // An argument that cannot be read is no missing one.
             let limit = |name: &str, other: i128| match one.argument(&[name]) {
                 Some(_) => number(&[name]),

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crate::Values;
 use crate::report::Place;
-use crate::rust::{Column, Definition, Holds, Reading, RustType};
+use crate::rust::{Column, Definition, Holds, RustType};
 use crate::stored::{Basic, Native};
 use crate::values::amount::Amounts;
 use crate::values::rule::Rule;
@@ -51,7 +51,7 @@ impl Prisma {
                     Some(option(line.text, "@map").unwrap_or_else(|| own.to_owned()))
                 });
                 let values = Values::Text(Rule::listed(words));
-                let definition = Definition::Given(Ok(Reading::exact(values)));
+                let definition = Definition::exact(values);
                 // An SQL type has the name in the database.
                 let shown = table.unwrap_or_else(|| name.to_owned());
                 let ty = RustType::new(shown, place, definition);
@@ -89,7 +89,7 @@ impl Prisma {
                 _ if models.contains(one.trim_end_matches("[]")) => return None,
                 "String" | "Int" | "BigInt" | "Bytes" => Holds::Plain,
                 "Boolean" => Holds::Bool,
-                _ if one.ends_with("[]") => Holds::Unclear("this field holds a list"),
+                _ if one.ends_with("[]") => Holds::LIST,
                 _ => {
                     let mut found = self.enums.iter().filter(|(name, _)| name == one);
                     match (found.next(), found.next()) {
@@ -97,7 +97,7 @@ impl Prisma {
                             name: only.name.clone(),
                             package: Some(PRISMA.to_owned()),
                         },
-                        _ => Holds::Unclear("the linter does not know the type of this field"),
+                        _ => Holds::UNKNOWN,
                     }
                 }
             })
@@ -111,13 +111,8 @@ impl Prisma {
                     let holds = holds(&ty)?;
                     Some(Column { holds, ..column })
                 });
-                let definition = Definition::Row {
-                    table: Some(model.table.unwrap_or_else(|| model.name.clone())),
-                    columns: columns.collect(),
-                    embeds: Vec::new(),
-                    covers: Vec::new(),
-                };
-                RustType::new(model.name, model.place, definition)
+                let table = model.table.unwrap_or_else(|| model.name.clone());
+                RustType::row(model.name, model.place, Some(table), columns.collect())
             })
             .collect();
         let enums = self.enums.into_iter().map(|(_, ty)| ty);
@@ -127,7 +122,6 @@ impl Prisma {
 
 fn native(ty: &str) -> Native {
     let inner = ty.trim_end_matches('?');
-    let whole = |half: i128| Some(Basic::Whole(Amounts::new([(-half, half - 1)])));
     Native {
         longest: None,
         is_written: false,
@@ -135,8 +129,8 @@ fn native(ty: &str) -> Native {
             .then_some(inner.len() < ty.len()),
         basic: match inner {
             "String" => Some(Basic::Text),
-            "Int" => whole(1 << 31),
-            "BigInt" => whole(1 << 63),
+            "Int" => Some(Basic::Whole(Amounts::signed(32))),
+            "BigInt" => Some(Basic::Whole(Amounts::signed(64))),
             "Boolean" => Some(Basic::Bool),
             "Bytes" => Some(Basic::Bytes),
             _ => None,

@@ -216,13 +216,6 @@ impl<'a> Reader<'a> {
     }
 
     fn text_condition(&mut self, expr: &Expr, answer: bool) -> Result<Rule, Unreadable> {
-        let words = |words: Vec<String>, answer: bool| {
-            if answer {
-                Rule::listed(words)
-            } else {
-                Rule::except(words)
-            }
-        };
         match expr {
             Expr::Binary(binary) if self.is_text(&binary.left) => {
                 let answer = match binary.op {
@@ -235,7 +228,7 @@ impl<'a> Reader<'a> {
                     return Ok(rule);
                 }
                 match self.literal_text(&binary.right) {
-                    Some(text) => Ok(words(vec![text], answer)),
+                    Some(text) => Ok(listed(vec![text], answer)),
                     None => self.refuse(expr.span(), "cannot read this condition"),
                 }
             }
@@ -248,7 +241,7 @@ impl<'a> Reader<'a> {
                     return self.first_condition(expr, answer);
                 }
                 match texts_of(&pattern) {
-                    Some(found) => Ok(words(found, answer)),
+                    Some(found) => Ok(listed(found, answer)),
                     None => self.refuse(expr.span(), "cannot read this condition"),
                 }
             }
@@ -279,12 +272,7 @@ impl<'a> Reader<'a> {
                 self.part_condition(&method, part, answer)
             }
             ("contains", Some(value)) if self.is_text(strip(value)) => {
-                let words = self.words(receiver)?;
-                Ok(if answer {
-                    Rule::listed(words)
-                } else {
-                    Rule::except(words)
-                })
+                Ok(listed(self.words(receiver)?, answer))
             }
             ("is_match", Some(value)) if self.is_text(strip(value)) => self.regex(receiver, answer),
             ("all" | "any", Some(test)) => {
@@ -361,6 +349,14 @@ impl<'a> Reader<'a> {
         };
         let set = self.characters(expr, name)?;
         Ok(Rule::first(if answer { set } else { set.not() }))
+    }
+}
+
+/// These texts, or all others.
+fn listed(words: Vec<String>, answer: bool) -> Rule {
+    match answer {
+        true => Rule::listed(words),
+        false => Rule::except(words),
     }
 }
 

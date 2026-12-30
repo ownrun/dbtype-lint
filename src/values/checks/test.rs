@@ -81,10 +81,7 @@ impl Test {
         Some(match values_of(all)? {
             Values::Number(amounts) => Self::number(&amounts),
             _ => {
-                let words = all.iter().filter_map(|one| match one {
-                    Literal::Text(text) => Some(text.clone()),
-                    Literal::Number(_) => None,
-                });
+                let words = all.iter().filter_map(|one| one.clone().text());
                 let words: Vec<_> = words.collect();
                 Self::texts(Rule::listed(words.clone()), Rule::except(words))
             }
@@ -156,6 +153,15 @@ pub fn compared_with(op: &str, limit: i128) -> Option<Amounts> {
         ">=" => Amounts::from(limit),
         _ => return None,
     })
+}
+
+/// The test for the length of a trimmed text. It can only be read if it asks whether the text is blank.
+pub fn trimmed_length(amounts: &Amounts, blank: Test) -> Option<Test> {
+    match amounts.and(&Amounts::from(0)) {
+        found if found == Amounts::one(0) => Some(blank),
+        found if found == Amounts::from(1) => Some(blank.not()),
+        _ => None,
+    }
 }
 
 /// The same comparison with the sides changed.

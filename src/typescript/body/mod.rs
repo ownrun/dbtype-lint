@@ -169,9 +169,7 @@ impl<'a> Body<'a> {
         if self.depth > 10 {
             return None;
         }
-        let tree = source
-            .file
-            .parse_part(&source.file.typescript(), source.range)?;
+        let tree = source.parse_typescript()?;
         let mut inner = self.inner();
         inner.file = source.file;
         inner.depth += 1;

@@ -1,18 +1,21 @@
+mod common;
+
 use std::path::Path;
 use std::process::Command;
 
+use common::lint;
+
+/// In the root of the repository, as the expected places start there.
 fn run(fixture: &str, sql: &str) -> anyhow::Result<(bool, String)> {
-    let folder = Path::new("tests/fixtures").join(fixture);
-    let output = Command::new(env!("CARGO_BIN_EXE_dbtype-lint"))
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .arg("--sql")
-        .arg(folder.join(sql))
-        .arg("--rust")
-        .arg(&folder)
-        .arg("--verbose")
-        .output()?;
-    let text = String::from_utf8(output.stdout)?;
-    Ok((output.status.success(), text))
+    let folder = format!("tests/fixtures/{fixture}");
+    let sql = format!("{folder}/{sql}");
+    lint("../..", &["--sql", &sql, "--rust", &folder, "--verbose"])
+}
+
+fn assert_all(output: &str, expected: &[&str]) {
+    for text in expected {
+        assert!(output.contains(text), "{text}\n---\n{output}");
+    }
 }
 
 const MATCHES: &str = "\
@@ -121,9 +124,7 @@ fn every_kind_of_miss_is_shown_with_its_place() -> anyhow::Result<()> {
         "left out: app.items.tags: a rule about a list",
         "0 match, 0 partly, 7 differ, 2 missing, 4 unnamed, 5 not checked, 3 left out",
     ];
-    expected
-        .iter()
-        .for_each(|text| assert!(output.contains(text), "{text}\n---\n{output}"));
+    assert_all(&output, &expected);
     // A foreign key repeats a value that is checked elsewhere.
     assert!(!output.contains("app.items.owner"), "{output}");
     Ok(())
@@ -169,20 +170,17 @@ fn pairs_that_only_look_equal_are_found() -> anyhow::Result<()> {
         "cannot tell that try_from accepts exactly the numbers of the variants",
         "2 match, 0 partly, 9 differ, 1 missing, 4 unnamed, 13 not checked, 3 left out",
     ];
-    expected
-        .iter()
-        .for_each(|text| assert!(output.contains(text), "{text}\n---\n{output}"));
+    assert_all(&output, &expected);
     Ok(())
 }
 
 #[test]
 fn known_columns_are_accepted_until_they_have_a_type() -> anyhow::Result<()> {
-    let run = |known: &str| -> anyhow::Result<(bool, String)> {
-        let output = Command::new(env!("CARGO_BIN_EXE_dbtype-lint"))
-            .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/known"))
-            .args(["--sql", "types.sql", "--rust", "lib.rs", "--known", known])
-            .output()?;
-        Ok((output.status.success(), String::from_utf8(output.stdout)?))
+    let run = |known: &str| {
+        lint(
+            "known",
+            &["--sql", "types.sql", "--rust", "lib.rs", "--known", known],
+        )
     };
     let none = "0 match, 0 partly, 0 differ, 0 missing";
     assert_eq!(
@@ -201,26 +199,18 @@ fn known_columns_are_accepted_until_they_have_a_type() -> anyhow::Result<()> {
         "^^^^^^^^^^^^^^ delete this line",
         "1 unnamed, 0 not checked, 0 left out, 1 known, 1 outdated",
     ];
-    expected
-        .iter()
-        .for_each(|text| assert!(output.contains(text), "{text}\n---\n{output}"));
+    assert_all(&output, &expected);
 
     // A column that cannot be compared has no type either.
-    let output = Command::new(env!("CARGO_BIN_EXE_dbtype-lint"))
-        .current_dir(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/fixtures/unclear"
-        ))
-        .args([
-            "--sql",
-            "types.sql",
-            "--rust",
-            "src",
-            "--known",
-            "known.txt",
-        ])
-        .output()?;
-    let output = String::from_utf8(output.stdout)?;
+    let arguments = [
+        "--sql",
+        "types.sql",
+        "--rust",
+        "src",
+        "--known",
+        "known.txt",
+    ];
+    let (_, output) = lint("unclear", &arguments)?;
     assert!(output.contains("13 not checked, 0 left out, 1 known, 0 outdated"));
 
     // A missing list must not pass.
@@ -241,9 +231,7 @@ fn a_column_is_compared_with_the_type_of_its_field() -> anyhow::Result<()> {
         "= Rust counts bytes, so this is only about ASCII texts",
         "0 match, 0 partly, 2 differ, 0 missing, 0 unnamed, 0 not checked, 0 left out",
     ];
-    expected
-        .iter()
-        .for_each(|text| assert!(output.contains(text), "{text}\n---\n{output}"));
+    assert_all(&output, &expected);
     Ok(())
 }
 
@@ -268,9 +256,7 @@ fn every_kind_of_value_is_compared_through_its_field() -> anyhow::Result<()> {
         "left out: app.parts.tags: a rule about a list",
         "2 match, 0 partly, 5 differ, 0 missing, 0 unnamed, 0 not checked, 1 left out",
     ];
-    expected
-        .iter()
-        .for_each(|text| assert!(output.contains(text), "{text}\n---\n{output}"));
+    assert_all(&output, &expected);
     // A foreign key repeats a value that is checked elsewhere.
     assert!(!output.contains("app.parts.owner"), "{output}");
     Ok(())
@@ -339,12 +325,8 @@ fn unclear_fields_are_not_compared() -> anyhow::Result<()> {
 }
 
 fn run_links(sql: &str, known: &str) -> anyhow::Result<(bool, String)> {
-    let output = Command::new(env!("CARGO_BIN_EXE_dbtype-lint"))
-        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/links"))
-        .args(["--sql", sql, "--rust", "src", "--verbose"])
-        .args(["--known", known])
-        .output()?;
-    Ok((output.status.success(), String::from_utf8(output.stdout)?))
+    let arguments = ["--sql", sql, "--rust", "src", "--verbose", "--known", known];
+    lint("links", &arguments)
 }
 
 /// The structs hold plain texts, so only the list says which type a column belongs to.
@@ -365,9 +347,7 @@ fn a_column_is_compared_with_the_type_that_the_list_names() -> anyhow::Result<()
         "outdated: app.letters.gone is not a column that needs a type\n --> known.txt:9:1",
         "1 match, 0 partly, 2 differ, 0 missing, 0 unnamed, 3 not checked, 0 left out, 1 known, 1 outdated",
     ];
-    expected
-        .iter()
-        .for_each(|text| assert!(output.contains(text), "{text}\n---\n{output}"));
+    assert_all(&output, &expected);
 
     // A plain line does not hide what a line with a type finds.
     let (success, output) = run_links("types.sql", "twice.txt")?;
@@ -378,9 +358,7 @@ fn a_column_is_compared_with_the_type_that_the_list_names() -> anyhow::Result<()
         "cannot compare app.letters.weight: no single type `Twice` is in these files",
         "1 match, 0 partly, 1 differ, 0 missing, 0 unnamed, 1 not checked, 0 left out, 4 known, 1 outdated",
     ];
-    expected
-        .iter()
-        .for_each(|text| assert!(output.contains(text), "{text}\n---\n{output}"));
+    assert_all(&output, &expected);
     Ok(())
 }
 
@@ -412,9 +390,7 @@ fn a_type_in_the_list_works_for_every_kind_of_value() -> anyhow::Result<()> {
         "differ: app.word and Hand accept different values",
         "5 match, 1 partly, 4 differ, 0 missing, 0 unnamed, 1 not checked, 2 left out, 2 known, 3 outdated",
     ];
-    expected
-        .iter()
-        .for_each(|text| assert!(output.contains(text), "{text}\n---\n{output}"));
+    assert_all(&output, &expected);
     Ok(())
 }
 
@@ -428,9 +404,7 @@ fn a_type_in_the_list_has_to_exist() -> anyhow::Result<()> {
         "cannot compare app.parcels.digest: no single type `digest` is in these files",
         "3 unnamed, 3 not checked, 2 left out, 5 known, 0 outdated",
     ];
-    expected
-        .iter()
-        .for_each(|text| assert!(output.contains(text), "{text}\n---\n{output}"));
+    assert_all(&output, &expected);
     Ok(())
 }
 
@@ -464,9 +438,7 @@ fn the_list_pairs_types_with_different_names() -> anyhow::Result<()> {
         "match: app.shown.stored and ShownStored\n",
         "5 match, 0 partly, 4 differ, 0 missing, 0 unnamed, 6 not checked",
     ];
-    expected
-        .iter()
-        .for_each(|text| assert!(output.contains(text), "{text}\n---\n{output}"));
+    assert_all(&output, &expected);
     Ok(())
 }
 
@@ -508,15 +480,16 @@ fn readme_names_this_version() {
 }
 
 fn run_migrations(folder: &str, known: &str) -> anyhow::Result<(bool, String)> {
-    let output = Command::new(env!("CARGO_BIN_EXE_dbtype-lint"))
-        .current_dir(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/fixtures/migrations"
-        ))
-        .args(["--migrations", folder, "--rust", "src", "--verbose"])
-        .args(["--known", known])
-        .output()?;
-    Ok((output.status.success(), String::from_utf8(output.stdout)?))
+    let arguments = [
+        "--migrations",
+        folder,
+        "--rust",
+        "src",
+        "--verbose",
+        "--known",
+        known,
+    ];
+    lint("migrations", &arguments)
 }
 
 /// PostgreSQL 17 has the same types and rules after these files.
@@ -548,9 +521,7 @@ fn migrations_are_followed_in_their_order() -> anyhow::Result<()> {
         "this migration can change it: a script makes the statement",
         "14 match, 0 partly, 0 differ, 0 missing, 0 unnamed, 3 not checked, 3 left out, 3 known, 0 outdated",
     ];
-    expected
-        .iter()
-        .for_each(|text| assert!(output.contains(text), "{text}\n---\n{output}"));
+    assert_all(&output, &expected);
     Ok(())
 }
 
@@ -575,9 +546,7 @@ fn a_migration_that_is_not_clear_is_never_guessed() -> anyhow::Result<()> {
         "left out: copies: columns that a query or another table makes",
         "1 match, 0 partly, 1 differ, 0 missing, 0 unnamed, 5 not checked",
     ];
-    expected
-        .iter()
-        .for_each(|text| assert!(output.contains(text), "{text}\n---\n{output}"));
+    assert_all(&output, &expected);
     // It does not match an unclear type, and does not stop at a change that says nothing.
     assert!(!output.contains("change of copies"), "{output}");
     assert!(!output.contains("change of boxes"), "{output}");
