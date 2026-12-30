@@ -161,10 +161,14 @@ impl Rule {
         .into()
     }
 
-    /// The rules of the parts before and after the first `at`. Nothing if one is about whole words.
+    /// The rules of the parts before and after the first `at`. Nothing if one is about whole words,
+    /// or the second part has a large limit.
     pub fn split(at: char, before: Self, after: Self) -> Option<Self> {
+        // shortcut: the search keeps each length of the second part apart, which takes minutes for
+        // large limits. Keep only the shortest and longest ones if a real rule needs more.
+        const LARGEST: usize = 2048;
         let mut cases = before.0.iter().chain(&after.0);
-        if cases.any(|case| case.words().next().is_some()) {
+        if after.largest() > LARGEST || cases.any(|case| case.words().next().is_some()) {
             return None;
         }
         let split = Split { at, before, after };

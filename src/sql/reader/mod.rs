@@ -466,7 +466,7 @@ impl Reader<'_> {
             Op::LtEq => Ok(Rule::length(0, Some(limit))),
             Op::Lt if limit > 0 => Ok(Rule::length(0, Some(limit - 1))),
             Op::GtEq => Ok(Rule::length(limit, None)),
-            Op::Gt => Ok(Rule::length(limit + 1, None)),
+            Op::Gt => Ok(Rule::length(limit.saturating_add(1), None)),
             Op::Eq => Ok(Rule::length(limit, Some(limit))),
             Op::NotEq if limit == 0 => Ok(Rule::length(1, None)),
             _ => self.refuse(expr, "cannot read this rule"),
