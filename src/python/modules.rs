@@ -51,10 +51,23 @@ impl Module {
         if !is_package {
             parts.push(last.to_owned());
         }
+        // With one value in `if` and another in `else`, nobody knows which one counts.
+        let mut seen: BTreeSet<_> = top.imports.iter().map(|(name, _)| name.clone()).collect();
+        let mut items = BTreeMap::new();
+        for (name, mut item) in top.items {
+            let is_again = !seen.insert(name.clone());
+            if let Item::Value(value @ (Expr::Text(_) | Expr::Number(_) | Expr::List(_)), _) =
+                &mut item
+                && is_again
+            {
+                *value = Expr::Other;
+            }
+            items.insert(name, item);
+        }
         Self {
             parts,
             is_package,
-            items: top.items.into_iter().collect(),
+            items,
             imports: top.imports.into_iter().collect(),
             stars: top.stars,
             maps,

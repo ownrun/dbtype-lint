@@ -224,6 +224,7 @@ impl Java {
             place: member.place.clone(),
             holds,
             native: Native {
+                longest: None,
                 is_written: false,
                 takes_null: ty
                     .filter(|_| is_entity)
@@ -372,6 +373,7 @@ impl Java {
             place: member.place.clone(),
             holds,
             native: Native {
+                longest: None,
                 is_written: false,
                 takes_null: is_nullable.then_some(true),
                 basic: match call.name.as_str() {

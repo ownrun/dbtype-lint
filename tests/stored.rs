@@ -621,6 +621,23 @@ fn texts_that_are_too_long_for_their_column_are_found() -> anyhow::Result<()> {
 }
 
 #[test]
+fn lengths_of_sqlalchemy_count() -> anyhow::Result<()> {
+    let arguments = ["--sql", "schema.sql", "--python", "python"];
+    let expected = [
+        "maybe: users.code holds 20 characters, and User.code allows 30",
+        "maybe: users.slug holds 20 characters, and User.slug allows 40",
+        "maybe: users.status holds 8 characters, and User.status allows 11",
+    ];
+    assert_eq!(lengths("", &arguments)?, expected);
+    let folder = PathBuf::from(FIXTURES).with_file_name("lengths");
+    let (text, _) = lint(&folder, &arguments)?;
+    assert!(!text.contains("has no column"), "{text}");
+    let sqlite = ["--database", "sqlite"];
+    assert!(lengths("", &[&sqlite[..], &arguments].concat())?.is_empty());
+    Ok(())
+}
+
+#[test]
 fn only_plain_lengths_that_are_too_short_are_found() -> anyhow::Result<()> {
     let all = ["--sql", "unsure.sql", "--typescript", "unsure"];
     let linked = "maybe: plans.linked holds 20 characters, and Plan.linked allows 30";

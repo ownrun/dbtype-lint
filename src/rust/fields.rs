@@ -113,11 +113,27 @@ impl Crate {
             .entry((table.to_owned(), self.types.len()))
             .or_insert_with(|| {
                 let all = self.types.iter().enumerate();
-                let own = all.filter(|(_, ty)| ty.is_row_of(table));
+                let own = all.filter(|(_, ty)| {
+                    let named = || ty.named_table();
+                    ty.is_row_of(table) && !named().is_some_and(|own| self.is_beside(&own, table))
+                });
                 own.map(|(at, _)| at).collect()
             })
             .clone();
         rows.into_iter().filter_map(|at| self.types.get(at))
+    }
+
+    /// Whether this table is only next to the one in the SQL, which has no schema there: with a type
+    /// for `users`, one for `archive.users` is for another table.
+    pub fn is_beside(&self, own: &str, sql: &str) -> bool {
+        let is_main = |name: &str| {
+            name.rsplit_once('.')
+                .is_none_or(|(schema, _)| schema == "public")
+        };
+        let mut others = self.types.iter().filter_map(RustType::named_table);
+        !sql.contains('.')
+            && !is_main(own)
+            && others.any(|other| is_main(&other) && plain(&other) == plain(sql))
     }
 
     /// The fields that hold a column of a table. If Diesel names the table of some, only those.
@@ -195,6 +211,7 @@ impl Crate {
             || known.contains(&last)
             || self.types.iter().any(|one| one.name == last);
         Native {
+            longest: None,
             is_written: false,
             takes_null: match is_option {
                 true => Some(true),

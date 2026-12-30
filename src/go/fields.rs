@@ -233,6 +233,7 @@ fn native(tag: &str, ty: &str, column: &Column) -> Native {
     };
     let is_filled = inner == "time.Time" || basic.is_some() && !inner.starts_with('[');
     Native {
+        longest: None,
         takes_null: match (inner.len() < ty.len(), is_filled) {
             (true, _) => Some(true),
             (_, true) if option(tag, "db").is_some() => Some(false),

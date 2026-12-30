@@ -190,6 +190,7 @@ impl Python {
             }
             _ => (field.module, None),
         };
+        let longest = ty.and_then(|ty| self.longest(module, ty));
         let (holds, basic) = match (ty, &said) {
             (Some(ty), _) => self.declared(field, (module, ty), said.as_ref(), types),
             (None, Some(said)) => self.annotated(field, said, types),
@@ -217,8 +218,26 @@ impl Python {
                 basic,
                 is_column: !field.call.is_some_and(|call| call.has_more),
                 is_written: false,
+                longest,
             },
         })
+    }
+
+    /// 20 in `String(20)`. `Text(500)` only helps MySQL to choose a type.
+    fn longest(&self, module: &Module, ty: &Expr) -> Option<usize> {
+        const TEXTS: &[&str] = &["string", "unicode", "varchar", "nvarchar", "char", "nchar"];
+        let (module, Expr::Call(call)) = self.follow(module, ty, 0) else {
+            return None;
+        };
+        if !TEXTS.contains(&&*call.last().to_lowercase()) || self.find(module, &call.name).is_some()
+        {
+            return None;
+        }
+        let length = call.placed().next().or_else(|| call.named("length"))?;
+        match self.follow(module, length, 0).1 {
+            Expr::Number(length) => usize::try_from(*length).ok(),
+            _ => None,
+        }
     }
 
     /// Whether the first argument of `Column` is its name, and not its type.

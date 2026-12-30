@@ -101,6 +101,7 @@ fn drizzle_native(file: File<'_>, table: Node<'_>, node: Node<'_>) -> Native {
         .iter()
         .any(|part| text.contains(part));
     Native {
+        longest: None,
         is_written: false,
         takes_null: is_known.then_some(!is_filled),
         basic,
