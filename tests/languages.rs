@@ -35,6 +35,54 @@ fn only_one_language_is_read_at_a_time() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The first schema is the one that Django makes, and the second one was changed by hand.
+#[test]
+fn models_of_django_have_the_columns_that_django_makes() -> anyhow::Result<()> {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/django");
+    let lint = |schema: &str, code: &[&str]| -> anyhow::Result<(String, String)> {
+        let output = Command::new(env!("CARGO_BIN_EXE_dbtype-lint"))
+            .current_dir(folder)
+            .args(["--verbose", "--maybe", "--sql", schema, "--python"])
+            .args(code)
+            .output()?;
+        let text = String::from_utf8(output.stdout)?;
+        let is_said = |line: &&str| {
+            let starts = [
+                "match",
+                "partly",
+                "differ",
+                "missing",
+                "not checked",
+                "maybe",
+            ];
+            starts.iter().any(|start| line.starts_with(start))
+        };
+        let lines: Vec<_> = text.lines().filter(is_said).collect();
+        Ok((lines.join("\n") + "\n", text))
+    };
+    let models = ["shop", "billing"];
+    let (lines, text) = lint("schema.sql", &models)?;
+    assert_eq!(lines, "\n", "{text}");
+    // The linter found the fields, also those of the abstract base.
+    for column in [
+        "store_order.note",
+        "billing_invoice.state",
+        "store_gift.text",
+    ] {
+        assert!(text.contains(&format!("unnamed: {column} ")), "{text}");
+    }
+    assert!(!text.contains("found no Python type"), "{text}");
+    for (name, code) in [
+        ("drift", &[&models[..], &["queries"]].concat()[..]),
+        ("cases", &["cases"]),
+    ] {
+        let (lines, text) = lint(&format!("{name}.sql"), code)?;
+        let expected = std::fs::read_to_string(format!("{folder}/{name}.txt"))?;
+        assert_eq!(lines, expected, "{text}");
+    }
+    Ok(())
+}
+
 /// Columns from mixins, from classes that share a table, and all ways to store an enum.
 #[test]
 fn columns_of_sqlalchemy_say_what_the_database_gets() -> anyhow::Result<()> {

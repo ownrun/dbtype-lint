@@ -25,6 +25,13 @@ impl Crate {
 
     /// The values of the type next to these in SQL. They show how the code writes an enum.
     pub fn values_beside(&self, ty: &RustType, sql: &Values) -> Result<Reading, Unreadable> {
+        if let Definition::Choices { all, more } = &ty.definition
+            && sql.kind() == all.kind()
+            && sql.beyond_missing(all).is_none()
+            && more.beyond_missing(sql).is_none()
+        {
+            return Ok(Reading::exact(sql.clone()));
+        }
         let Definition::Ways(ways) = &ty.definition else {
             return self.values(ty);
         };
@@ -45,7 +52,9 @@ impl Crate {
             Definition::Struct(item) => item,
             Definition::Given(reading) => return reading.clone(),
             Definition::Checked(field, rules) => return self.validated(ty, field, rules),
-            Definition::Constants(values) => return Ok(Reading::exact(values.clone())),
+            Definition::Constants(values) | Definition::Choices { all: values, .. } => {
+                return Ok(Reading::exact(values.clone()));
+            }
             Definition::Free(values) => {
                 return Ok(Reading {
                     values: values.clone(),

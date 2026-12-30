@@ -21,6 +21,12 @@ pub enum Definition {
     Given(Result<Reading, Unreadable>),
     /// The constants of a Go type. Code can make other values too.
     Constants(Values),
+    /// The `choices` of a Django field, and the same with values that code can store too: the
+    /// default, or an empty text. Django itself does not refuse any other.
+    Choices {
+        all: Values,
+        more: Values,
+    },
     /// A type without a rule, that holds all of these.
     Free(Values),
     /// The type of a Rust field, and what `#[validate(...)]` says about it.
@@ -87,6 +93,8 @@ pub struct RustType {
     pub(super) path: FilePath,
     /// Fields can hold it, but no SQL type of its name belongs to it.
     pub is_only_for_field: bool,
+    /// Django has one model for a table, so a second one is for another database.
+    pub is_alone: bool,
 }
 
 #[derive(Debug)]
@@ -182,6 +190,7 @@ impl RustType {
             place,
             definition,
             is_only_for_field: false,
+            is_alone: false,
         }
     }
 
@@ -208,7 +217,10 @@ impl RustType {
 
     /// Whether code can make other values than those that are known.
     pub const fn is_open(&self) -> bool {
-        matches!(self.definition, Definition::Constants(_))
+        matches!(
+            self.definition,
+            Definition::Constants(_) | Definition::Choices { .. }
+        )
     }
 
     /// The table that Diesel writes this struct to: `diesel(table_name = users)`.

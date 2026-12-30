@@ -197,9 +197,26 @@ pub fn read(path: &Path) -> std::io::Result<String> {
     decoded(path, std::fs::read(path)?).map_err(std::io::Error::other)
 }
 
+/// Some tools of Windows write UTF-16, with a mark at the start.
+fn wide(bytes: &[u8]) -> Option<String> {
+    let of = match bytes.get(..2)? {
+        [0xff, 0xfe] => u16::from_le_bytes,
+        [0xfe, 0xff] => u16::from_be_bytes,
+        _ => return None,
+    };
+    let (pairs, []) = bytes[2..].as_chunks::<2>() else {
+        return None;
+    };
+    let units: Vec<_> = pairs.iter().map(|pair| of(*pair)).collect();
+    String::from_utf16(&units).ok()
+}
+
 /// Python files say at their start if they are not in UTF-8. Of the others, only Latin-1 is known.
 pub fn decoded(path: &Path, bytes: Vec<u8>) -> Result<String, std::string::FromUtf8Error> {
     let is_python = path.extension().is_some_and(|ending| ending == "py");
+    if let Some(text) = wide(&bytes) {
+        return Ok(text);
+    }
     match String::from_utf8(bytes) {
         Err(err) if is_python => {
             let text = String::from_utf8_lossy(err.as_bytes());
@@ -277,6 +294,20 @@ mod tests {
             assert!(other.ends_with("KIND = '\u{fffd}'"), "{other}");
         }
         assert!(read("a.go", "").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn a_mark_at_the_start_says_utf_16() -> anyhow::Result<()> {
+        let sql = "SELECT 'é';";
+        let units = || [0xfeff].into_iter().chain(sql.encode_utf16());
+        let little: Vec<_> = units().flat_map(u16::to_le_bytes).collect();
+        let big: Vec<_> = units().flat_map(u16::to_be_bytes).collect();
+        for bytes in [&little, &big] {
+            assert_eq!(decoded(Path::new("a.sql"), bytes.clone())?, sql);
+        }
+        let cut = little[..little.len() - 1].to_vec();
+        assert!(decoded(Path::new("a.sql"), cut).is_err());
         Ok(())
     }
 }

@@ -234,6 +234,7 @@ impl Crate {
             definition,
             path: Arc::clone(path),
             is_only_for_field: false,
+            is_alone: false,
         });
     }
 

@@ -63,11 +63,19 @@ pub fn findings(schema: &Schema, source: &Crate) -> Vec<(String, Finding)> {
         if item.is_type || item.is_array || item.doubt.is_some() || is_shared(schema, name) {
             continue;
         }
-        for field in source.fields(table, column) {
-            let null = null(schema, source, (name, item), &field);
-            let kind = || size(schema, source.language, (name, item), &field);
-            found.extend(null.map(|one| (name.clone(), one)));
-            found.extend(kind().map(|one| (name.clone(), one)));
+        let fields = source.fields(table, column);
+        let nulls = fields
+            .iter()
+            .map(|field| null(schema, source, (name, item), field));
+        let sizes = fields
+            .iter()
+            .map(|field| size(schema, source.language, (name, item), field));
+        for all in [nulls.collect::<Vec<_>>(), sizes.collect()] {
+            // One of two models fits, and the other one can be for another database.
+            if source.has_rivals(table) && all.iter().any(Option::is_none) {
+                continue;
+            }
+            found.extend(all.into_iter().flatten().map(|one| (name.clone(), one)));
         }
     }
     found.extend(gone(schema, source));
@@ -221,6 +229,9 @@ pub fn lengths(schema: &Schema, source: &Crate) -> Vec<(String, Finding)> {
             continue;
         };
         if all.iter().any(Option::is_none) {
+            if source.has_rivals(table) {
+                continue;
+            }
             notes.push("several types could hold it, and they do not agree".to_owned());
         }
         if schema.tables.get(table) == Some(&false) {
@@ -294,7 +305,11 @@ pub fn gone(schema: &Schema, source: &Crate) -> Vec<(String, Finding)> {
         let tables: Vec<_> = schema
             .tables
             .iter()
-            .filter(|(name, _)| is_table(&table, name) && !source.is_beside(&table, name))
+            .filter(|(name, _)| {
+                is_table(&table, name)
+                    && !source.is_beside(&table, name)
+                    && source.is_exact(&table, name)
+            })
             .collect();
         let [(name, has_all)] = tables[..] else {
             continue;

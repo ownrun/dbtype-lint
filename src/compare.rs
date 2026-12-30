@@ -132,7 +132,10 @@ impl Pairs {
                     sql: name.to_owned(),
                     rust: ty.name.clone(),
                     unread: Unreadable {
-                        what: "code can make other values than the constants".to_owned(),
+                        what: match self.code {
+                            "Python" => "Django does not hold a field to its `choices`".to_owned(),
+                            _ => "code can make other values than the constants".to_owned(),
+                        },
                         place: ty.place.clone(),
                     },
                 });

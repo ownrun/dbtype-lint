@@ -252,7 +252,7 @@ fn in_text(
         };
         found.extend(gone(known, &scope, &text.sql, named, at));
         found.extend(dropped(known, &scope, at));
-        if !only_writes {
+        if !only_writes && !text.is_inner {
             let owner = unnamed_owner(known, &scope, at).map(|(name, mut one)| {
                 // Otherwise it can be a part of a larger query, which has the table.
                 if !text.is_run {
