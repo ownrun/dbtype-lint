@@ -5,12 +5,17 @@ use std::path::{Component, Path};
 
 use crate::python::Python;
 use crate::python::tree::{Class, Expr, Import, Item, Top};
+use crate::report::Place;
 
 #[derive(Debug)]
 pub(super) struct Module {
     /// `app/models/__init__.py` is `app`, `models`.
-    parts: Vec<String>,
+    pub(super) parts: Vec<String>,
     is_package: bool,
+    /// A class without anything, for the code outside of all classes.
+    pub(super) top: Class,
+    /// Classes with another meaning in the same file, such as in `except ImportError`.
+    pub(super) unsure: BTreeSet<String>,
     pub(super) items: BTreeMap<String, Item>,
     imports: BTreeMap<String, Import>,
     stars: Vec<Import>,
@@ -36,7 +41,7 @@ pub(super) struct Owner<'a> {
 const MOST: u8 = 30;
 
 impl Module {
-    pub(super) fn new(path: &Path, top: Top, maps: usize) -> Self {
+    pub(super) fn new(path: &Path, top: Top, maps: usize, start: Place) -> Self {
         let parts = path.iter().map(Path::new);
         let parts = parts.filter(|part| {
             let mut inner = part.components();
@@ -53,9 +58,18 @@ impl Module {
         }
         // With one value in `if` and another in `else`, nobody knows which one counts.
         let mut seen: BTreeSet<_> = top.imports.iter().map(|(name, _)| name.clone()).collect();
-        let mut items = BTreeMap::new();
+        let (mut items, mut unsure) = (BTreeMap::new(), BTreeSet::new());
         for (name, mut item) in top.items {
             let is_again = !seen.insert(name.clone());
+            if is_again && matches!(item, Item::Class(_)) {
+                unsure.insert(name.clone());
+            }
+            if let Item::Value(value, _) = &mut item
+                && value.is_plain()
+                && top.changed.contains(&name)
+            {
+                *value = Expr::Other;
+            }
             if let Item::Value(value @ (Expr::Text(_) | Expr::Number(_) | Expr::List(_)), _) =
                 &mut item
                 && is_again
@@ -67,6 +81,8 @@ impl Module {
         Self {
             parts,
             is_package,
+            top: Class::new(String::new(), start),
+            unsure,
             items,
             imports: top.imports.into_iter().collect(),
             stars: top.stars,
@@ -79,6 +95,19 @@ impl Module {
     /// The name that an import ends with.
     pub(super) fn last(&self) -> Option<&str> {
         self.parts.last().map(String::as_str)
+    }
+
+    /// The folder that the file is in.
+    pub(super) fn folder(&self) -> &[String] {
+        match self.parts.split_last() {
+            Some((_, folder)) if !self.is_package => folder,
+            _ => &self.parts,
+        }
+    }
+
+    /// Whether this is the file `apps.py`, and not a folder of that name.
+    pub(super) fn is_apps(&self) -> bool {
+        !self.is_package && self.last() == Some("apps")
     }
 }
 

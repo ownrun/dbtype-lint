@@ -43,6 +43,40 @@ pub(super) struct Call {
     pub(super) place: Place,
 }
 
+impl Class {
+    pub(super) const fn new(name: String, place: Place) -> Self {
+        Self {
+            name,
+            place,
+            bases: Vec::new(),
+            attributes: Vec::new(),
+            methods: BTreeSet::new(),
+            changed: BTreeSet::new(),
+            has_more: false,
+        }
+    }
+
+    /// Whether it has something of this name itself.
+    pub(super) fn has(&self, name: &str) -> bool {
+        self.methods.contains(name) || self.attributes.iter().any(|one| one.name == name)
+    }
+}
+
+impl Expr {
+    /// Whether it says all values by itself. A call can do anything.
+    pub(super) const fn is_plain(&self) -> bool {
+        matches!(
+            self,
+            Self::Text(_)
+                | Self::Number(_)
+                | Self::Name(_)
+                | Self::List(_)
+                | Self::Map(_)
+                | Self::Each(..)
+        )
+    }
+}
+
 impl Call {
     pub(super) fn last(&self) -> &str {
         self.name.last().map_or("", String::as_str)
@@ -79,6 +113,8 @@ pub(super) struct Class {
     pub(super) bases: Vec<Expr>,
     pub(super) attributes: Vec<Attribute>,
     pub(super) methods: BTreeSet<String>,
+    /// Names that code such as `if` sets, changes or removes.
+    pub(super) changed: BTreeSet<String>,
     /// It has code such as `if`, which can add other attributes.
     pub(super) has_more: bool,
 }
@@ -107,6 +143,8 @@ pub(super) struct Top {
     pub(super) imports: Vec<(String, Import)>,
     /// `from .models import *`
     pub(super) stars: Vec<Import>,
+    /// Names that other code than an assignment sets or changes.
+    pub(super) changed: BTreeSet<String>,
 }
 
 fn path_of(text: &str) -> Option<Vec<String>> {
@@ -166,6 +204,7 @@ impl Top {
             "typing",
             "typing_extensions",
             "sqlalchemy",
+            "django",
         ];
         let is_own = |name: &str| self.items.iter().any(|(own, _)| own == name);
         let imports = self.imports.iter().filter(|(own, import)| {
@@ -260,7 +299,8 @@ pub(super) fn expr(file: File<'_>, node: Node<'_>) -> Expr {
         "false" => Expr::Flag(false),
         "none" => Expr::None,
         "identifier" | "attribute" => path(node).map_or(Expr::Other, Expr::Name),
-        "list" | "tuple" | "set" => Expr::List(all(node)),
+        // `NEW = "new", "New"` has no brackets.
+        "list" | "tuple" | "set" | "expression_list" => Expr::List(all(node)),
         "dictionary" => {
             let all = children(node).into_iter();
             let all = all.map(|one| {
@@ -441,11 +481,13 @@ pub(super) fn top(file: File<'_>, node: Node<'_>, found: &mut Top) {
                 }
             }
             "expression_statement" => {
-                if let Some(attribute) = attribute(file, one)
-                    && let Some(value) = attribute.value
-                {
-                    let value = Item::Value(value, attribute.place);
-                    found.items.push((attribute.name, value));
+                match attribute(file, one) {
+                    Some(attribute) => found.items.extend(
+                        attribute
+                            .value
+                            .map(|value| (attribute.name, Item::Value(value, attribute.place))),
+                    ),
+                    None => changes(file, one, &mut found.changed),
                 }
                 // `NAMES += ["new"]`
                 if let Some(change) = children(one).first()
@@ -458,7 +500,7 @@ pub(super) fn top(file: File<'_>, node: Node<'_>, found: &mut Top) {
             }
             "if_statement" | "try_statement" | "else_clause" | "elif_clause" | "except_clause"
             | "finally_clause" | "with_statement" | "block" => top(file, one, found),
-            _ => {}
+            _ => changes(file, one, &mut found.changed),
         }
     }
 }
@@ -564,6 +606,67 @@ fn declared(file: File<'_>, node: Node<'_>) -> Option<Attribute> {
     })
 }
 
+/// The names that a target of an assignment is about: `LABELS[NEW]` changes `LABELS`, and not `NEW`.
+fn targets(file: File<'_>, node: Node<'_>, found: &mut BTreeSet<String>) {
+    let inner = match node.kind() {
+        "identifier" => {
+            found.insert(file.text(node).to_owned());
+            return;
+        }
+        "subscript" => "value",
+        "attribute" => "object",
+        "call" => "function",
+        "pattern_list" | "tuple_pattern" | "list_pattern" | "expression_list" | "tuple"
+        | "list" => {
+            return children(node)
+                .into_iter()
+                .for_each(|one| targets(file, one, found));
+        }
+        _ => return,
+    };
+    if let Some(inner) = node.child_by_field_name(inner) {
+        targets(file, inner, found);
+    }
+}
+
+/// The names that code sets, removes or adds something to, such as `STATES.append("new")`.
+fn changes(file: File<'_>, node: Node<'_>, found: &mut BTreeSet<String>) {
+    const METHODS: &[&str] = &[
+        "append",
+        "clear",
+        "extend",
+        "insert",
+        "pop",
+        "remove",
+        "setdefault",
+        "update",
+    ];
+    match node.kind() {
+        "function_definition" | "class_definition" | "lambda" => return,
+        "assignment" | "augmented_assignment" | "for_statement" => {
+            if let Some(left) = node.child_by_field_name("left") {
+                targets(file, left, found);
+            }
+        }
+        "delete_statement" => children(node)
+            .into_iter()
+            .for_each(|one| targets(file, one, found)),
+        "call" => {
+            if let Some(function) = node.child_by_field_name("function")
+                && let Some(method) = function.child_by_field_name("attribute")
+                && let Some(object) = function.child_by_field_name("object")
+                && METHODS.contains(&file.text(method))
+            {
+                targets(file, object, found);
+            }
+        }
+        _ => {}
+    }
+    children(node)
+        .into_iter()
+        .for_each(|one| changes(file, one, found));
+}
+
 fn classes(file: File<'_>, node: Node<'_>, outer: Option<&str>, found: &mut Top) {
     let (Some(name), Some(body)) = (
         node.child_by_field_name("name"),
@@ -572,14 +675,18 @@ fn classes(file: File<'_>, node: Node<'_>, outer: Option<&str>, found: &mut Top)
         return;
     };
     let own = file.text(name);
-    let mut class = Class {
-        name: outer.map_or_else(|| own.to_owned(), |outer| format!("{outer}.{own}")),
-        place: file.place(name),
-        bases: Vec::new(),
-        attributes: Vec::new(),
-        methods: BTreeSet::new(),
-        has_more: false,
-    };
+    let full = outer.map_or_else(|| own.to_owned(), |outer| format!("{outer}.{own}"));
+    let mut class = Class::new(full, file.place(name));
+    for one in children(body) {
+        let is_read = match one.kind() {
+            "class_definition" | "function_definition" | "decorated_definition" => true,
+            "expression_statement" => attribute(file, one).is_some(),
+            _ => false,
+        };
+        if !is_read {
+            changes(file, one, &mut class.changed);
+        }
+    }
     let bases = node.child_by_field_name("superclasses");
     let bases = bases.map(children).unwrap_or_default().into_iter();
     let bases = bases.filter(|one| one.kind() != "keyword_argument");
@@ -624,6 +731,12 @@ fn classes(file: File<'_>, node: Node<'_>, outer: Option<&str>, found: &mut Top)
             "expression_statement" => match attribute(file, one) {
                 Some(mut attribute) => {
                     attribute.ty.iter_mut().for_each(|ty| rename(ty, &names));
+                    if class.changed.contains(&attribute.name)
+                        && let Some(value) = &mut attribute.value
+                        && value.is_plain()
+                    {
+                        *value = Expr::Other;
+                    }
                     match &mut attribute.value {
                         // It can be the second name of a member.
                         None | Some(Expr::Name(_)) => {}
@@ -634,6 +747,8 @@ fn classes(file: File<'_>, node: Node<'_>, outer: Option<&str>, found: &mut Top)
                                 Expr::Text(_) | Expr::Number(_) | Expr::List(_) | Expr::Of(..)
                             ) {
                                 names.insert(attribute.name.clone(), value.clone());
+                            } else if let Some(old) = names.get_mut(&attribute.name) {
+                                *old = Expr::Other;
                             }
                         }
                     }

@@ -1,0 +1,11 @@
+match: sales_lead.level and Leveled.Level by value
+match: sales_lead.state and SaleState by value
+match: sales_order.both and Order.both
+match: sales_order.kind and Order.kind
+match: sales_order.number and Order.number
+match: sales_order.usual and Order.usual
+match: sales_sale.listed and Sale.listed
+partly: sales_order.above accepts all that Order.above accepts, maybe more: Django does not hold a field to its `choices` (cases/orders/models.py:86)
+differ: the table sales_sale has no column for Sale.gone
+not checked: cannot compare sales_order.changed: the type of its field is unclear
+maybe: labels_label.text holds 20 characters, and Label.text allows 30

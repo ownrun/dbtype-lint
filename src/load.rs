@@ -141,6 +141,7 @@ pub(super) fn read(
     }
     let mut source = read_code(language, &all);
     source.tables = rust::Tables::new(&schema.tables, schema.items.keys());
+    source.forget_rivals(&schema);
     Ok(order::Version {
         source,
         schema,

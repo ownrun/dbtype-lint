@@ -1,0 +1,14 @@
+match: billing_invoice.size and Invoice.size
+match: store_order.color and Order.color
+match: store_order.state and State by value
+differ: billing_invoice.state and State by value accept different values
+differ: store_order.kind and Order.kind accept different values
+differ: store_order.level and Level by value accept different values
+differ: store_customer.code and Customer.code hold other kinds of values
+differ: store_order.owner_id can be NULL, and Order.owner cannot
+differ: the table store_order has no column for Order.is_open
+differ: the table archive.shorts has no column for Short.id
+differ: this SQL names `store_order.id`, but reads nothing called store_order
+maybe: store_order.email holds 100 characters, and Order.email allows 254
+maybe: store_order.note holds 5 characters, and Order.note allows 10
+maybe: store_order.size holds 4 characters, and Order.size allows 5

@@ -226,8 +226,8 @@ A Rust check with `len()` counts bytes, and SQL counts characters. For ASCII tex
 so a column is compared for those, and the finding says so.
 
 A length such as `varchar(20)` alone, without a `CHECK`, only counts if the code allows longer texts:
-`users.code holds 20 characters, and User.code allows 30`. That can be a rule in the code, or `String(30)` of
-SQLAlchemy. The database refuses those texts, or cuts them.
+`users.code holds 20 characters, and User.code allows 30`. That can be a rule in the code, `String(30)` of
+SQLAlchemy, or `max_length=30` of Django. The database refuses those texts, or cuts them.
 This is always a `maybe`, which `--maybe` prints, since other code can change the text on its way to the column:
 a converter, a hook, a trigger, or the hash of a password. The finding also says what else is not clear, such as
 a check that the linter cannot read. The file for `--known` does not hide it, but the rule `text-length`
@@ -241,7 +241,7 @@ These checks need no rule in the database and no type with a name. They are abou
 | --- | --- | --- |
 | `users.note can be NULL, and User.note cannot` | `note text` and `pub note: String` | |
 | `orders.amount holds numbers that do not fit into Order.amount` | `bigint` and `i32` | |
-| `orders.code holds 20 characters, and Order.code allows 30` | `varchar(20)` and `@Size(max = 30)` or `String(30)`, or an enum with a longer value | `text-length` |
+| `orders.code holds 20 characters, and Order.code allows 30` | `varchar(20)` and `@Size(max = 30)`, `String(30)` or `max_length=30`, or an enum with a longer value | `text-length` |
 | `orders.size and Order.size hold other kinds of values` | `bigint` and `String` | |
 | `the table orders has no column for Order.gone` | a migration dropped or renamed the column | |
 | ``orders.status can never hold `cancelled` `` | `WHERE status = 'cancelled'` in a query, but the rule has `canceled` | `impossible-value` |
@@ -260,12 +260,12 @@ These checks need no rule in the database and no type with a name. They are abou
 - **NULL** is only checked where reading it fails or breaks the type: structs with `FromRow`, `Queryable`
   or `DeriveEntityModel`, Go fields with a `db` tag, TypeScript types, and
   primitive fields of JPA entities, such as `int` in Java and `Int` in Kotlin, and columns of
-  SQLAlchemy with `nullable=False` or a type such as `Mapped[str]`. A column with a default does
-  not count, and neither does one that the code reads with `COALESCE` or `IFNULL`, or that the database
+  SQLAlchemy with `nullable=False` or a type such as `Mapped[str]`, and fields of Django without `null=True`.
+  A column with a default does not count, and neither does one that the code reads with `COALESCE` or `IFNULL`, or that the database
   computes.
 - **A missing column** is only reported if the code names the table, as Diesel, SeaORM, GORM, Bun, Drizzle,
-  Prisma, TypeORM, JPA, Exposed and SQLAlchemy do, and if every migration of the table could be followed. With GORM, Bun
-  and TypeORM, fields of embedded structs and base classes count too.
+  Prisma, TypeORM, JPA, Exposed, SQLAlchemy and Django do, and if every migration of the table could be followed.
+  With GORM, Bun and TypeORM, fields of embedded structs and base classes count too.
 - **Values in SQL** are looked for in the texts of the code, in partial indexes, and in rules over several
   columns. `"SELECT id " + "FROM orders"` is read as one text, and `?`, `{}`, `%s` and `${id}` as a value
   where nothing else can stand, as in `WHERE id = ${id}`. A query with other parts, such as `FROM ${table}`,
@@ -450,6 +450,15 @@ Both are read with `--java` and with `--kotlin`. The option only decides the nam
 - **SQLAlchemy:** the fields of a class with `__tablename__`, by `Mapped[...]`, `mapped_column` or `Column`, and
   `Table("orders", metadata, ...)`. Columns of mixins and of bases with `__abstract__` count too. A class without a
   `__tablename__` of its own adds its columns to the table of its base. `db.Model` of Flask-SQLAlchemy works too.
+- **Django:** the fields of a model, also those of its abstract bases.
+  - The table is the `db_table`, or the label of the app and the name of the class: `shop_order`. The label is in the
+    `AppConfig` of the app, or it is the name of the folder with `models.py`.
+  - The values are those of `choices`, such as `State.choices` or `[("new", "New")]`. Django has no rule for them in
+    the database, so they only count if you wrote a `CHECK` or an enum. With `blank=True`, the empty text is one of
+    them. The `choices` of a `PositiveIntegerField` do not count.
+  - A field class of your own says too little, so only its `null=` counts.
+  - If two models have the same table, they are for two databases. If only one has the columns of the table, the
+    other one is not compared.
 - **Names or values:** for `Enum(Status)` and `Mapped[Status]`, SQLAlchemy stores the *names*, such as `NEW`, and not
   the values, such as `new`, unless `values_callable` says so. The messages say `Status by name` or
   `Status by value`. If a type of your own or a `type_annotation_map` writes the enum, the linter takes the way that
@@ -458,9 +467,10 @@ Both are read with `--java` and with `--kotlin`. The option only decides the nam
   compared with `public.users`.
 - **SQL in code:** also `text("...")`, `%s`, `%(id)s` and `:id`. SQL with the placeholders of
   another database is skipped, such as `?` for PostgreSQL and `%s` for SQLite.
-- **Lengths:** `String(30)` for a `varchar(20)` is a [`maybe`](#lengths). `Text(500)` says nothing.
-- **Not read:** Alembic and Django migrations. Give the linter the output of `pg_dump --schema-only`. Also not read are
-  the models of Django and SQLModel, and the checks of Pydantic.
+- **Lengths:** `String(30)` or `CharField(max_length=30)` for a `varchar(20)` is a [`maybe`](#lengths). `Text(500)`
+  says nothing.
+- **Not read:** Alembic and Django migrations. Give the linter the output of `pg_dump --schema-only`, or the files of
+  `manage.py sqlmigrate`. Also not read are SQLModel, the checks of Pydantic, and the queries of the Django ORM.
 
 `len(s)` in Go counts bytes, and lengths in TypeScript, Java and Kotlin count an emoji twice. SQL counts
 characters. Such a check is `partly` read, unless the texts can only be ASCII.

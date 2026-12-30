@@ -106,7 +106,7 @@ Fleet is only sent and never stored, and Formbricks lets nobody choose `members`
 | [mattermost](https://github.com/mattermost/mattermost), team chat | Go | PostgreSQL | 2 | 3 | 3 values |
 | [docs.rs](https://github.com/rust-lang/docs.rs), documentation of Rust packages | Rust | PostgreSQL | 2 | 0 |  |
 | [river](https://github.com/riverqueue/river), a job queue | Go | PostgreSQL | 2 | 0 |  |
-| [procrastinate](https://github.com/procrastinate-org/procrastinate), a task queue | Python | PostgreSQL | 2 | 0 |  |
+| [procrastinate](https://github.com/procrastinate-org/procrastinate), a task queue | Python | PostgreSQL | 2 | 1 | 1 NULL |
 | [listenbrainz](https://github.com/metabrainz/listenbrainz-server), a history of music | Python | PostgreSQL | 1 | 3 | 2 values, 1 NULL |
 | [supabase-auth](https://github.com/supabase/auth), the login server of Supabase | Go | PostgreSQL | 1 | 29 | 28 NULL, 1 size of a number |
 | [kaka-api](https://github.com/navikt/kaka-api), quality reviews | Kotlin | PostgreSQL | 0 | 66 | 66 NULL |
@@ -121,6 +121,7 @@ Fleet is only sent and never stored, and Formbricks lets nobody choose `members`
 | [boundary](https://github.com/hashicorp/boundary), access to servers | Go | PostgreSQL | 0 | 5 | 5 size of a number |
 | [nexent](https://github.com/ModelEngine-Group/nexent), agents | Python | PostgreSQL | 0 | 4 | 4 NULL |
 | [brn](https://github.com/Brain-up/brn), hearing exercises | Kotlin | PostgreSQL | 0 | 2 | 2 NULL |
+| [nl-kat](https://github.com/SSC-ICT-Innovatie/nl-kat-coordination), security checks | Python | PostgreSQL | 0 | 3 | 2 missing columns, 1 NULL. The SQL files are older than the models |
 | [karakeep](https://github.com/karakeep-app/karakeep), bookmarks | TypeScript | SQLite | 0 | 1 | 1 NULL |
 | [openremote](https://github.com/openremote/core), an IoT platform | Java | PostgreSQL | 0 | 1 | 1 size of a number |
 
@@ -129,6 +130,7 @@ reports no difference: [atuin](https://github.com/atuinsh/atuin), [cap](https://
 [codex](https://github.com/openai/codex), [conductor](https://github.com/conductor-oss/conductor),
 [crates.io](https://github.com/rust-lang/crates.io), [gravitino](https://github.com/apache/gravitino),
 [homarr](https://github.com/homarr-labs/homarr), [komga](https://github.com/gotson/komga),
+[libretime](https://github.com/libretime/libretime) (only a `maybe` about a length),
 [listmonk](https://github.com/knadh/listmonk), [openfga](https://github.com/openfga/openfga),
 [openstatus](https://github.com/openstatusHQ/openstatus), [pocket-id](https://github.com/pocket-id/pocket-id),
 [polaris](https://github.com/apache/polaris), [screenpipe](https://github.com/screenpipe/screenpipe),

@@ -17,6 +17,8 @@ pub(super) struct Kind {
     pub(super) is_text: bool,
     /// `auto()` makes the name in small letters.
     is_lower: bool,
+    /// `TextChoices` of Django, whose members can have a label: `NEW = "new", "New"`.
+    pub(super) is_labeled: bool,
     /// Its own code decides the values.
     is_changed: bool,
 }
@@ -62,6 +64,7 @@ impl Python {
             kind.is_text |= own.is_text;
             kind.is_lower |= own.is_lower;
             kind.is_changed |= own.is_changed;
+            kind.is_labeled |= own.is_labeled;
         }
         for base in &owner.class.bases {
             let Expr::Name(name) = base else {
@@ -81,6 +84,15 @@ impl Python {
                         is_lower,
                         ..kind
                     }
+                }
+                Some("TextChoices" | "IntegerChoices") if name[0] == "django" => {
+                    kind.is_enum = true;
+                    kind.is_labeled = true;
+                    kind.is_text |= name.last().is_some_and(|last| last == "TextChoices");
+                }
+                Some("Choices") if name[0] == "django" => {
+                    kind.is_enum = true;
+                    kind.is_labeled = true;
                 }
                 Some("str") => kind.is_text = true,
                 _ => {}
@@ -105,12 +117,21 @@ impl Python {
                 continue;
             }
             let value = match self.follow(owner.module, value, 0).1 {
+                Expr::List(all) if kind.is_labeled && all.len() == 2 => {
+                    self.follow(owner.module, &all[0], 0).1
+                }
+                value => value,
+            };
+            let value = match value {
                 // A function is no member.
                 Expr::Lambda(_) => continue,
                 Expr::Text(text) => Some(Literal::Text(text.clone())),
                 Expr::Number(number) => Some(Literal::Number(*number)),
                 Expr::Call(call) if call.last() == "auto" && kind.is_lower => {
                     Some(Literal::Text(one.name.to_lowercase()))
+                }
+                Expr::Call(call) if call.last() == "auto" && kind.is_labeled && kind.is_text => {
+                    Some(Literal::Text(one.name.clone()))
                 }
                 _ => None,
             };
@@ -150,7 +171,14 @@ impl Python {
         let of = |all: &BTreeSet<Literal>| values_of(all);
         let names = of(&members.names).map(|all| new(by_name(&class.name), exact(all)));
         let values = members.values.as_ref().and_then(of);
-        let values = values.map(|all| new(by_value(&class.name), exact(all)));
+        let values = values.map(|all| {
+            let more = all.clone();
+            let definition = match kind.is_labeled {
+                true => Definition::Choices { all, more },
+                false => exact(all),
+            };
+            new(by_value(&class.name), definition)
+        });
         // Both are the same in `NEW = "NEW"`.
         let ways: BTreeSet<_> = members.values.into_iter().chain([members.names]).collect();
         let ways = || Definition::Ways(ways.iter().filter_map(of).collect());

@@ -33,6 +33,8 @@ pub(super) struct Text {
     pub(super) is_part: bool,
     /// The code gives it to `query(...)` or the like as it is.
     pub(super) is_run: bool,
+    /// Django puts it into a query, whose tables it can name: `RawSQL("...")`, `extra(select=...)`.
+    pub(super) is_inner: bool,
 }
 
 impl Text {
@@ -167,6 +169,7 @@ fn rust_texts(tokens: TokenStream, path: &Arc<Path>, is_run: bool, found: &mut V
                         width: 1,
                     };
                     found.push(Text {
+                        is_inner: false,
                         sql: text.value(),
                         pieces: vec![Piece {
                             at: Location::new(1, 1),
@@ -426,7 +429,23 @@ fn tree_texts(file: File<'_>, node: Node<'_>, found: &mut Vec<Text>) {
                 pieces,
                 is_run: is_sql && is_run(file, node),
                 is_part: is_part(node),
+                is_inner: is_sql && is_python(file) && is_inner(file, node),
             }
         }));
     }
+}
+
+fn is_inner(file: File<'_>, node: Node<'_>) -> bool {
+    let mut above = node.parent();
+    while let Some(one) = above.filter(|one| !one.kind().ends_with("_statement")) {
+        let name = one
+            .child_by_field_name("function")
+            .filter(|_| one.kind() == "call");
+        let name = name.map(|name| file.text(name).rsplit('.').next().unwrap_or_default());
+        if name.is_some_and(|name| ["RawSQL", "extra"].contains(&name.trim())) {
+            return true;
+        }
+        above = one.parent();
+    }
+    false
 }

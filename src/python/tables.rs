@@ -65,7 +65,12 @@ fn is_column(attribute: &Attribute) -> bool {
     }
 }
 
-fn row(name: &str, place: Place, table: Option<String>, columns: Vec<Column>) -> RustType {
+pub(super) fn row(
+    name: &str,
+    place: Place,
+    table: Option<String>,
+    columns: Vec<Column>,
+) -> RustType {
     // The columns are complete, also with those of base classes.
     let (embeds, covers) = (Vec::new(), Vec::new());
     let definition = Definition::Row {

@@ -10,7 +10,7 @@ use crate::python::enums::{by_any, by_name, by_value, exact, is_literal};
 use crate::python::modules::{Found, Module, Owner};
 use crate::python::tree::{Call, Expr, Item};
 use crate::report::Place;
-use crate::rust::Definition::ByHand;
+use crate::rust::Definition::{self, ByHand};
 use crate::rust::{Column, Holds, RustType};
 use crate::stored::{Basic, Native};
 use crate::values::amount::Amounts;
@@ -33,12 +33,32 @@ pub(super) struct Types {
 
 impl Types {
     /// `Enum("a", "b")` or a `Literal` in a field. No SQL type has its name.
-    fn declare_field(&mut self, field: &Field<'_>, all: &BTreeSet<Literal>) -> Holds {
+    pub(super) fn declare_field(&mut self, field: &Field<'_>, all: &BTreeSet<Literal>) -> Holds {
         let count = self.all.len();
         let holds = self.declare(&field.label, &field.place, all);
         self.all[count..]
             .iter_mut()
             .for_each(|ty| ty.is_only_for_field = true);
+        holds
+    }
+
+    /// The `choices` of a Django field. `more` are values that it can store too.
+    pub(super) fn declare_choices(
+        &mut self,
+        field: &Field<'_>,
+        all: &BTreeSet<Literal>,
+        more: &BTreeSet<Literal>,
+    ) -> Holds {
+        let count = self.all.len();
+        let holds = self.declare_field(field, all);
+        let both: BTreeSet<_> = all.union(more).cloned().collect();
+        if let (Some(ty), Some(all), Some(more)) =
+            (self.all.get_mut(count), values_of(all), values_of(&both))
+        {
+            let definition = Definition::Choices { all, more };
+            *ty = RustType::new(ty.name.clone(), ty.place.clone(), definition);
+            ty.is_only_for_field = true;
+        }
         holds
     }
 
@@ -61,7 +81,7 @@ impl Types {
     }
 }
 
-fn named(name: String, path: &std::path::Path) -> Holds {
+pub(super) fn named(name: String, path: &std::path::Path) -> Holds {
     Holds::Named {
         name,
         package: Some(path.to_string_lossy().into_owned()),
@@ -95,13 +115,13 @@ pub(super) struct Said<'a> {
 
 type Stored = (Holds, Option<Basic>);
 
-fn basic(values: Values) -> Stored {
+pub(super) fn basic(values: Values) -> Stored {
     let basic = Basic::of(&values);
     (Holds::Basic(values), Some(basic))
 }
 
 /// Python has no largest number, and no column holds one of more than 64 bits.
-fn whole() -> Stored {
+pub(super) fn whole() -> Stored {
     basic(Values::Number(Amounts::new([(
         i64::MIN.into(),
         u64::MAX.into(),

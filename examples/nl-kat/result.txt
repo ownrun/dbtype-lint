@@ -1,0 +1,6 @@
+left out: a change of crisis_room_dashboarddata that cannot be followed: no earlier migration creates the rule crisis_room_dashboarddat_dashboard_id_findings_da_253a8abf_uniq (code/rocky/export_migrations/0073.crisis_room.0001_initial.sql:55)
+left out: a change of crisis_room_dashboarddata that cannot be followed: no earlier migration creates the rule crisis_room_dashboarddata_dashboard_id_position_79fd8cba_uniq (code/rocky/export_migrations/0073.crisis_room.0001_initial.sql:57)
+differ: tools_organizationmember.organization_id can be NULL, and OrganizationMember.organization cannot
+differ: the table account_katuser has no column for KATUser.clearance_level
+differ: the table tools_organizationmember has no column for OrganizationMember.blocked
+0 match, 0 partly, 3 differ, 0 missing, 50 unnamed, 0 not checked, 2 left out

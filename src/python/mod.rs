@@ -1,6 +1,7 @@
-//! Read Python: enums, `Literal` types, and the tables of SQLAlchemy.
+//! Read Python: enums, `Literal` types, and the tables of SQLAlchemy and Django.
 
 mod columns;
+mod django;
 mod enums;
 mod modules;
 mod tables;
@@ -44,7 +45,12 @@ impl Python {
         let broken = broken.filter(|one| one.is_error());
         self.findings
             .extend(broken.map(|one| file.unread(one, Language::Python)));
-        let module = Module::new(path, found, text.matches("type_annotation_map").count());
+        let module = Module::new(
+            path,
+            found,
+            text.matches("type_annotation_map").count(),
+            file.place(root),
+        );
         let at = self.modules.len();
         if let Some(last) = module.last() {
             self.ends.entry(last.to_owned()).or_default().push(at);
@@ -70,7 +76,10 @@ impl Python {
                         let kind = self.kind(owner, 0);
                         match kind.is_enum {
                             true => found.extend(self.enum_types(owner, kind)),
-                            false => rows.extend(self.model(owner, &mut types)),
+                            false => {
+                                let row = self.model(owner, &mut types);
+                                rows.extend(row.or_else(|| self.django_model(owner, &mut types)));
+                            }
                         }
                     }
                     Item::Value(Expr::Of(of, all), place) if is_literal(of) => {

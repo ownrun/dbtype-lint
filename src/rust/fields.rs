@@ -15,6 +15,7 @@ use super::source::Crate;
 use super::syntax::{flat, place, without_option};
 use crate::code::Language;
 use crate::plain;
+use crate::sql::Schema;
 use crate::stored::{Basic, Native};
 use crate::typescript::prisma::{PRISMA, is_prisma};
 
@@ -115,7 +116,10 @@ impl Crate {
                 let all = self.types.iter().enumerate();
                 let own = all.filter(|(_, ty)| {
                     let named = || ty.named_table();
-                    ty.is_row_of(table) && !named().is_some_and(|own| self.is_beside(&own, table))
+                    ty.is_row_of(table)
+                        && !named().is_some_and(|own| {
+                            self.is_beside(&own, table) || !self.is_exact(&own, table)
+                        })
                 });
                 own.map(|(at, _)| at).collect()
             })
@@ -134,6 +138,50 @@ impl Crate {
         !sql.contains('.')
             && !is_main(own)
             && others.any(|other| is_main(&other) && plain(&other) == plain(sql))
+    }
+
+    /// Whether several models of Django have this table.
+    pub fn has_rivals(&self, table: &str) -> bool {
+        self.rows_of(table)
+            .filter(|ty| ty.is_alone)
+            .nth(1)
+            .is_some()
+    }
+
+    /// Two models of Django have one table only if they are for two databases. Forget those that do
+    /// not fit, if another one does. One with fewer columns says nothing: it can be for reading.
+    pub fn forget_rivals(&mut self, schema: &Schema) {
+        let mut wrong = BTreeSet::new();
+        for table in schema.tables.keys().filter(|table| self.has_rivals(table)) {
+            let of = |ty: &RustType| -> BTreeSet<String> {
+                let fields = ty.row_columns("").into_iter();
+                fields.map(|field| field.column.to_lowercase()).collect()
+            };
+            let rows = self.rows_of(table).filter(|ty| ty.is_alone);
+            let rows: Vec<_> = rows.map(|ty| (ty.place.clone(), of(ty))).collect();
+            let fits = |all: &BTreeSet<String>| {
+                all.iter()
+                    .all(|column| schema.items.contains_key(&format!("{table}.{column}")))
+            };
+            let (good, bad): (Vec<_>, Vec<_>) = rows.into_iter().partition(|(_, all)| fits(all));
+            // Django adds `id` by itself, so it is no sign of another table.
+            let has_other = |good: &BTreeSet<String>, all: &BTreeSet<String>| {
+                good.difference(all).any(|column| column != "id")
+            };
+            let bad = bad
+                .into_iter()
+                .filter(|(_, all)| good.iter().any(|(_, good)| has_other(good, all)));
+            wrong.extend(bad.map(|(place, _)| place));
+        }
+        self.types
+            .retain(|ty| !ty.is_alone || !wrong.contains(&ty.place));
+        self.rows.borrow_mut().clear();
+    }
+
+    /// Python code has the exact name of a table, so `userdata` is not `user_data`.
+    pub fn is_exact(&self, own: &str, sql: &str) -> bool {
+        let last = |name: &str| name.rsplit('.').next().map(str::to_lowercase);
+        self.language != Language::Python || last(own) == last(sql)
     }
 
     /// The fields that hold a column of a table. If Diesel names the table of some, only those.
