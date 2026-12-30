@@ -1,12 +1,14 @@
 # Why dbtype-lint
 
-The same list is often written twice: as an enum in Rust, and as a `CHECK` in the database. If you
+The same list is often written twice: as an enum in the code, and as a `CHECK` in the database. If you
 add a value to one and forget the other, the code still compiles. It fails when the server stores
 that value.
 
 For example, someone adds `Deleted` to the enum, but not to the table:
 
 ```rust
+#[derive(sqlx::Type)]
+#[sqlx(rename_all = "lowercase")]
 pub enum Status {
     Active,
     Banned,
@@ -30,7 +32,7 @@ sequenceDiagram
     Database--xRust: CHECK constraint failed
 ```
 
-dbtype-lint reads the SQL and the Rust code, and finds it before a user does:
+dbtype-lint reads the SQL and the Rust code, and finds it before a user does. In short:
 
 ```
 differ: users.status and Status accept different values
@@ -38,25 +40,16 @@ differ: users.status and Status accept different values
   = example: only Rust accepts "deleted"
 ```
 
-To try it, run [this example](../examples/demo-columns).
+To try it, run [this example](../examples/demo-columns). To use it in your project, go to [Start](../README.md#start).
 
-## Use it
+## When it helps
 
-[Get the program](../README.md#use), then run it:
-
-```sh
-dbtype-lint --migrations migrations --rust src
-```
-
-If you have a file with the tables instead, use `--sql schema.sql`.
-
-It does not run your code or connect to the database. It also compares lengths, patterns and numbers.
-
-Then add it to [GitHub Actions](../README.md#github-actions), so a change of only one side fails the
-build. If an old project has many findings, [start with a list](../README.md#start-with-an-old-project)
-of the columns to skip.
+It helps most if the database has rules, such as `CHECK`, `ENUM` or `varchar(20)`, or if the code names its tables, as
+[these libraries](languages.md) do. It also finds [other problems](findings.md), such as NULL and dropped columns.
 
 ## When it does not help
 
-- The database has no rule, only a plain `text` column.
-- The code puts a query together from parts. It checks only queries that it can read as a whole.
+- The database has no rules, only plain `text` columns. Then there are no values to compare. The linter still checks
+  NULL, missing columns and the SQL in the code, and lists each text column without a type as `unnamed`.
+- The code puts a query together from parts. The linter checks only queries that it can read as a whole.
+- You want to check the types in a query. `sqlx` does that, and this linter does not.
