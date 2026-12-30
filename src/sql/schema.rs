@@ -17,7 +17,7 @@ use crate::report::{Finding, Kind, Place, Unreadable};
 use crate::sql::database::{Database, is_computed, table_collation};
 use crate::sql::dropped::Dropped;
 use crate::sql::item::located;
-use crate::sql::migrations::{attached, is_in, last};
+use crate::sql::migrations::{attached, is_in, last, name_of};
 use crate::sql::unique::Uniques;
 use crate::sql::{Item, MODIFIERS, ValueType, key, place, triggered, values_in};
 
@@ -137,7 +137,17 @@ impl Schema {
             Ok(Statement::CreateTable(table)) => self.create_table(path, &table),
             Ok(Statement::AlterTable(alter)) => self.alter_table(path, start, &alter),
             Ok(_) => self.refuse(place(path, start), "a change of a type", NOT_CURRENT),
-            Err(err) => self.refuse(place(path, start), "this statement", &err.to_string()),
+            Err(err) => {
+                if object == Keyword::TABLE {
+                    // It exists, but nobody knows with which columns.
+                    let name = name_of(tokens);
+                    let mut known = self.tables.keys();
+                    let known =
+                        known.find(|own| own.strip_prefix("public.").unwrap_or(own) == name);
+                    self.tables.insert(known.cloned().unwrap_or(name), false);
+                }
+                self.refuse(place(path, start), "this statement", &err.to_string());
+            }
         }
     }
 

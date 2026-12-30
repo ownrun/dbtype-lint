@@ -710,6 +710,38 @@ fn a_large_limit_is_no_problem() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `users` is a partition or a table that cannot be read, so the query is not about `auth.users`.
+#[test]
+fn a_table_that_is_not_followed_keeps_its_name() -> anyhow::Result<()> {
+    let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("not_followed");
+    std::fs::create_dir_all(&folder)?;
+    std::fs::write(
+        folder.join("a.rs"),
+        "fn a() { sqlx::query(\"SELECT name FROM users WHERE id = 1\"); }",
+    )?;
+    let auth = "CREATE TABLE auth.users (id bigint NOT NULL);";
+    let whole = "CREATE TABLE people (id bigint NOT NULL, name text) PARTITION BY LIST (id);";
+    for (users, is_found) in [
+        ("CREATE TABLE users PARTITION OF people DEFAULT;", false),
+        (
+            "CREATE TABLE users (id bigint, name text WHAT IS THIS);",
+            false,
+        ),
+        (
+            "CREATE TABLE users (id bigint); ALTER TABLE users ADD name text WHAT IS THIS;",
+            false,
+        ),
+        ("", true),
+    ] {
+        std::fs::write(folder.join("1.sql"), format!("{auth}{whole}{users}"))?;
+        for option in ["--migrations", "--sql"] {
+            let (text, _) = lint(&folder, &[option, "1.sql", "--rust", "a.rs"])?;
+            assert_eq!(text.contains("has no column `name`"), is_found, "{text}");
+        }
+    }
+    Ok(())
+}
+
 /// A script can add the column to all tables, also if it names none of them.
 #[test]
 fn a_loop_over_all_tables_can_add_the_column() -> anyhow::Result<()> {
