@@ -15,10 +15,7 @@ use crate::values::rule::Rule;
 const CONVERTERS: &[&str] = &["Convert", "Type", "JdbcTypeCode", "JdbcType", "JavaType"];
 
 fn named(class: &Class, name: String) -> Holds {
-    Holds::Named {
-        name,
-        package: Some(class.place.path.to_string_lossy().into_owned()),
-    }
+    Holds::in_file(name, &class.place.path)
 }
 
 /// The columns that other classes give to fields.

@@ -92,20 +92,13 @@ impl Types {
                 &place.path
             }
         };
-        named(name.to_owned(), path)
+        Holds::in_file(name.to_owned(), path)
     }
 }
 
 /// A type of the database whose values nobody can read here.
 pub(super) fn unread(name: &str, place: &Place) -> RustType {
     RustType::new(name.to_owned(), place.clone(), ByHand)
-}
-
-pub(super) fn named(name: String, path: &std::path::Path) -> Holds {
-    Holds::Named {
-        name,
-        package: Some(path.to_string_lossy().into_owned()),
-    }
 }
 
 /// A field that can be a column.
@@ -204,10 +197,7 @@ impl Python {
                     explicit = Some(name);
                     placed.next();
                 }
-                (_, Some(name)) => match self.follow(field.module, name, 0).1 {
-                    Expr::Text(name) => explicit = Some(name.clone()),
-                    _ => return None,
-                },
+                (_, Some(name)) => explicit = Some(self.text(field.module, name)?),
                 // `Column(NAME, String)`, with a name that nobody can read here.
                 (Some(first), None) => {
                     let has_type = call.placed().skip(1).any(|one| is_type(&one));
@@ -285,10 +275,7 @@ impl Python {
             return None;
         }
         let length = call.placed().next().or_else(|| call.named("length"))?;
-        match self.follow(module, length, 0).1 {
-            Expr::Number(length) => usize::try_from(*length).ok(),
-            _ => None,
-        }
+        self.follow(module, length, 0).1.length()
     }
 
     /// Whether the first argument of `Column` is its name, and not its type.
@@ -305,7 +292,7 @@ impl Python {
         // `Names.ID` and `Names.ID.value`
         let is_class = |path: &[String]| {
             let found = self.find(module, path);
-            found.is_some_and(|found| matches!(found.item, Item::Class(_)))
+            found.and_then(Found::class).is_some()
         };
         let is_constant = !is_class(path) && (1..path.len()).any(|end| is_class(&path[..end]));
         // `TEXT` and others are types, and `STATUS_COLUMN` is the name of a column.
@@ -442,7 +429,7 @@ impl Python {
             }
             let why = "the code writes this column with a type of its own";
             let holds = given.or(own).map_or(Holds::Unclear(why), |owner| {
-                named(by_any(&owner.class.name), &owner.class.place.path)
+                Holds::in_file(by_any(&owner.class.name), &owner.class.place.path)
             });
             self.declare_inner(module, ty, types, 0);
             return (holds, None);
@@ -515,7 +502,7 @@ impl Python {
                 true => by_value(&class.name),
                 false => by_any(&class.name),
             };
-            return Some(named(name, &class.place.path));
+            return Some(Holds::in_file(name, &class.place.path));
         }
         self.literal(said, field, types)
     }
@@ -524,12 +511,7 @@ impl Python {
         let Expr::Name(name) = ty else {
             return None;
         };
-        let found = self.find(module, name)?;
-        let Item::Class(class) = found.item else {
-            return None;
-        };
-        let module = found.module;
-        let owner = Owner { module, class };
+        let owner = self.find(module, name)?.class()?;
         self.kind(owner, 0).is_enum.then_some(owner)
     }
 
@@ -546,7 +528,7 @@ impl Python {
                     return None;
                 };
                 let own = name.last().filter(|_| is_literal(of))?;
-                Some(named(own.clone(), &place.path))
+                Some(Holds::in_file(own.clone(), &place.path))
             }
             _ => None,
         }
@@ -569,7 +551,7 @@ impl Python {
                     by_name(&class.name)
                 }
             };
-            return (named(name, &class.place.path), None);
+            return (Holds::in_file(name, &class.place.path), None);
         }
         if let Some(holds) = self.literal(said, field, types) {
             return (holds, None);
@@ -604,10 +586,8 @@ impl Python {
         // If not, the name is the one of a rule, and the database has no such type.
         let is_native = !matches!(call.named("native_enum"), Some(Expr::Flag(false)));
         let own = call.named("name").filter(|_| is_native);
-        let own = match own.map(|name| self.follow(module, name, 0).1) {
-            Some(Expr::Text(name)) => Some(name.as_str()),
-            _ => None,
-        };
+        let own = own.and_then(|name| self.text(module, name));
+        let own = own.as_deref();
         let unread = |name: &str| unread(name, &field.place);
         let all: Vec<_> = call.placed().collect();
         if let [only] = all[..]
@@ -649,7 +629,7 @@ impl Python {
                     }));
                 }
             }
-            return named(name, &class.place.path);
+            return Holds::in_file(name, &class.place.path);
         }
         let Some(values) = self.values(module, call) else {
             types.unread.extend(own.map(unread));
@@ -685,10 +665,7 @@ impl Python {
             _ if call.has_more && call.spread.is_some() => return None,
             _ => (module, all),
         };
-        let texts = all.iter().map(|one| match self.follow(module, one, 0).1 {
-            Expr::Text(text) => Some(Literal::Text(text.clone())),
-            _ => None,
-        });
-        texts.collect()
+        let texts = all.into_iter().map(|one| self.text(module, one));
+        texts.map(|text| text.map(Literal::Text)).collect()
     }
 }

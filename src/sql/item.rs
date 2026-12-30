@@ -11,7 +11,7 @@ use sqlparser::ast::{
 use crate::Values;
 use crate::report::{Place, Unreadable};
 use crate::sql::database::{Collation, Database};
-use crate::sql::{File, key};
+use crate::sql::{key, place};
 use crate::values::amount::Amounts;
 use crate::values::bytes::Bytes;
 use crate::values::rule::Rule;
@@ -52,22 +52,15 @@ impl Item {
     /// An enum.
     pub fn listed(place: Place, words: impl IntoIterator<Item = String>) -> Self {
         Self {
-            place,
-            value: "value".to_owned(),
-            is_type: true,
             data_type: ValueType::Known(Values::Text(Rule::listed(words))),
-            database: Database::Postgres,
-            collation: Collation::default(),
-            is_array: false,
-            is_reference: false,
-            checks: Vec::new(),
-            default: None,
-            doubt: None,
-            retyped: None,
-            takes_null: None,
-            is_filled: false,
-            is_computed: false,
-            resized: None,
+            ..Self::new(
+                Database::Postgres,
+                place,
+                None,
+                &DataType::Text,
+                Vec::new(),
+                None,
+            )
         }
     }
 
@@ -97,7 +90,7 @@ impl Item {
         default: Option<(Expr, Arc<Path>)>,
     ) -> Self {
         let (data_type, is_array) = database.value_type(data_type);
-        let located = |(expr, path): (Expr, Arc<Path>)| located(&File { path: &path }, &expr);
+        let located = |(expr, path): (Expr, Arc<Path>)| located(&path, &expr);
         Self {
             place,
             value: column.unwrap_or("value").to_owned(),
@@ -131,7 +124,7 @@ pub enum ValueType {
 }
 
 /// The rule and its place. A rule can only use its own table, so `orders.status` is `status`.
-pub(super) fn located(file: &File<'_>, expr: &Expr) -> (Expr, Place) {
+pub(super) fn located(path: &Arc<Path>, expr: &Expr) -> (Expr, Place) {
     let mut short = expr.clone();
     let _ = visit_expressions_mut(&mut short, |expr| {
         if let Expr::CompoundIdentifier(parts) = expr
@@ -141,7 +134,7 @@ pub(super) fn located(file: &File<'_>, expr: &Expr) -> (Expr, Place) {
         }
         ControlFlow::<()>::Continue(())
     });
-    (short, file.place(expr.span()))
+    (short, place(path, expr.span()))
 }
 
 /// The type of the values, and whether there is a list of them.

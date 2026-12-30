@@ -8,7 +8,7 @@ use quote::ToTokens as _;
 use sqlparser::tokenizer::{Location, Span};
 use tree_sitter::Node;
 
-use crate::code::{File, Language, children, unescaped};
+use crate::code::{File, Language, children, has_token, unescaped};
 use crate::java;
 use crate::python;
 use crate::queries::VERBS;
@@ -308,7 +308,7 @@ fn literals<'tree>(node: Node<'tree>) -> Option<Vec<Node<'tree>>> {
         kind if TEXTS.contains(&kind) => return Some(vec![node]),
         "parenthesized_expression" | "concatenated_string" => {}
         "binary_expression" | "additive_expression" | "binary_operator" => {
-            let is_sum = node.children(&mut node.walk()).any(|one| one.kind() == "+");
+            let is_sum = has_token(node, &["+"]);
             if !is_sum {
                 return None;
             }

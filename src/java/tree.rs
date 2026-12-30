@@ -4,7 +4,7 @@ use std::path::Path;
 
 use tree_sitter::Node;
 
-use crate::code::{File, Literal, children, unescaped, whole_number};
+use crate::code::{File, Literal, children, has_token, unescaped, whole_number};
 use crate::java::model::{Annotation, Arguments, Call, Class, Entry, Member, Ty, Value};
 
 pub fn grammar(path: &Path) -> tree_sitter::Language {
@@ -113,9 +113,7 @@ pub fn value_of(file: File<'_>, node: Node<'_>) -> Value {
             .map_or(Value::Other, |text| Value::Literal(Literal::Text(text)));
     }
     if ["binary_expression", "additive_expression"].contains(&node.kind()) {
-        let is_sum = node
-            .children(&mut node.walk())
-            .any(|part| part.kind() == "+");
+        let is_sum = has_token(node, &["+"]);
         let parts = children(node).into_iter().map(|part| value_of(file, part));
         return match is_sum {
             true => Value::Joined(parts.collect()),
@@ -272,10 +270,7 @@ pub(super) fn parameter(file: File<'_>, node: Node<'_>, class: &mut Class) {
     };
     let own = file.text(*name).to_owned();
     class.parameters.push(own.clone());
-    let is_field = node
-        .children(&mut node.walk())
-        .any(|part| ["val", "var"].contains(&part.kind()));
-    if is_field {
+    if has_token(node, &["val", "var"]) {
         class.members.push(Member {
             name: own,
             place: file.place(*name),
@@ -299,30 +294,30 @@ pub(super) fn entry(file: File<'_>, node: Node<'_>) -> Option<Entry> {
     })
 }
 
+/// `Base<String>()` in `class Order : Base<String>(), Named` of Kotlin.
+fn base_calls<'a>(parts: &[Node<'a>]) -> impl Iterator<Item = Node<'a>> {
+    let lists = parts
+        .iter()
+        .filter(|part| part.kind() == "delegation_specifiers");
+    let bases = lists.flat_map(|list| children(*list)).flat_map(children);
+    bases.filter(|base| base.kind() == "constructor_invocation")
+}
+
 /// `extends Base<String>`, or `: Base<String>()` in Kotlin.
 pub(super) fn extended(file: File<'_>, node: Node<'_>, parts: &[Node<'_>]) -> Option<Ty> {
     if let Some(base) = node.child_by_field_name("superclass") {
         return ty_of(file.text(*children(base).first()?));
     }
-    let lists = parts
-        .iter()
-        .filter(|part| part.kind() == "delegation_specifiers");
-    let mut bases = lists.flat_map(|list| children(*list)).flat_map(children);
-    let base = bases.find(|base| base.kind() == "constructor_invocation")?;
+    let base = base_calls(parts).next()?;
     ty_of(file.text(*children(base).first()?))
 }
 
 /// What an object gives to its base class, if that is a table of Exposed.
 pub(super) fn table_base(file: File<'_>, parts: &[Node<'_>]) -> Option<Arguments> {
-    let lists = parts
-        .iter()
-        .filter(|part| part.kind() == "delegation_specifiers");
-    let bases = lists.flat_map(|list| children(*list)).flat_map(children);
-    bases.into_iter().find_map(|base| {
+    base_calls(parts).find_map(|base| {
         let parts = children(base);
         let name = file.text(*parts.first()?).split('<').next()?;
-        let is_table = base.kind() == "constructor_invocation" && name.ends_with("Table");
-        is_table.then(|| {
+        name.ends_with("Table").then(|| {
             parts
                 .get(1)
                 .map(|list| arguments(file, *list))

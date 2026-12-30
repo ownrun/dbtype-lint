@@ -5,9 +5,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use sqlparser::ast::{
-    AlterColumnOperation, AlterTable, AlterTableOperation, CheckConstraint, ColumnDef,
-    ColumnOption, CreateTable, DataType, Expr, Ident, ObjectName, ReferentialAction, Spanned as _,
-    Statement, TableConstraint, UserDefinedTypeRepresentation,
+    AlterColumnOperation, AlterTable, AlterTableOperation, ColumnDef, ColumnOption, CreateTable,
+    DataType, Expr, Ident, ObjectName, ReferentialAction, Spanned as _, Statement, TableConstraint,
+    UserDefinedTypeRepresentation,
 };
 use sqlparser::keywords::Keyword;
 use sqlparser::parser::ParserError;
@@ -17,9 +17,9 @@ use crate::report::{Finding, Kind, Place, Unreadable};
 use crate::sql::database::{Database, is_computed, table_collation};
 use crate::sql::dropped::Dropped;
 use crate::sql::item::located;
-use crate::sql::migrations::last;
+use crate::sql::migrations::{is_in, last};
 use crate::sql::unique::Uniques;
-use crate::sql::{File, Item, MODIFIERS, ValueType, key, triggered, values_in};
+use crate::sql::{Item, MODIFIERS, ValueType, key, place, triggered, values_in};
 
 #[derive(Debug, Default)]
 pub struct Schema {
@@ -47,11 +47,10 @@ pub struct Schema {
 impl Schema {
     /// Add the types and tables of one file. Other statements have no rules for values.
     pub fn read(&mut self, path: &Arc<Path>, text: &str) {
-        let file = File { path };
         let tokens = match self.database.tokens(text) {
             Ok(tokens) => tokens,
             Err((at, why)) => {
-                return self.refuse(file.place(Span::new(at, at)), "this SQL file", &why);
+                return self.refuse(place(path, Span::new(at, at)), "this SQL file", &why);
             }
         };
         self.triggered.extend(triggered(&tokens));
@@ -59,7 +58,7 @@ impl Schema {
             .split(|token| token.token == Token::SemiColon)
             .for_each(|statement| {
                 self.uniques.read(self.database, statement);
-                self.read_statement(&file, statement);
+                self.read_statement(path, statement);
             });
     }
 
@@ -73,7 +72,7 @@ impl Schema {
         });
     }
 
-    fn read_statement(&mut self, file: &File<'_>, tokens: &[TokenWithSpan]) {
+    fn read_statement(&mut self, path: &Arc<Path>, tokens: &[TokenWithSpan]) {
         let words: Vec<_> = tokens
             .iter()
             .filter_map(|token| match &token.token {
@@ -88,7 +87,7 @@ impl Schema {
         };
         let is_type_or_table = matches!(object, Keyword::TABLE | Keyword::DOMAIN | Keyword::TYPE);
         if verb == Keyword::DROP && is_type_or_table {
-            return self.drop_item(file, start, tokens);
+            return self.drop_item(path, start, tokens);
         }
         let is_relevant = match (verb, object) {
             (Keyword::CREATE, Keyword::TABLE | Keyword::DOMAIN | Keyword::TYPE) => true,
@@ -99,24 +98,24 @@ impl Schema {
             _ => false,
         };
         if !is_relevant {
-            return self.read_other(tokens, file.path);
+            return self.read_other(tokens, path);
         }
-        match self.parse(file, tokens) {
+        match self.parse(path, tokens) {
             Ok(Statement::CreateDomain(domain)) => {
                 let checks = domain.constraints.iter().filter_map(|constraint| {
                     let TableConstraint::Check(check) = constraint else {
                         return None;
                     };
-                    Some(((*check.expr).clone(), Arc::clone(file.path)))
+                    Some(((*check.expr).clone(), Arc::clone(path)))
                 });
                 let default = domain.default.clone();
                 let item = Item::new(
                     self.database,
-                    file.place(domain.name.span()),
+                    place(path, domain.name.span()),
                     None,
                     &domain.data_type,
                     checks.collect(),
-                    default.map(|value| (value, Arc::clone(file.path))),
+                    default.map(|value| (value, Arc::clone(path))),
                 );
                 self.items.insert(key(&domain.name), item);
             }
@@ -126,21 +125,21 @@ impl Schema {
             }) => {
                 if let Some(UserDefinedTypeRepresentation::Enum { labels }) = representation {
                     let words = labels.into_iter().map(|label| label.value);
-                    let item = Item::listed(file.place(name.span()), words);
+                    let item = Item::listed(place(path, name.span()), words);
                     self.items.insert(key(&name), item);
                 }
             }
-            Ok(Statement::CreateTable(table)) => self.create_table(file, &table),
-            Ok(Statement::AlterTable(alter)) => self.alter_table(file, start, &alter),
-            Ok(_) => self.refuse(file.place(start), "a change of a type", NOT_CURRENT),
-            Err(err) => self.refuse(file.place(start), "this statement", &err.to_string()),
+            Ok(Statement::CreateTable(table)) => self.create_table(path, &table),
+            Ok(Statement::AlterTable(alter)) => self.alter_table(path, start, &alter),
+            Ok(_) => self.refuse(place(path, start), "a change of a type", NOT_CURRENT),
+            Err(err) => self.refuse(place(path, start), "this statement", &err.to_string()),
         }
     }
 
     /// Read the statement, and keep the new types of its columns for `doubt_retyped`.
     fn parse(
         &mut self,
-        file: &File<'_>,
+        path: &Arc<Path>,
         tokens: &[TokenWithSpan],
     ) -> Result<Statement, ParserError> {
         use AlterTableOperation as Op;
@@ -164,7 +163,7 @@ impl Schema {
                     } => (column, data_type),
                     _ => return None,
                 };
-                let place = file.place(column.span);
+                let place = place(path, column.span);
                 Some((alter.name.clone(), column.clone(), data_type.clone(), place))
             });
             self.retyped.extend(retyped);
@@ -227,11 +226,11 @@ impl Schema {
             if first.beyond_missing(&later).is_some() || later.beyond_missing(&first).is_some())
     }
 
-    fn create_table(&mut self, file: &File<'_>, table: &CreateTable) {
+    fn create_table(&mut self, path: &Arc<Path>, table: &CreateTable) {
         let name = key(&table.name);
         if table.query.is_some() {
             let what = format!("{name}: columns that a query makes");
-            self.left_out.push((what, file.place(table.name.span())));
+            self.left_out.push((what, place(path, table.name.span())));
         }
         let has_all = table.query.is_none()
             && table.like.is_none()
@@ -242,7 +241,7 @@ impl Schema {
         table
             .columns
             .iter()
-            .for_each(|column| self.create_column(file, &name, column, collation.as_deref()));
+            .for_each(|column| self.create_column(path, &name, column, collation.as_deref()));
         let keys = table.columns.iter().flat_map(|column| {
             let options = column.options.iter();
             options.filter_map(move |option| match &option.option {
@@ -259,28 +258,28 @@ impl Schema {
                 .options
                 .iter()
                 .filter_map(|option| match &option.option {
-                    ColumnOption::Check(check) if !is_about(check, &column.name) => {
+                    ColumnOption::Check(check) if !is_in(&check.expr, &column.name.value) => {
                         Some(TableConstraint::Check(check.clone()))
                     }
                     _ => None,
                 })
         });
         let rules = table.constraints.iter().cloned().chain(others);
-        rules.for_each(|rule| self.constrain(file.path, &name, &columns, &rule));
+        rules.for_each(|rule| self.constrain(path, &name, &columns, &rule));
     }
 
     fn create_column(
         &mut self,
-        file: &File<'_>,
+        path: &Arc<Path>,
         table: &str,
         column: &ColumnDef,
         collation: Option<&str>,
     ) {
         let options = column.options.iter().map(|option| &option.option);
-        let own = |expr: &Expr| (expr.clone(), Arc::clone(file.path));
+        let own = |expr: &Expr| (expr.clone(), Arc::clone(path));
         let checks = options.clone().filter_map(|option| match option {
             ColumnOption::Check(check)
-                if check.enforced != Some(false) && is_about(check, &column.name) =>
+                if check.enforced != Some(false) && is_in(&check.expr, &column.name.value) =>
             {
                 Some(own(&check.expr))
             }
@@ -293,7 +292,7 @@ impl Schema {
         let column_name = column.name.value.to_lowercase();
         let mut item = Item::new(
             self.database,
-            file.place(column.name.span),
+            place(path, column.name.span),
             Some(&column_name),
             &column.data_type,
             checks.collect(),
@@ -309,7 +308,7 @@ impl Schema {
         self.items.insert(column_key(table, &column.name), item);
     }
 
-    fn alter_table(&mut self, file: &File<'_>, start: Span, alter: &AlterTable) {
+    fn alter_table(&mut self, path: &Arc<Path>, start: Span, alter: &AlterTable) {
         let name = key(&alter.name);
         let prefix = format!("{name}.");
         let columns: Vec<_> = self
@@ -323,7 +322,7 @@ impl Schema {
             .iter()
             .for_each(|operation| match operation {
                 AlterTableOperation::AddConstraint { constraint, .. } => {
-                    self.constrain(file.path, &name, &columns, constraint);
+                    self.constrain(path, &name, &columns, constraint);
                 }
                 AlterTableOperation::AlterColumn { column_name, op } => {
                     self.alter_null(&name, column_name, op);
@@ -335,7 +334,7 @@ impl Schema {
                 | AlterTableOperation::ChangeColumn { .. }
                 | AlterTableOperation::DropConstraint { .. } => {
                     self.tables.insert(name.clone(), false);
-                    self.refuse(file.place(start), "a change of a table", NOT_CURRENT);
+                    self.refuse(place(path, start), "a change of a table", NOT_CURRENT);
                 }
                 _ => {}
             });
@@ -357,7 +356,7 @@ impl Schema {
         if !is_known {
             return;
         }
-        let alter = match self.parse(&File { path }, tokens) {
+        let alter = match self.parse(path, tokens) {
             Ok(Statement::AlterTable(alter)) => alter,
             Ok(Statement::CreateIndex(index)) => {
                 let table = key(&index.table_name);
@@ -398,7 +397,6 @@ impl Schema {
         columns: &[Ident],
         constraint: &TableConstraint,
     ) {
-        let file = &File { path };
         match constraint {
             TableConstraint::ForeignKey(key) => key.columns.iter().for_each(|column| {
                 if key.on_delete == Some(ReferentialAction::SetNull) {
@@ -427,7 +425,7 @@ impl Schema {
                 let used: Vec<_> = columns.iter().filter(is_used).collect();
                 if let [column] = used[..] {
                     if let Some(item) = self.items.get_mut(&column_key(table, column)) {
-                        item.checks.push(checked(file, check));
+                        item.checks.push(located(path, &check.expr));
                     }
                 } else if used
                     .iter()
@@ -435,7 +433,7 @@ impl Schema {
                 {
                     let names: Vec<_> = used.iter().map(|column| column.value.as_str()).collect();
                     let what = format!("{table}: a rule over {}", names.join(", "));
-                    self.left_out.push((what, checked(file, check).1));
+                    self.left_out.push((what, located(path, &check.expr).1));
                     let own = (table.to_owned(), (*check.expr).clone(), Arc::clone(path));
                     self.conditions.push(own);
                 }
@@ -445,7 +443,7 @@ impl Schema {
     }
 
     /// `DROP` of something that was read before.
-    fn drop_item(&mut self, file: &File<'_>, start: Span, tokens: &[TokenWithSpan]) {
+    fn drop_item(&mut self, path: &Arc<Path>, start: Span, tokens: &[TokenWithSpan]) {
         // A comment above it can name another table.
         let words = tokens.iter().map(|token| match &token.token {
             Token::Whitespace(_) => " ".to_owned(),
@@ -460,7 +458,7 @@ impl Schema {
         };
         if self.items.iter().any(is_dropped) {
             self.refuse(
-                file.place(start),
+                place(path, start),
                 "a change of a type or table",
                 NOT_CURRENT,
             );
@@ -473,10 +471,6 @@ const NOT_CURRENT: &str =
 
 fn column_key(table: &str, column: &Ident) -> String {
     format!("{table}.{}", column.value.to_lowercase())
-}
-
-fn checked(file: &File<'_>, check: &CheckConstraint) -> (Expr, Place) {
-    located(file, &check.expr)
 }
 
 /// Whether an `ALTER` can change which values are accepted. `start` is the place of that word.
@@ -504,9 +498,4 @@ fn changes_values(tokens: &[TokenWithSpan], start: Span, object: Keyword) -> boo
             }
             _ => false,
         })
-}
-
-fn is_about(check: &CheckConstraint, column: &Ident) -> bool {
-    let mut words = values_in(&check.expr.to_string()).into_iter();
-    words.any(|word| word.eq_ignore_ascii_case(&column.value))
 }

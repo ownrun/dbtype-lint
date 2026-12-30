@@ -30,6 +30,18 @@ pub(super) struct Found<'a> {
     pub(super) item: &'a Item,
 }
 
+impl<'a> Found<'a> {
+    pub(super) const fn class(self) -> Option<Owner<'a>> {
+        match self.item {
+            Item::Class(class) => Some(Owner {
+                module: self.module,
+                class,
+            }),
+            _ => None,
+        }
+    }
+}
+
 /// A class, and the file that it is in.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Owner<'a> {
@@ -208,6 +220,13 @@ impl Python {
         (module, expr)
     }
 
+    pub(super) fn text(&self, module: &Module, value: &Expr) -> Option<String> {
+        match self.follow(module, value, 0).1 {
+            Expr::Text(text) => Some(text.clone()),
+            _ => None,
+        }
+    }
+
     /// The bases of a class that are in these files.
     pub(super) fn bases<'a>(&'a self, owner: Owner<'a>) -> impl Iterator<Item = Owner<'a>> {
         let names = owner.class.bases.iter().filter_map(|base| match base {
@@ -215,16 +234,8 @@ impl Python {
             Expr::Name(name) | Expr::Of(name, _) => Some(name),
             _ => None,
         });
-        names.filter_map(move |name| {
-            let found = self.find_in(owner, name)?;
-            match found.item {
-                Item::Class(class) if !std::ptr::eq(class, owner.class) => Some(Owner {
-                    module: found.module,
-                    class,
-                }),
-                _ => None,
-            }
-        })
+        let bases = names.filter_map(move |name| self.find_in(owner, name)?.class());
+        bases.filter(move |base| !std::ptr::eq(base.class, owner.class))
     }
     /// The class and all its bases, in the order in which Python looks for a name in them.
     pub(super) fn line<'a>(&'a self, owner: Owner<'a>) -> Vec<Owner<'a>> {

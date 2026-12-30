@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use tree_sitter::Node;
 
-use crate::code::{File, children, whole_number};
+use crate::code::{File, Literal, children, whole_number};
 use crate::report::Place;
 
 /// An expression, as far as it matters here.
@@ -77,6 +77,22 @@ impl Expr {
                 | Self::Map(_)
                 | Self::Each(..)
         )
+    }
+
+    pub(super) fn literal(&self) -> Option<Literal> {
+        match self {
+            Self::Text(text) => Some(Literal::Text(text.clone())),
+            Self::Number(number) => Some(Literal::Number(*number)),
+            _ => None,
+        }
+    }
+
+    /// 20 in `String(20)`.
+    pub(super) fn length(&self) -> Option<usize> {
+        match self {
+            Self::Number(length) => usize::try_from(*length).ok(),
+            _ => None,
+        }
     }
 }
 

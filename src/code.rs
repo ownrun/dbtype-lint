@@ -258,6 +258,12 @@ pub fn children(node: Node<'_>) -> Vec<Node<'_>> {
         .collect()
 }
 
+/// Whether one of these words or signs is directly in it: `+` in `a + b`.
+pub fn has_token(node: Node<'_>, kinds: &[&str]) -> bool {
+    node.children(&mut node.walk())
+        .any(|part| kinds.contains(&part.kind()))
+}
+
 /// A whole number such as `1_000` or `0x20`.
 pub fn whole_number(text: &str) -> Option<i128> {
     let text = text.replace('_', "").to_lowercase();

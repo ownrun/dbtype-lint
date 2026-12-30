@@ -9,7 +9,7 @@ use crate::python::modules::{Module, Owner};
 use crate::python::tables::column_call;
 use crate::python::tree::{Attribute, Call, Expr, Item};
 use crate::report::Place;
-use crate::rust::{Column, Definition, RustType};
+use crate::rust::{Column, RustType};
 use crate::stored::Basic;
 
 /// What an annotation says besides the type.
@@ -61,8 +61,7 @@ impl Python {
             .filter_map(|(one, field)| self.sqlmodel_column(one, field, table.is_some(), types));
         let columns: Vec<_> = columns.collect();
         let place = class.place.clone();
-        (!columns.is_empty())
-            .then(|| RustType::new(class.name.clone(), place, Definition::row(table, columns)))
+        (!columns.is_empty()).then(|| RustType::row(class.name.clone(), place, table, columns))
     }
 
     /// The fields of a class. The first base wins with all that it has, also from its own bases.
@@ -258,11 +257,8 @@ impl Python {
         if call.named("type_").is_none() && matches!(found.native.basic, Some(Basic::Text)) {
             let mut all = noted.fields.iter();
             let length = all.find_map(|(from, one)| Some((from, one.named("max_length")?)));
-            let length = length.map(|(from, length)| self.follow(from, length, 0).1);
-            found.native.longest = match length {
-                Some(Expr::Number(length)) => usize::try_from(*length).ok(),
-                _ => None,
-            };
+            found.native.longest =
+                length.and_then(|(from, length)| self.follow(from, length, 0).1.length());
         }
         Some(found)
     }

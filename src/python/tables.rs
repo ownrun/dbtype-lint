@@ -6,7 +6,7 @@ use crate::python::Python;
 use crate::python::columns::{Field, Types};
 use crate::python::modules::{Module, Owner};
 use crate::python::tree::{Attribute, Call, Class, Expr};
-use crate::rust::{Definition, RustType};
+use crate::rust::RustType;
 
 /// The table of a class.
 enum Table {
@@ -166,13 +166,6 @@ impl Python {
         }
     }
 
-    fn text(&self, module: &Module, value: &Expr) -> Option<String> {
-        match self.follow(module, value, 0).1 {
-            Expr::Text(text) => Some(text.clone()),
-            _ => None,
-        }
-    }
-
     /// The name of the table, with its schema if the code says it.
     pub(super) fn in_schema(&self, owner: Owner<'_>, name: String, is_shared: bool) -> String {
         let line = self.line(owner).into_iter();
@@ -271,8 +264,7 @@ impl Python {
         });
         let columns: Vec<_> = columns.collect();
         let place = class.place.clone();
-        (!columns.is_empty())
-            .then(|| RustType::new(class.name.clone(), place, Definition::row(table, columns)))
+        (!columns.is_empty()).then(|| RustType::row(class.name.clone(), place, table, columns))
     }
 
     /// `orders = Table("orders", metadata, Column("id", Integer))`
@@ -304,12 +296,6 @@ impl Python {
         });
         let columns: Vec<_> = columns.collect();
         let place = call.place.clone();
-        (!columns.is_empty()).then(|| {
-            RustType::new(
-                name.to_owned(),
-                place,
-                Definition::row(Some(table), columns),
-            )
-        })
+        (!columns.is_empty()).then(|| RustType::row(name.to_owned(), place, Some(table), columns))
     }
 }

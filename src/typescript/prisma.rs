@@ -112,8 +112,7 @@ impl Prisma {
                     Some(Column { holds, ..column })
                 });
                 let table = model.table.unwrap_or_else(|| model.name.clone());
-                let definition = Definition::row(Some(table), columns.collect());
-                RustType::new(model.name, model.place, definition)
+                RustType::row(model.name, model.place, Some(table), columns.collect())
             })
             .collect();
         let enums = self.enums.into_iter().map(|(_, ty)| ty);

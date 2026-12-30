@@ -5,11 +5,11 @@ use std::collections::BTreeSet;
 use crate::Values;
 use crate::code::Literal;
 use crate::python::Python;
-use crate::python::columns::{Field, Types, basic, named, whole};
+use crate::python::columns::{Field, Types, basic, whole};
 use crate::python::enums::by_value;
 use crate::python::modules::{Found, Module, Owner};
 use crate::python::tree::{Attribute, Call, Class, Expr, Item};
-use crate::rust::{Column, Definition, Holds, RustType};
+use crate::rust::{Column, Holds, RustType};
 use crate::stored::{Basic, Native};
 use crate::values::bytes::Bytes;
 use crate::values::rule::Rule;
@@ -138,21 +138,14 @@ impl Python {
         };
         let is_field = last.ends_with("Field") || kind == Kind::Key;
         if !is_django(&call.name) {
-            let is_own = match self
-                .find_in(owner, &call.name)
-                .map(|found| (found.module, found.item))
-            {
-                Some((module, Item::Class(class))) => self.is_field(Owner { module, class }),
-                Some(_) => false,
+            let is_own = match self.find_in(owner, &call.name) {
+                Some(found) => found.class().is_some_and(|class| self.is_field(class)),
                 None => is_field || last.ends_with("ForeignKey"),
             };
             return is_own.then_some((Kind::Own, None));
         }
         let length = match (kind, call.named("max_length")) {
-            (Kind::Text(_), Some(length)) => match self.constant(owner, length) {
-                (_, Expr::Number(length)) => usize::try_from(*length).ok(),
-                _ => None,
-            },
+            (Kind::Text(_), Some(length)) => self.constant(owner, length).1.length(),
             (Kind::Text(usual), None) => usual,
             _ => None,
         };
@@ -161,8 +154,8 @@ impl Python {
 
     /// Whether nobody can read what a call gives, such as `key = make_key()`.
     fn makes_any(&self, owner: Owner<'_>, call: &Call) -> bool {
-        let found = self.find_in(owner, &call.name).map(|found| found.item);
-        !matches!(found, Some(Item::Class(_)))
+        let found = self.find_in(owner, &call.name);
+        found.and_then(Found::class).is_none()
     }
 
     /// Whether a class of the project is a field, such as `class Lower(models.CharField)`.
@@ -197,17 +190,9 @@ impl Python {
 
     /// The class `Meta` in a model.
     fn own_meta<'a>(&'a self, owner: Owner<'a>) -> Option<Owner<'a>> {
-        match owner
-            .module
-            .items
-            .get(&format!("{}.Meta", owner.class.name))?
-        {
-            Item::Class(class) => Some(Owner {
-                module: owner.module,
-                class,
-            }),
-            _ => None,
-        }
+        let module = owner.module;
+        let item = module.items.get(&format!("{}.Meta", owner.class.name))?;
+        Found { module, item }.class()
     }
 
     /// No `Meta` below it takes this over.
@@ -332,13 +317,8 @@ impl Python {
         };
         if depth < 9
             && let Some((one, outer)) = name.split_last()
-            && let Some(found) = self.find_in(owner, outer)
-            && let Item::Class(class) = found.item
+            && let Some(inner) = self.find_in(owner, outer).and_then(Found::class)
         {
-            let inner = Owner {
-                module: found.module,
-                class,
-            };
             let line = self.line(inner);
             let mut line = line
                 .iter()
@@ -361,26 +341,16 @@ impl Python {
             Some(_) => return None,
             None => (owner, name.to_vec()),
         };
-        let class_of = |found: Found<'a>| match found.item {
-            Item::Class(class) => Some(Owner {
-                module: found.module,
-                class,
-            }),
-            _ => None,
-        };
         let inherited = || {
             let (last, outer) = name.split_last()?;
-            let line = self.line(class_of(self.find_in(owner, outer)?)?);
+            let line = self.line(self.find_in(owner, outer)?.class()?);
             line.into_iter().find_map(|one| {
-                let item = one
-                    .module
-                    .items
-                    .get(&format!("{}.{last}", one.class.name))?;
                 let module = one.module;
-                class_of(Found { module, item })
+                let item = module.items.get(&format!("{}.{last}", one.class.name))?;
+                Found { module, item }.class()
             })
         };
-        let found = self.find_in(owner, &name).and_then(class_of);
+        let found = self.find_in(owner, &name).and_then(Found::class);
         let found = found.or_else(inherited);
         found.filter(|one| self.kind(*one, 0).is_enum)
     }
@@ -396,15 +366,12 @@ impl Python {
             value => value,
         };
         match self.constant(owner, value).1 {
-            Expr::Text(text) => Some(Literal::Text(text.clone())),
-            Expr::Number(number) => Some(Literal::Number(*number)),
             // The member of a `TextChoices` has its label too.
             Expr::List(all) => match &all[..] {
-                [Expr::Text(text), _] => Some(Literal::Text(text.clone())),
-                [Expr::Number(number), _] => Some(Literal::Number(*number)),
+                [value, _] => value.literal(),
                 _ => None,
             },
-            _ => None,
+            value => value.literal(),
         }
     }
 
@@ -513,7 +480,7 @@ impl Python {
                     |all: &BTreeSet<_>| more.is_subset(all) && *all == stored(all.clone(), kind);
                 if !is_empty && values.as_ref().is_some_and(is_whole) {
                     let name = by_value(&class.class.name);
-                    return Some(named(name, &class.class.place.path));
+                    return Some(Holds::in_file(name, &class.class.place.path));
                 }
                 values
             }
@@ -644,12 +611,10 @@ impl Python {
             let is_known = |base: &Expr| match base {
                 Expr::Name(name) | Expr::Of(name, _) => {
                     let last = name.last().map_or("", String::as_str);
-                    let found = self.find_in(*one, name);
-                    match found.map(|found| (found.module, found.item)) {
-                        Some((module, Item::Class(class))) => {
-                            !std::ptr::eq(class, one.class) && !module.unsure.contains(&class.name)
-                        }
-                        Some(_) => false,
+                    match self.find_in(*one, name) {
+                        Some(found) => found.class().is_some_and(|base| {
+                            !std::ptr::eq(base.class, one.class) && !is_unsure(base)
+                        }),
                         // Others in Django, such as `Group`, have a key.
                         None => {
                             last == "object" || last != "AbstractBaseSession" && is_model_base(name)
@@ -702,10 +667,11 @@ impl Python {
                 },
             });
         }
-        let mut row = RustType::new(
+        let mut row = RustType::row(
             class.name.clone(),
             class.place.clone(),
-            Definition::row(Some(table), columns),
+            Some(table),
+            columns,
         );
         row.is_alone = true;
         Some(row)

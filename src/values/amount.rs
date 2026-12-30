@@ -29,14 +29,14 @@ impl Amounts {
         Self::new([(i128::MIN, limit)])
     }
 
-    pub fn one(value: i128) -> Self {
-        Self::new([(value, value)])
-    }
-
-    /// All numbers of a signed type with this many bits.
+    /// A whole number of this size that can be negative.
     pub fn signed(bits: u32) -> Self {
         let half = 1_i128 << (bits - 1);
         Self::new([(-half, half - 1)])
+    }
+
+    pub fn one(value: i128) -> Self {
+        Self::new([(value, value)])
     }
 
     pub fn or(&self, other: &Self) -> Self {

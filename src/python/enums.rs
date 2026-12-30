@@ -120,15 +120,13 @@ impl Python {
             let value = match value {
                 // A function is no member.
                 Expr::Lambda(_) => continue,
-                Expr::Text(text) => Some(Literal::Text(text.clone())),
-                Expr::Number(number) => Some(Literal::Number(*number)),
                 Expr::Call(call) if call.last() == "auto" && kind.is_lower => {
                     Some(Literal::Text(one.name.to_lowercase()))
                 }
                 Expr::Call(call) if call.last() == "auto" && kind.is_labeled && kind.is_text => {
                     Some(Literal::Text(one.name.clone()))
                 }
-                _ => None,
+                value => value.literal(),
             };
             // The second name of a value is no member of its own.
             if value.is_some() && values.contains(&value) {
@@ -192,17 +190,13 @@ impl Python {
         let mut found = BTreeSet::new();
         for one in all {
             match self.follow(module, one, 0) {
-                (_, Expr::Text(text)) => {
-                    found.insert(Literal::Text(text.clone()));
-                }
-                (_, Expr::Number(number)) => {
-                    found.insert(Literal::Number(*number));
-                }
                 (_, Expr::None) => {}
                 (module, Expr::Of(name, inner)) if is_literal(name) && depth < 9 => {
                     found.extend(self.literals(module, inner, depth + 1)?);
                 }
-                _ => return None,
+                (_, one) => {
+                    found.insert(one.literal()?);
+                }
             }
         }
         Some(found)

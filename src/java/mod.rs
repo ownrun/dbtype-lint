@@ -99,8 +99,7 @@ impl Java {
                 }
             }
             let (name, place) = (class.name.clone(), class.place.clone());
-            // Also with the columns of base classes.
-            found.push(RustType::new(name, place, Definition::row(table, columns)));
+            found.push(RustType::row(name, place, table, columns));
         }
         (found, self.findings)
     }

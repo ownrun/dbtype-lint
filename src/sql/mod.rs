@@ -21,16 +21,6 @@ use crate::report::Place;
 pub use item::{Item, ValueType, postgres_type};
 pub use schema::Schema;
 
-struct File<'a> {
-    path: &'a Arc<Path>,
-}
-
-impl File<'_> {
-    fn place(&self, span: Span) -> Place {
-        place(self.path, span)
-    }
-}
-
 /// The words of a rule that can be columns. The type in `'a'::text` and the function in
 /// `length(name)` are not.
 /// shortcut: only the first word of a type is left out. Leave out the others when a column has a

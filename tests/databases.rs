@@ -1,10 +1,12 @@
 //! MySQL 8.4 and SQLite 3.54 gave the same answers for these rules.
 
+mod common;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::process::Command;
 use std::sync::Arc;
 
+use common::lint;
 use dbtype_lint::Values;
 use dbtype_lint::sql::Schema;
 use dbtype_lint::sql::database::Database::{self, Cockroach, Mariadb, Mysql, Postgres, Sqlite};
@@ -226,19 +228,16 @@ fn a_column_with_the_name_comment_is_no_comment() -> anyhow::Result<()> {
 fn migrations_of_other_databases_are_followed() -> anyhow::Result<()> {
     for name in ["mysql", "sqlite"] {
         let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/databases");
-        let output = Command::new(env!("CARGO_BIN_EXE_dbtype-lint"))
-            .current_dir(folder)
-            .args([
-                "--database",
-                name,
-                "--migrations",
-                name,
-                "--rust",
-                "src",
-                "--verbose",
-            ])
-            .output()?;
-        let output = String::from_utf8(output.stdout)?;
+        let arguments = [
+            "--database",
+            name,
+            "--migrations",
+            name,
+            "--rust",
+            "src",
+            "--verbose",
+        ];
+        let (_, output) = lint("databases", &arguments)?;
         let lines = output.lines().filter(|line| {
             let starts = [
                 "match:",

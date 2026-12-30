@@ -41,6 +41,17 @@ impl Known<'_> {
     }
 }
 
+/// A mistake that makes the statement fail every time.
+fn fails(rule: &'static str, title: String, place: Place) -> Finding {
+    Finding {
+        kind: Kind::Differ,
+        rule: Some(rule),
+        title,
+        places: vec![(place, "this always fails".to_owned())],
+        notes: Vec::new(),
+    }
+}
+
 /// A column that is not in its table, so that the statement always fails. With several, the statement
 /// can be for another database that has a table of the same name. Without one that is there, it is.
 pub(super) fn gone(
@@ -82,13 +93,10 @@ pub(super) fn gone(
         [table] => format!("the table {table} has no column `{name}`, which this SQL names"),
         _ => format!("no table of this SQL has the column `{name}`"),
     };
-    let finding = Finding {
-        kind: if is_sure { Kind::Differ } else { Kind::Maybe },
-        rule: Some("unknown-column"),
-        title,
-        places: vec![(place(column.span), "this always fails".to_owned())],
-        notes: Vec::new(),
-    };
+    let mut finding = fails("unknown-column", title, place(column.span));
+    if !is_sure {
+        finding.kind = Kind::Maybe;
+    }
     Some((format!("{}.{name}", tables.first()?), finding))
 }
 
@@ -142,19 +150,10 @@ pub(super) fn left_out(
             && own.is_some_and(|own| !known.is_changed(own, NULLABLE))
     });
     let needed = needed.map(|(name, item)| {
-        let finding = Finding {
-            kind: Kind::Differ,
-            rule: Some("missing-value"),
-            title: format!("an INSERT leaves out {name}, which needs a value"),
-            places: vec![
-                (place(name_span(insert)), "this always fails".to_owned()),
-                (
-                    item.place.clone(),
-                    "this column is `NOT NULL` and has no default".to_owned(),
-                ),
-            ],
-            notes: Vec::new(),
-        };
+        let title = format!("an INSERT leaves out {name}, which needs a value");
+        let mut finding = fails("missing-value", title, place(name_span(insert)));
+        let label = "this column is `NOT NULL` and has no default".to_owned();
+        finding.places.push((item.place.clone(), label));
         (name.clone(), finding)
     });
     needed.collect()
@@ -180,13 +179,8 @@ pub(super) fn unmatched(
             if uniques.has_rule(table, &own) || known.is_changed(&own, &[""]) {
                 return None;
             }
-            let finding = Finding {
-                kind: Kind::Differ,
-                rule: Some("conflict-key"),
-                title: format!("`ON CONFLICT ON CONSTRAINT {own}`, but {table} has no such key"),
-                places: vec![(place(rule.span()), "this always fails".to_owned())],
-                notes: Vec::new(),
-            };
+            let title = format!("`ON CONFLICT ON CONSTRAINT {own}`, but {table} has no such key");
+            let finding = fails("conflict-key", title, place(rule.span()));
             return Some((format!("{table}.{own}"), finding));
         }
     };
@@ -206,13 +200,9 @@ pub(super) fn unmatched(
         "a unique index has these columns and a condition, so `ON CONFLICT` needs its `WHERE` too"
             .to_owned()
     });
-    let finding = Finding {
-        kind: Kind::Differ,
-        rule: Some("conflict-key"),
-        title: format!("`ON CONFLICT ({list})` needs a unique index of {table} on these columns"),
-        places: vec![(place(columns.first()?.span), "this always fails".to_owned())],
-        notes: notes.into_iter().collect(),
-    };
+    let title = format!("`ON CONFLICT ({list})` needs a unique index of {table} on these columns");
+    let mut finding = fails("conflict-key", title, place(columns.first()?.span));
+    finding.notes.extend(notes);
     Some((format!("{table}.{list}"), finding))
 }
 
@@ -253,16 +243,8 @@ pub(super) fn refused(
             return None;
         }
         let at = null(value).unwrap_or_else(|| column.span());
-        let finding = Finding {
-            kind: Kind::Differ,
-            rule: Some("refused-value"),
-            title,
-            places: vec![
-                (place(at), "this always fails".to_owned()),
-                (item.place.clone(), note.to_owned()),
-            ],
-            notes: Vec::new(),
-        };
+        let mut finding = fails("refused-value", title, place(at));
+        finding.places.push((item.place.clone(), note.to_owned()));
         Some((name, finding))
     });
     found.collect()
@@ -301,13 +283,8 @@ pub(super) fn unnamed_owner(
         Some((alias, _)) => format!("calls the table {alias}"),
         None => format!("reads nothing called {own}"),
     };
-    let finding = Finding {
-        kind: Kind::Differ,
-        rule: Some("unread-table"),
-        title: format!("this SQL names `{owner}.{column}`, but {why}"),
-        places: vec![(place(owner.span), "this always fails".to_owned())],
-        notes: Vec::new(),
-    };
+    let title = format!("this SQL names `{owner}.{column}`, but {why}");
+    let finding = fails("unread-table", title, place(owner.span));
     Some((format!("{own}.{}", column.value.to_lowercase()), finding))
 }
 
@@ -325,16 +302,11 @@ pub(super) fn unreadable(
         .into_iter()
         .find_map(|word| table_of(known.schema, &word))?;
     let (first, second) = broken(known.schema.database, tokens)?;
-    let finding = Finding {
-        kind: Kind::Differ,
-        rule: Some("broken-sql"),
-        title: format!(
-            "no database can read this SQL: `{}` comes right after `{}`",
-            second.token, first.token
-        ),
-        places: vec![(place(second.span), "this always fails".to_owned())],
-        notes: Vec::new(),
-    };
+    let title = format!(
+        "no database can read this SQL: `{}` comes right after `{}`",
+        second.token, first.token
+    );
+    let finding = fails("broken-sql", title, place(second.span));
     Some((table.clone(), finding))
 }
 
@@ -358,16 +330,9 @@ pub(super) fn dropped(
             Some(new) => format!("this SQL names the table {name}, which is now {new}"),
             None => format!("this SQL names the table {name}, which a migration drops"),
         };
-        let finding = Finding {
-            kind: Kind::Differ,
-            rule: Some("dropped-table"),
-            title,
-            places: vec![
-                (place(*span), "this always fails".to_owned()),
-                (end.clone(), "no later migration makes it again".to_owned()),
-            ],
-            notes: Vec::new(),
-        };
+        let mut finding = fails("dropped-table", title, place(*span));
+        let label = "no later migration makes it again".to_owned();
+        finding.places.push((end.clone(), label));
         Some((name.clone(), finding))
     });
     found.collect()
@@ -391,16 +356,11 @@ pub(super) fn uneven(
     let count = insert.columns.len();
     let mut rows = rows.rows.iter().map(|row| &row.content[..]);
     let row = rows.find(|row| count > 0 && row.len() != count && !is_list(row))?;
-    let finding = Finding {
-        kind: Kind::Differ,
-        rule: Some("value-count"),
-        title: format!(
-            "an INSERT into {table} names {count} columns and has {} values",
-            row.len()
-        ),
-        places: vec![(place(name.span()), "this always fails".to_owned())],
-        notes: Vec::new(),
-    };
+    let title = format!(
+        "an INSERT into {table} names {count} columns and has {} values",
+        row.len()
+    );
+    let finding = fails("value-count", title, place(name.span()));
     Some((table.clone(), finding))
 }
 
