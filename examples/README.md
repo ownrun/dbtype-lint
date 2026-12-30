@@ -1,6 +1,6 @@
 # Examples
 
-Each folder has a `run.sh`. It needs [the program](../README.md#use) in your `PATH`, and builds nothing:
+Each folder has a `run.sh`. It needs [the program](../README.md#start) in your `PATH`, and builds nothing:
 
 ```sh
 examples/demo-columns/run.sh
