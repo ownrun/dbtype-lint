@@ -62,9 +62,26 @@ impl Outcome {
     }
 }
 
+/// The steps that are left, and those behind the `if` around them. A copy of them for each way through
+/// a long function takes all the memory.
+#[derive(Clone, Copy)]
+struct Steps<'a> {
+    own: &'a [Step],
+    then: Option<&'a Steps<'a>>,
+}
+
+impl<'a> Steps<'a> {
+    fn split_first(self) -> Option<(&'a Step, Self)> {
+        match self.own.split_first() {
+            Some((step, own)) => Some((step, Self { own, ..self })),
+            None => self.then?.split_first(),
+        }
+    }
+}
+
 /// `has_tests` tells whether something has been asked about the value already.
 fn outcome(
-    steps: &[Step],
+    steps: Steps<'_>,
     has_tests: bool,
     (left, place): (&Cell<u32>, &Place),
 ) -> Result<Outcome, Unreadable> {
@@ -111,7 +128,10 @@ fn outcome(
         }
         Step::If(test, yes, no) => {
             // Both ways go on with the steps after this one.
-            let next = |branch: &[Step]| outcome(&[branch, rest].concat(), true, (left, place));
+            let next = |own: &[Step]| {
+                let then = Some(&rest);
+                outcome(Steps { own, then }, true, (left, place))
+            };
             left.set(left.get().saturating_sub(1));
             if left.get() == 0 {
                 return Err(Unreadable {
@@ -132,7 +152,8 @@ fn outcome(
 
 /// What a function accepts that only answers, or whose answer is all that counts.
 pub fn test_of(steps: &[Step], place: &Place) -> Result<Test, Unreadable> {
-    let found = outcome(&answered(steps), false, (&Cell::new(1000), place))?;
+    let own = &answered(steps)[..];
+    let found = outcome(Steps { own, then: None }, false, (&Cell::new(1000), place))?;
     Ok(found.kept)
 }
 
@@ -160,7 +181,11 @@ pub fn reading(
         what: what.to_owned(),
         place: place.clone(),
     };
-    let found = outcome(steps, false, (&Cell::new(1000), place))?;
+    let all = Steps {
+        own: steps,
+        then: None,
+    };
+    let found = outcome(all, false, (&Cell::new(1000), place))?;
     let mut all = Vec::new();
     if let Some(made) = values_of(&found.made) {
         all.push(Reading {
@@ -175,7 +200,7 @@ pub fn reading(
     }
     // Such as `int8(n)`, which makes another number of a large one.
     let is_changed = |one: &Reading| {
-        one.values.kind() != base.kind() || base.beyond_missing(&one.values).is_some()
+        one.values.kind() != base.kind() || base.beyond_missing(&one.values) != Ok(None)
     };
     if all.iter().any(is_changed) {
         return Err(refuse("this function makes another value than it checks"));
@@ -454,7 +479,7 @@ mod tests {
                 _ => Values::Text(Rule::listed(wanted.iter().flatten().cloned())),
             };
             let notes = all.differences(&found.values, "the linter");
-            if !notes.is_empty() {
+            if notes != Ok(Vec::new()) {
                 wrong.push(format!("{name}: {notes:?}"));
             }
         }

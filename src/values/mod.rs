@@ -8,7 +8,7 @@ pub mod rule;
 
 use amount::Amounts;
 use bytes::Bytes;
-use rule::Rule;
+use rule::{Rule, TooLarge};
 
 /// Which values a type accepts.
 #[derive(Debug, Clone, PartialEq)]
@@ -68,7 +68,7 @@ impl Values {
     }
 
     pub(crate) fn is_limited(&self) -> bool {
-        self.beyond_missing(&self.all()).is_some()
+        self.beyond_missing(&self.all()) != Ok(None)
     }
 
     /// Both have to be of the same kind.
@@ -91,19 +91,19 @@ impl Values {
     }
 
     /// A value that the other accepts and this one does not, in words.
-    pub(crate) fn beyond_missing(&self, other: &Self) -> Option<String> {
-        match (self, other) {
-            (Self::Text(a), Self::Text(b)) => rule::beyond(b, a),
+    pub(crate) fn beyond_missing(&self, other: &Self) -> Result<Option<String>, TooLarge> {
+        Ok(match (self, other) {
+            (Self::Text(a), Self::Text(b)) => rule::beyond(b, a)?,
             (Self::Number(a), Self::Number(b)) => b.beyond(a).map(|number| number.to_string()),
             (Self::Bytes(a), Self::Bytes(b)) => b.beyond(a),
             _ => Some(other.kind().to_owned()),
-        }
+        })
     }
 
     /// Every difference in words. Empty if both accept the same values.
-    pub(crate) fn differences(&self, rust: &Self, code: &str) -> Vec<String> {
-        match (self, rust) {
-            (Self::Text(sql), Self::Text(rust)) => rule::differences(sql, rust, code),
+    pub(crate) fn differences(&self, rust: &Self, code: &str) -> Result<Vec<String>, TooLarge> {
+        Ok(match (self, rust) {
+            (Self::Text(sql), Self::Text(rust)) => rule::differences(sql, rust, code)?,
             (Self::Number(sql), Self::Number(rust)) => {
                 amount::differences("numbers", sql, rust, code)
             }
@@ -113,6 +113,6 @@ impl Values {
                 self.kind(),
                 rust.kind()
             )],
-        }
+        })
     }
 }

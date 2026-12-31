@@ -63,7 +63,12 @@ impl Schema {
             value = expr;
         }
         let refused = match self.values(item).ok()? {
-            Values::Text(rule) => !item.collation.takes(&rule, &reader.text(value).ok()?),
+            Values::Text(rule) => {
+                let text = reader.text(value).ok()?;
+                // MySQL also takes the number of a word in an enum.
+                let is_number = item.is_list() && text.parse::<u32>().is_ok();
+                !is_number && !item.collation.takes(&rule, &text)
+            }
             Values::Number(amounts) => !amounts.has(reader.amount(value).ok()?),
             Values::Bytes(_) => false,
         };

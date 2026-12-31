@@ -6,7 +6,7 @@ use crate::rust::{Field, Held};
 use crate::sql::migrations::last;
 use crate::stored::is_shared;
 use crate::values::amount::Amounts;
-use crate::values::rule::Rule;
+use crate::values::rule::{Rule, TooLarge};
 use crate::{Partly, Values, rust, sql};
 
 /// The name without schema, separators and capitals. `context.space_name` and `SpaceName` are equal.
@@ -57,6 +57,12 @@ pub(super) struct Pairs {
 }
 
 impl Pairs {
+    /// What was found out about a single pair.
+    fn answer(&self) -> (usize, usize, Option<Kind>) {
+        let kind = self.findings.first().map(|finding| finding.kind);
+        (self.matches.len(), self.partly.len(), kind)
+    }
+
     /// Compare one SQL type with all Rust types of the same name.
     pub(super) fn compare(
         &mut self,
@@ -100,7 +106,7 @@ impl Pairs {
                     self.findings.push(not_checked(title, err));
                 }
                 Ok(reading) => {
-                    let reading = without_line_end(schema, item, reading, self.code);
+                    let reading = without_line_end(schema, item, reading, self.code, false);
                     self.compare_pair((name, item), &sql_values, ty, reading);
                 }
                 Err(err) => self.findings.push(not_checked(title, err)),
@@ -110,11 +116,31 @@ impl Pairs {
 
     fn compare_pair(
         &mut self,
-        (name, item): (&str, &sql::Item),
+        named: (&str, &sql::Item),
         sql_values: &Values,
         ty: &rust::RustType,
         reading: rust::Reading,
     ) {
+        if self.compare_values(named, sql_values, ty, reading) == Err(TooLarge) {
+            let (name, item) = named;
+            let title = format!("cannot compare {name} and {}", ty.name);
+            let what = "together with SQL, this rule is too large to compare".to_owned();
+            let place = ty.place.clone();
+            let mut finding = not_checked(title, Unreadable { what, place });
+            finding
+                .places
+                .push((item.place.clone(), label(item).to_owned()));
+            self.findings.push(finding);
+        }
+    }
+
+    fn compare_values(
+        &mut self,
+        (name, item): (&str, &sql::Item),
+        sql_values: &Values,
+        ty: &rust::RustType,
+        reading: rust::Reading,
+    ) -> Result<(), TooLarge> {
         let label = label(item);
         let differ = |notes: Vec<String>| Finding {
             kind: Kind::Differ,
@@ -128,8 +154,8 @@ impl Pairs {
         };
         // Go accepts other values too, so only its constants can be wrong.
         if ty.is_open() && !sql_values.is_short_list() {
-            let Some(example) = sql_values.beyond_missing(&reading.values) else {
-                return self.partly.push(Partly {
+            let Some(example) = sql_values.beyond_missing(&reading.values)? else {
+                self.partly.push(Partly {
                     sql: name.to_owned(),
                     rust: ty.name.clone(),
                     unread: Unreadable {
@@ -140,9 +166,11 @@ impl Pairs {
                         place: ty.place.clone(),
                     },
                 });
+                return Ok(());
             };
             let note = format!("example: only {} accepts {example}", self.code);
-            return self.findings.push(differ(vec![note]));
+            self.findings.push(differ(vec![note]));
+            return Ok(());
         }
         // Types keep the older answer, which is only that they are not checked.
         let ascii = reading.ascii.filter(|_| !item.is_type);
@@ -150,7 +178,7 @@ impl Pairs {
         if let Some(rust) = ascii {
             let mut notes = sql_values
                 .and(&Values::ascii())
-                .differences(&rust, self.code);
+                .differences(&rust, self.code)?;
             if !notes.is_empty() {
                 let what = match self.code {
                     "TypeScript" | "Java" | "Kotlin" => "an emoji twice",
@@ -160,16 +188,18 @@ impl Pairs {
                 notes.push(format!(
                     "{code} counts {what}, so this is only about ASCII texts"
                 ));
-                return self.findings.push(differ(notes));
+                self.findings.push(differ(notes));
+                return Ok(());
             }
         }
         if let Some(unread) = reading.unread {
-            let Some(example) = sql_values.beyond_missing(&reading.values) else {
-                return self.partly.push(Partly {
+            let Some(example) = sql_values.beyond_missing(&reading.values)? else {
+                self.partly.push(Partly {
                     sql: name.to_owned(),
                     rust: ty.name.clone(),
                     unread,
                 });
+                return Ok(());
             };
             let title = format!("cannot read the rule of the {} type {}", self.code, ty.name);
             let mut finding = not_checked(title, unread);
@@ -181,13 +211,16 @@ impl Pairs {
                     self.code
                 ),
             });
-            return self.findings.push(finding);
+            self.findings.push(finding);
+            return Ok(());
         }
-        let notes = sql_values.differences(&reading.values, self.code);
+        let notes = sql_values.differences(&reading.values, self.code)?;
         if notes.is_empty() {
-            return self.matches.push((name.to_owned(), ty.name.clone()));
+            self.matches.push((name.to_owned(), ty.name.clone()));
+        } else {
+            self.findings.push(differ(notes));
         }
-        self.findings.push(differ(notes));
+        Ok(())
     }
 
     /// Compare a column that has a rule of its own with the type of the field that holds it. The
@@ -324,7 +357,7 @@ impl Pairs {
         ty: &rust::RustType,
         places: Vec<(Place, String)>,
     ) -> Option<Finding> {
-        let mut sql_values = match schema.values(item) {
+        let sql_values = match schema.values(item) {
             Ok(values) => values,
             Err(err) => {
                 let title = format!("cannot compare {name}: cannot read its rule");
@@ -347,28 +380,36 @@ impl Pairs {
             // Other code turns one into the other.
             let why = sql_values
                 .differences(&reading.values, self.code)
+                .unwrap_or_default()
                 .join(", ");
             return Some(refused(name, item, &why, places));
         }
         let collation = item.stored();
-        if collation.ignores_capitals {
-            let is_same = |sql: &Values| {
-                let differences = sql.differences(&reading.values, self.code);
-                differences.is_empty()
+        let is_same = |sql: &Values| sql.differences(&reading.values, self.code) == Ok(Vec::new());
+        let was_same = !collation.ignores_capitals || is_same(&sql_values);
+        let (exact, loose) = collation.spelled_like(&reading.values, sql_values);
+        if reading.unread.is_none() && !was_same && is_same(&exact) {
+            let why = "only the capitals differ, and the database ignores them";
+            return Some(refused(name, item, why, places));
+        }
+        let compared = |values: &Values, is_loose: bool| {
+            let mut own = Self {
+                code: self.code,
+                ..Self::default()
             };
-            let was_same = is_same(&sql_values);
-            sql_values = collation.spelled_like(&reading.values, sql_values);
-            if reading.unread.is_none() && !was_same && is_same(&sql_values) {
-                let why = "only the capitals differ, and the database ignores them";
+            let reading = without_line_end(schema, item, reading.clone(), self.code, is_loose);
+            own.compare_pair((name, item), values, ty, reading);
+            own
+        };
+        let mut own = compared(&exact, false);
+        if loose != exact {
+            let other = compared(&loose, true);
+            if other.answer() != own.answer() {
+                let why = "only letters such as `é` differ, and the database can ignore that";
                 return Some(refused(name, item, why, places));
             }
+            own = other;
         }
-        let mut own = Self {
-            code: self.code,
-            ..Self::default()
-        };
-        let reading = without_line_end(schema, item, reading, self.code);
-        own.compare_pair((name, item), &sql_values, ty, reading);
         own.findings
             .iter_mut()
             .for_each(|finding| finding.places.extend(places.iter().cloned()));
@@ -392,18 +433,20 @@ fn without_line_end(
     item: &sql::Item,
     mut reading: rust::Reading,
     code: &str,
+    is_loose: bool,
 ) -> rust::Reading {
     let Some((strict, why)) = schema.values_without_line_end(item) else {
         return reading;
     };
-    let strict = item.stored().spelled_like(&reading.values, strict);
-    if reading.unread.is_none() && strict.differences(&reading.values, code).is_empty() {
+    let (exact, loose) = item.stored().spelled_like(&reading.values, strict);
+    let strict = if is_loose { loose } else { exact };
+    if reading.unread.is_none() && strict.differences(&reading.values, code) == Ok(Vec::new()) {
         reading.unread = Some(why);
     }
     let strict = strict.and(&Values::ascii());
     reading.ascii = reading
         .ascii
-        .filter(|ascii| !strict.differences(ascii, code).is_empty());
+        .filter(|ascii| strict.differences(ascii, code) != Ok(Vec::new()));
     reading
 }
 

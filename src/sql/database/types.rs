@@ -81,7 +81,7 @@ pub(super) fn mysql_type(data_type: &DataType) -> ValueType {
             let words = members.iter().map(|member| match member {
                 EnumMember::Name(word) | EnumMember::NamedValue(word, _) => word.clone(),
             });
-            texts(Rule::listed(words))
+            texts(Rule::loosely_listed(words))
         }
         Type::Varchar(length)
         | Type::Nvarchar(length)

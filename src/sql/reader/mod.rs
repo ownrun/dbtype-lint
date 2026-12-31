@@ -108,6 +108,13 @@ impl Reader<'_> {
         Ok(())
     }
 
+    fn listed(&self, words: impl IntoIterator<Item = String>) -> Rule {
+        match self.collation.is_loose() {
+            true => Rule::loosely_listed(words),
+            false => Rule::listed(words),
+        }
+    }
+
     pub(super) fn text(&self, expr: &Expr) -> Result<String, Unreadable> {
         match bare(expr) {
             Expr::Value(value) => match &value.value {
@@ -457,7 +464,7 @@ impl Reader<'_> {
                     self.needs_capitals(expr, &words.concat())?;
                     self.except(words)
                 } else {
-                    Rule::listed(words)
+                    self.listed(words)
                 })
             }
             // pg_dump writes IN and NOT IN like this.
@@ -542,7 +549,7 @@ impl Reader<'_> {
                 );
                 Ok(Rule::every(Set::of(|c| !c.is_ascii_lowercase())))
             }
-            Op::Eq => Ok(Rule::listed([self.text(right)?])),
+            Op::Eq => Ok(self.listed([self.text(right)?])),
             Op::NotEq => Ok(match self.text(right)? {
                 text if text.is_empty() && self.collation.ignores_last_spaces => {
                     Rule::beyond(self.space())
