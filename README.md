@@ -46,7 +46,7 @@ The exit code is 1 if there is a finding.
 **3. Add it to GitHub Actions,** after `actions/checkout`:
 
 ```yaml
-- uses: ownrun/dbtype-lint@v0.8.13
+- uses: ownrun/dbtype-lint@v0.8.14
   with:
     migrations: migrations
     rust: src
