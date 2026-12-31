@@ -403,7 +403,7 @@ fn can_hold(schema: &Schema, name: &str, text: &str) -> bool {
     let Ok(Values::Text(rule)) = schema.values(item) else {
         return true;
     };
-    item.collation.accepts(&rule, text)
+    item.collation.finds(&rule, text)
 }
 
 pub(super) fn wrong(

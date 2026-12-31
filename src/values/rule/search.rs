@@ -207,7 +207,11 @@ type Position = (Vec<Option<Progress>>, Option<String>);
 /// Characters that no set tells apart lead to the same state, so one of them stands for all.
 /// shortcut: ten or more rules that each look for another character anywhere in the text take all the
 /// memory, as each set of characters found so far is a state. Stop and say so if a real table has them.
-fn shortest(a: &Rule, b: &Rule, wanted: impl Fn(bool, bool) -> bool) -> Option<(String, usize)> {
+pub(super) fn shortest(
+    a: &Rule,
+    b: &Rule,
+    wanted: impl Fn(bool, bool) -> bool,
+) -> Option<(String, usize)> {
     if a == b {
         return None;
     }

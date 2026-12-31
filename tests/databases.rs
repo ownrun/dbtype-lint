@@ -391,6 +391,11 @@ fn words_with_other_capitals_can_fit() -> anyhow::Result<()> {
     for expected in [
         "not checked: cannot compare codes.large: only the capitals differ",
         "differ: codes.fewer and Fewer accept different values",
+        "not checked: cannot compare codes.twice: only the capitals differ",
+        "= value: only SQL has `ABC`, `DEF`",
+        "differ: codes.refused and Small accept different values",
+        "differ: the default of codes.pattern breaks its own rule",
+        "differ: the default of codes.accent breaks its own rule",
         "match: codes.fine and Small",
         "differ: the default of codes.wrong breaks its own rule",
         "differ: the default of codes.exact breaks its own rule",
@@ -398,7 +403,19 @@ fn words_with_other_capitals_can_fit() -> anyhow::Result<()> {
         assert!(text.contains(expected), "{expected}: {text}");
     }
     assert!(!text.contains("the default of codes.fine"), "{text}");
+    assert!(!text.contains("the default of codes.twice"), "{text}");
     assert!(!text.contains("differ: codes.counted"), "{text}");
+    let arguments = ["--database", "mysql", "--sql", "stored.sql"];
+    let arguments = [&arguments[..], &["--rust", "stored.rs", "--verbose"]].concat();
+    let (_, text) = lint("words", &arguments)?;
+    for expected in [
+        "match: tasks.state and State",
+        "partly: tasks.year accepts all that Year accepts",
+        "tasks.state can never hold `OLD`",
+        "1 match, 1 partly, 1 differ, 0 missing, 0 unnamed, 0 not checked",
+    ] {
+        assert!(text.contains(expected), "{expected}: {text}");
+    }
     Ok(())
 }
 

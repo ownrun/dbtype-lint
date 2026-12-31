@@ -313,7 +313,7 @@ impl Schema {
             checks.collect(),
             default,
         );
-        item.compare_with(self.database.collation(options.clone(), collation));
+        item.collation = self.database.collation(options.clone(), collation);
         item.takes_null = Database::takes_null(&column.data_type, options.clone());
         item.is_filled = self.database.fills(&column.data_type, options.clone());
         item.is_computed = is_computed(options.clone());
