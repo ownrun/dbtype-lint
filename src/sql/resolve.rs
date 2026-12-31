@@ -63,7 +63,7 @@ impl Schema {
             value = expr;
         }
         let refused = match self.values(item).ok()? {
-            Values::Text(rule) => !rule.accepts(&reader.text(value).ok()?),
+            Values::Text(rule) => !item.collation.accepts(&rule, &reader.text(value).ok()?),
             Values::Number(amounts) => !amounts.has(reader.amount(value).ok()?),
             Values::Bytes(_) => false,
         };

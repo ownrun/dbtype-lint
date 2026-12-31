@@ -142,13 +142,27 @@ impl Rule {
     }
 
     /// The same with every word in lower case.
-    pub fn without_capitals(&self) -> Self {
-        let lower = |words: &BTreeSet<String>| words.iter().map(|w| w.to_lowercase()).collect();
-        let cases = self.0.iter().map(|case| Case {
-            listed: case.listed.as_ref().map(lower),
-            except: lower(&case.except),
-            apart: case.apart.iter().map(Self::without_capitals).collect(),
-            ..case.clone()
+    /// The words in small letters. In a database that ignores capitals, a word stands for every way to
+    /// write it, and stays if one of them fits the rest of the rule. In code, it has to fit itself.
+    pub fn without_capitals(&self, is_sql: bool) -> Self {
+        let lower = |word: &String| word.to_lowercase();
+        let cases = self.0.iter().map(|case| {
+            let Some(words) = &case.listed else {
+                return Case {
+                    except: case.except.iter().map(lower).collect(),
+                    apart: (case.apart.iter())
+                        .map(|rule| rule.without_capitals(is_sql))
+                        .collect(),
+                    ..case.clone()
+                };
+            };
+            let words = words
+                .iter()
+                .filter(|word| case.accepts(word) || (is_sql && case.fits_other_capitals(word)));
+            Case {
+                listed: Some(words.map(lower).collect()),
+                ..Case::any()
+            }
         });
         Self(cases.collect())
     }
@@ -299,6 +313,23 @@ impl From<Case> for Rule {
 }
 
 impl Case {
+    /// Whether the word fits all but the list if some letters are written large or small.
+    fn fits_other_capitals(&self, word: &str) -> bool {
+        let pattern = format!("^(?i:{})$", regex_syntax::escape(word));
+        let pattern = regex_syntax::parse(&pattern).ok();
+        // If that cannot be read, nothing is said against the word.
+        pattern
+            .and_then(|hir| Pattern::new(&hir))
+            .is_none_or(|pattern| {
+                let case = Self {
+                    listed: None,
+                    ..self.clone()
+                };
+                let texts = Rule::from(case).and(&Rule::pattern(pattern, true));
+                beyond(&texts, &Rule(Vec::new())).is_some()
+            })
+    }
+
     /// Whether there is a text of more characters.
     fn is_longer_than(&self, limit: usize) -> bool {
         if self.longest().is_some_and(|longest| longest <= limit) {
@@ -373,6 +404,8 @@ impl Case {
             rest: self.rest.and(&other.rest),
             last: self.last.and(&other.last),
             beyond: [&self.beyond[..], &other.beyond[..]].concat(),
+            // shortcut: in a database that ignores capitals, a word in both lists is lost if they write
+            // it with other capitals. Compare them in small letters if a real column has two lists.
             listed: match (&self.listed, &other.listed) {
                 (Some(a), Some(b)) => Some(a.intersection(b).cloned().collect()),
                 (a, b) => a.clone().or_else(|| b.clone()),

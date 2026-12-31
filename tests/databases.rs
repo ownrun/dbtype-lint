@@ -382,6 +382,26 @@ fn words_that_other_rules_refuse_are_not_guessed() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `IN` takes a word with other capitals, but only as far as the other rules do.
+#[test]
+fn words_with_other_capitals_can_fit() -> anyhow::Result<()> {
+    let arguments = ["--database", "sqlite", "--sql", "nocase.sql"];
+    let arguments = [&arguments[..], &["--rust", "nocase.rs", "--verbose"]].concat();
+    let (_, text) = lint("words", &arguments)?;
+    for expected in [
+        "not checked: cannot compare codes.large: only the capitals differ",
+        "differ: codes.fewer and Fewer accept different values",
+        "match: codes.fine and Small",
+        "differ: the default of codes.wrong breaks its own rule",
+        "differ: the default of codes.exact breaks its own rule",
+    ] {
+        assert!(text.contains(expected), "{expected}: {text}");
+    }
+    assert!(!text.contains("the default of codes.fine"), "{text}");
+    assert!(!text.contains("differ: codes.counted"), "{text}");
+    Ok(())
+}
+
 /// A generated rule can have thousands of parts.
 #[test]
 fn a_very_long_rule_is_read() -> anyhow::Result<()> {

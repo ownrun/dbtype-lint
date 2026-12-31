@@ -355,8 +355,9 @@ impl Pairs {
                 .differences(&reading.values, self.code)
                 .is_empty()
         {
-            sql_values = sql_values.without_capitals();
-            reading.values = reading.values.without_capitals();
+            sql_values = sql_values.without_capitals(true);
+            reading.values = reading.values.without_capitals(false);
+            reading.ascii = reading.ascii.map(|ascii| ascii.without_capitals(false));
             if reading.unread.is_none()
                 && sql_values
                     .differences(&reading.values, self.code)

@@ -403,11 +403,7 @@ fn can_hold(schema: &Schema, name: &str, text: &str) -> bool {
     let Ok(Values::Text(rule)) = schema.values(item) else {
         return true;
     };
-    if item.collation.ignores_capitals {
-        let rule = rule.without_capitals();
-        return rule.accepts(&text.to_lowercase()) || rule.accepts(&text.to_uppercase());
-    }
-    rule.accepts(text)
+    item.collation.accepts(&rule, text)
 }
 
 pub(super) fn wrong(

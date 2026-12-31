@@ -1,7 +1,7 @@
 mod common;
 
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use common::lint;
 
@@ -668,5 +668,21 @@ fn the_linter_needs_a_schema_or_migrations() -> anyhow::Result<()> {
     ])?;
     let text = String::from_utf8(both.stdout)?;
     assert!(text.contains("\n5 match, "), "{text}");
+    Ok(())
+}
+
+/// As with `dbtype-lint ... | head -1`.
+#[test]
+fn a_reader_that_stops_early_is_no_error() -> anyhow::Result<()> {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_dbtype-lint"))
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/words"))
+        .args(["--sql", "nocase.sql", "--rust", "nocase.rs", "--verbose"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    drop(child.stdout.take());
+    let output = child.wait_with_output()?;
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(String::from_utf8(output.stderr)?, "");
     Ok(())
 }
