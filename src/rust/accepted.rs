@@ -27,8 +27,8 @@ impl Crate {
     pub fn values_beside(&self, ty: &RustType, sql: &Values) -> Result<Reading, Unreadable> {
         if let Definition::Choices { all, more } = &ty.definition
             && sql.kind() == all.kind()
-            && sql.beyond_missing(all).is_none()
-            && more.beyond_missing(sql).is_none()
+            && sql.beyond_missing(all) == Ok(None)
+            && more.beyond_missing(sql) == Ok(None)
         {
             return Ok(Reading::exact(sql.clone()));
         }
@@ -37,7 +37,7 @@ impl Crate {
         };
         let shares = |way: &&Values| {
             let both = way.and(sql);
-            way.kind() == sql.kind() && both.none().beyond_missing(&both).is_some()
+            way.kind() == sql.kind() && both.none().beyond_missing(&both) != Ok(None)
         };
         let mut near = ways.iter().filter(shares);
         match (near.next(), near.next()) {
@@ -104,7 +104,7 @@ impl Crate {
         }
         let read = self.made_values(ty, item, &base, &outer)?;
         // This takes minutes for a large length.
-        let is_narrower = || read.values.beyond_missing(&base.values).is_some();
+        let is_narrower = || read.values.beyond_missing(&base.values) != Ok(None);
         match skipped_check(item) {
             Some((span, what)) if is_narrower() => Ok(Reading {
                 unread: Some(Unreadable {

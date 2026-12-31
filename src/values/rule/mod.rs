@@ -12,7 +12,8 @@ use crate::values::amount::Amounts;
 use crate::values::pattern::Pattern;
 
 pub use difference::{differences, quoted};
-pub use search::{beyond, first_difference};
+pub use search::{TooLarge, beyond, first_difference};
+use search::{alphabet, shortest};
 pub use set::Set;
 
 /// Which texts a type accepts: those that fit at least one case.
@@ -309,6 +310,9 @@ impl Case {
             }
             _ => {}
         }
+        if self.has_long_text(limit) {
+            return true;
+        }
         // shortcut: the search takes seconds for large rules, so they are not compared, and neither
         // are those with rules kept apart. Look for the length alone, without the text, if one is
         // missed.
@@ -319,7 +323,28 @@ impl Case {
             return false;
         }
         let short = Rule::length(0, Some(limit));
-        beyond(&self.clone().into(), &short).is_some()
+        matches!(beyond(&self.clone().into(), &short), Ok(Some(_)))
+    }
+
+    /// Whether the shortest text of the rule still fits with one character that comes very often. This
+    /// finds most long texts, and is much faster than the search for one.
+    fn has_long_text(&self, limit: usize) -> bool {
+        if limit > 1000 {
+            return false;
+        }
+        let rule = Rule::from(self.clone());
+        let Ok(Some((short, _))) = shortest(&rule, &Rule(Vec::new()), |a, _| a) else {
+            return false;
+        };
+        let letters = alphabet(&[self]);
+        let mut places = short.char_indices().map(|(at, _)| at).chain([short.len()]);
+        places.any(|at| {
+            let (before, after) = short.split_at(at);
+            letters.iter().any(|c| {
+                let many = c.to_string().repeat(limit + 1);
+                self.accepts(&format!("{before}{many}{after}"))
+            })
+        })
     }
 
     fn longest(&self) -> Option<usize> {

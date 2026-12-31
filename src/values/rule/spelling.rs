@@ -27,10 +27,54 @@ fn spellings(text: &str, fold: Fold<'_>) -> Option<Rule> {
     Some(Rule::pattern(pattern, true))
 }
 
+/// Whether every collation of MySQL and MariaDB that ignores capitals tells this small letter from
+/// all others like it. The others can be equal to such letters, such as `é` to `e`.
+/// shortcut: those for Latin, Lithuanian and Latvian also take `i` for `j` or `y`. Look at the name of
+/// the collation if a real table has one of them.
+fn is_plain(c: char) -> bool {
+    match c {
+        'й' | 'ς' => false,
+        ' '..='~' | 'а'..='я' | 'α'..='ω' | '一'..='鿿' | '가'..='힣' => true,
+        _ => false,
+    }
+}
+
+/// Whether a database can take the texts for the same. MySQL takes `é` for `e`, `ß` for `ss` and `…`
+/// for `...`, but that depends on the collation. So a letter that is not plain can stand for others.
+fn may_be_equal(a: &str, b: &str) -> bool {
+    const MOST: usize = 4;
+    let [a, b] = [a, b].map(|text| text.to_lowercase().chars().collect::<Vec<_>>());
+    if a.iter().chain(&b).copied().all(is_plain) {
+        return a == b;
+    }
+    // Whether the first characters of both, as many as the place says, can be the same.
+    let mut fits = vec![vec![false; b.len() + 1]; a.len() + 1];
+    fits[0][0] = true;
+    for i in 0..=a.len() {
+        for j in 0..=b.len() {
+            if !fits[i][j] {
+                continue;
+            }
+            let (own, other) = (a.get(i), b.get(j));
+            if own.is_some() && own == other {
+                fits[i + 1][j + 1] = true;
+            }
+            if own.is_some_and(|c| !is_plain(*c)) {
+                (j..=b.len().min(j + MOST)).for_each(|to| fits[i + 1][to] = true);
+            }
+            if other.is_some_and(|c| !is_plain(*c)) {
+                (i..=a.len().min(i + MOST)).for_each(|to| fits[to][j + 1] = true);
+            }
+        }
+    }
+    fits[a.len()][b.len()]
+}
+
 impl Rule {
     /// The shortest text of the rule.
     fn example(&self) -> Option<String> {
-        Some(shortest(self, &Self(Vec::new()), |a, _| a)?.0)
+        let found = shortest(self, &Self(Vec::new()), |a, _| a).ok()?;
+        Some(found?.0)
     }
 
     /// What is left of the rule for the spellings of one text.
@@ -59,8 +103,15 @@ impl Rule {
     pub fn takes_a_spelling(&self, text: &str, fold: Fold<'_>) -> bool {
         let rule = self.about(text, fold);
         // If a spelling cannot be looked for, nothing is said against the text.
-        let is_found = |all: Rule| rule.and(&all).example().is_some();
+        let is_found =
+            |all: Rule| shortest(&rule.and(&all), &Self(Vec::new()), |a, _| a) != Ok(None);
         rule.accepts(text) || (!rule.0.is_empty() && spellings(text, fold).is_none_or(is_found))
+    }
+
+    /// The words of the lists that the database can take for the same as this text.
+    pub fn similar(&self, text: &str) -> impl Iterator<Item = &String> {
+        let words = self.words().into_iter();
+        words.filter(move |word| may_be_equal(word, text))
     }
 
     fn words(&self) -> Vec<&String> {
@@ -73,11 +124,24 @@ impl Rule {
     }
 
     /// The same rule with the words of its lists in the spellings of the code, if the database takes
-    /// those. Then the rules can be compared exactly.
-    pub fn spelled_like(&self, code: &Self, fold: Fold<'_>) -> Self {
+    /// those. Then the rules can be compared exactly. With `is_loose`, words that the database only
+    /// may take for the same count too.
+    pub fn spelled_like(&self, code: &Self, fold: Fold<'_>, is_loose: bool) -> Self {
         let mut known: BTreeMap<String, BTreeSet<&String>> = BTreeMap::new();
         for word in code.words() {
             known.entry(fold(word)).or_default().insert(word);
+        }
+        if is_loose {
+            let own: BTreeSet<_> = self.words().into_iter().map(|word| fold(word)).collect();
+            let others = code.words().into_iter().map(|word| (fold(word), word));
+            let others: Vec<_> = others.filter(|(folded, _)| !own.contains(folded)).collect();
+            for word in own {
+                let similar = others
+                    .iter()
+                    .filter(|(other, _)| may_be_equal(&word, other));
+                let similar: Vec<_> = similar.map(|(_, written)| *written).collect();
+                known.entry(word).or_default().extend(similar);
+            }
         }
         self.spelled(code, &known, fold)
     }
@@ -97,7 +161,7 @@ impl Rule {
             })
         });
         let rests: Vec<_> = rests.collect();
-        // The words that the code has too, in its spellings.
+        // The words that the code has too, in its spellings, and what all spellings have in common.
         let shared = self.0.iter().zip(&rests).map(|(case, rest)| {
             let words = case.listed.iter().flatten().flat_map(|word| {
                 let folded = fold(word);
@@ -106,17 +170,19 @@ impl Rule {
                 let written = known.get(&folded).into_iter().flatten().copied().cloned();
                 let mut all: Vec<_> = written.chain(others).collect();
                 all.retain(|text| code.accepts(text) && rest.accepts(text));
-                all
+                all.into_iter().map(move |text| (folded.clone(), text))
             });
-            words.collect::<BTreeSet<_>>()
+            words.collect::<Vec<_>>()
         });
         let shared: Vec<_> = shared.collect();
-        let mut seen: BTreeSet<_> = shared.iter().flatten().map(|word| fold(word)).collect();
+        let found = shared.iter().flatten().map(|(folded, _)| folded.clone());
+        let mut seen: BTreeSet<_> = found.collect();
         let cases = self.0.iter().zip(rests).zip(shared);
-        let cases = cases.flat_map(|((case, rest), mut listed)| {
+        let cases = cases.flat_map(|((case, rest), shared)| {
             let Some(words) = &case.listed else {
                 return rest.0;
             };
+            let mut listed: BTreeSet<_> = shared.into_iter().map(|(_, text)| text).collect();
             for word in words {
                 let folded = fold(word);
                 if seen.contains(&folded) {

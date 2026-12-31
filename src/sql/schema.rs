@@ -238,7 +238,7 @@ impl Schema {
         swap(item);
         // A type that is not in the files, such as `pg_catalog.text`, leaves the `CHECK` as it is.
         matches!((first, later), (Ok(first), Ok(later))
-            if first.beyond_missing(&later).is_some() || later.beyond_missing(&first).is_some())
+            if first.beyond_missing(&later) != Ok(None) || later.beyond_missing(&first) != Ok(None))
     }
 
     fn create_table(&mut self, path: &Arc<Path>, table: &CreateTable) {

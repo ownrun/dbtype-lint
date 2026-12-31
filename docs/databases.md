@@ -25,6 +25,8 @@ The same SQL can mean something else in another database, and the linter knows t
 
 - If a database ignores capitals, and the lists of a `CHECK` and of the code differ only in them, the column is
   `not checked`. An `enum` of MySQL is `differ` then. `name <> 'admin'` is `not checked`, as it refuses `Admin` too.
+- MySQL can also take `é` for `e` and `ß` for `ss`. That depends on the collation, so if only such letters differ, the
+  column is `not checked`.
 - In MySQL, `length(name) <= 20` counts bytes, so it is `not checked`.
 - In MySQL, `REGEXP '^[a-z]+$'` also accepts a line end after the text. If only that differs, the pair is `partly`.
   With `\\z` for `$` it is a `match`.

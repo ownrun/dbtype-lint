@@ -1,0 +1,64 @@
+pub struct Places {
+    pub same: Same,
+    pub fewer: Fewer,
+    pub other: Other,
+    pub exact: Exact,
+}
+
+pub struct Same(String);
+
+impl TryFrom<String> for Same {
+    type Error = ();
+
+    fn try_from(text: String) -> Result<Self, ()> {
+        if !matches!(text.as_str(), "cafe" | "strasse") {
+            return Err(());
+        }
+        Ok(Self(text))
+    }
+}
+
+pub struct Fewer(String);
+
+impl TryFrom<String> for Fewer {
+    type Error = ();
+
+    fn try_from(text: String) -> Result<Self, ()> {
+        if !matches!(text.as_str(), "cafe") {
+            return Err(());
+        }
+        Ok(Self(text))
+    }
+}
+
+pub struct Other(String);
+
+impl TryFrom<String> for Other {
+    type Error = ();
+
+    fn try_from(text: String) -> Result<Self, ()> {
+        if !matches!(text.as_str(), "школа" | "дача") {
+            return Err(());
+        }
+        Ok(Self(text))
+    }
+}
+
+pub struct Exact(String);
+
+impl TryFrom<String> for Exact {
+    type Error = ();
+
+    fn try_from(text: String) -> Result<Self, ()> {
+        if !matches!(text.as_str(), "cafe") {
+            return Err(());
+        }
+        Ok(Self(text))
+    }
+}
+
+pub fn find() {
+    sqlx::query("SELECT 1 FROM places WHERE same = 'strasse'");
+    sqlx::query("SELECT 1 FROM places WHERE same = 'bar'");
+    sqlx::query("SELECT 1 FROM places WHERE dots = 'wait...'");
+}

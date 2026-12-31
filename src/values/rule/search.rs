@@ -161,6 +161,13 @@ impl Case {
         own.chain(apart.flat_map(Self::words)).collect()
     }
 
+    /// About how much there is to remember for each text.
+    fn size(&self) -> usize {
+        let parts = self.splits.iter().flat_map(|one| [&one.before, &one.after]);
+        let cases = parts.chain(&self.apart).flat_map(|rule| &rule.0);
+        1 + self.patterns.len() + cases.map(Self::size).sum::<usize>()
+    }
+
     /// The numbers in the rule. Only at them, a step or an end depends on the position.
     fn limits(&self) -> Vec<usize> {
         let parts = self.splits.iter().flat_map(|s| [&s.before, &s.after]);
@@ -196,6 +203,30 @@ impl Case {
     }
 }
 
+/// One character for each group that the rules do not tell apart.
+pub(super) fn alphabet(cases: &[&Case]) -> Vec<char> {
+    let words = cases.iter().flat_map(|case| case.words());
+    let letters: BTreeSet<char> = words.flat_map(|word| word.chars()).collect();
+    let letters = letters.into_iter().map(u32::from);
+    let letters = letters.map(|c| Set::new([(c, c)]));
+    let sets = cases.iter().flat_map(|case| case.sets()).chain(letters);
+    let all = sets.fold(vec![Set::all()], |classes: Vec<Set>, set| {
+        classes
+            .iter()
+            .flat_map(|class| [class.and(&set), class.minus(&set)])
+            .filter(|class| !class.is_empty())
+            .collect()
+    });
+    all.iter().filter_map(Set::sample).collect()
+}
+
+/// How much the search may remember, about 500 MB.
+const MOST: usize = 2_000_000;
+
+/// The search would need too much memory, so nothing can be said.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TooLarge;
+
 /// The progress in each case of the first rule and then of the second.
 type Position = (Vec<Option<Progress>>, Option<String>);
 
@@ -205,34 +236,29 @@ type Position = (Vec<Option<Progress>>, Option<String>);
 ///
 /// Reads both rules side by side, one character at a time, and keeps each different state once.
 /// Characters that no set tells apart lead to the same state, so one of them stands for all.
-/// shortcut: ten or more rules that each look for another character anywhere in the text take all the
-/// memory, as each set of characters found so far is a state. Stop and say so if a real table has them.
+/// Rules that each look for another character anywhere in the text double the states, as each set of
+/// characters found so far is one. So it gives up at some size.
 pub(super) fn shortest(
     a: &Rule,
     b: &Rule,
     wanted: impl Fn(bool, bool) -> bool,
-) -> Option<(String, usize)> {
+) -> Result<Option<(String, usize)>, TooLarge> {
+    shortest_within(a, b, wanted, MOST)
+}
+
+fn shortest_within(
+    a: &Rule,
+    b: &Rule,
+    wanted: impl Fn(bool, bool) -> bool,
+    most: usize,
+) -> Result<Option<(String, usize)>, TooLarge> {
     if a == b {
-        return None;
+        return Ok(None);
     }
     let cases: Vec<&Case> = a.0.iter().chain(&b.0).collect();
+    let size: usize = cases.iter().map(|case| case.size()).sum();
     let words: BTreeSet<&String> = cases.iter().flat_map(|case| case.words()).collect();
-    let letters: BTreeSet<char> = words.iter().flat_map(|word| word.chars()).collect();
-    let letters = letters.into_iter().map(u32::from);
-    let letters = letters.map(|c| Set::new([(c, c)]));
-    let sets = cases.iter().flat_map(|case| case.sets());
-    let alphabet: Vec<char> = sets
-        .chain(letters)
-        .fold(vec![Set::all()], |classes: Vec<Set>, set| {
-            classes
-                .iter()
-                .flat_map(|class| [class.and(&set), class.minus(&set)])
-                .filter(|class| !class.is_empty())
-                .collect()
-        })
-        .iter()
-        .filter_map(Set::sample)
-        .collect();
+    let alphabet = alphabet(&cases);
 
     // Behind the largest number in the rules, a step no longer depends on the position. A state
     // that was there before leads to nothing new, and there are only so many states.
@@ -277,10 +303,13 @@ pub(super) fn shortest(
             let before = |(at, _): &(usize, char)| texts.get(*at);
             let all = std::iter::successors(last.and_then(|at| texts.get(at)), |one| before(one));
             let text: Vec<_> = all.map(|(_, c)| *c).collect();
-            return Some((text.into_iter().rev().collect(), count));
+            return Ok(Some((text.into_iter().rev().collect(), count)));
         }
         let mut next = BTreeMap::new();
-        states.iter().for_each(|((progress, word), last)| {
+        for ((progress, word), last) in &states {
+            if (next.len() + seen.len()) * size > most {
+                return Err(TooLarge);
+            }
             alphabet.iter().for_each(|c| {
                 let progress: Vec<_> = cases
                     .iter()
@@ -303,28 +332,32 @@ pub(super) fn shortest(
                     Some(texts.len() - 1)
                 });
             });
-        });
-        count = count.checked_add(1)?;
+        }
+        let Some(longer) = count.checked_add(1) else {
+            return Ok(None);
+        };
+        count = longer;
         if count > largest {
             next.retain(|position, _| seen.insert(position.clone()));
         }
         states = next;
     }
-    None
+    Ok(None)
 }
 
 /// The shortest text that only one of the rules accepts, and its length. Nothing if the rules are
 /// equal.
-pub fn first_difference(a: &Rule, b: &Rule) -> Option<(String, usize)> {
+pub fn first_difference(a: &Rule, b: &Rule) -> Result<Option<(String, usize)>, TooLarge> {
     shortest(a, b, |a, b| a != b)
 }
 
 /// The shortest text that the first rule accepts and the second does not, in words.
-pub fn beyond(a: &Rule, b: &Rule) -> Option<String> {
+pub fn beyond(a: &Rule, b: &Rule) -> Result<Option<String>, TooLarge> {
     if *b == Rule::any() {
-        return None;
+        return Ok(None);
     }
-    shortest(a, b, |a, b| a && !b).map(|(text, count)| quoted(&text, count))
+    let found = shortest(a, b, |a, b| a && !b)?;
+    Ok(found.map(|(text, count)| quoted(&text, count)))
 }
 
 #[cfg(test)]
@@ -384,6 +417,31 @@ mod tests {
         }
     }
 
+    /// Each set of letters found so far is a state.
+    #[test]
+    fn the_search_stops_at_a_size() {
+        let find = |c| pattern(&format!("{c}"), true);
+        let all = ('a'..='h').fold(Rule::any(), |all, c| all.and(&find(c)));
+        let search = |most| shortest_within(&all, &Rule(Vec::new()), |a, _| a, most);
+        assert_eq!(search(1_000), Err(TooLarge));
+        let found = search(1_000_000).ok().flatten();
+        assert_eq!(found.map(|(_, count)| count), Some(8));
+    }
+
+    /// The length is also known if there are too many rules to join them.
+    #[test]
+    fn many_rules_can_need_a_long_text() {
+        let word = |at: u32| char::from_u32(u32::from('a') + at).unwrap_or('a');
+        let start = |at| pattern(&format!("^{}", word(at)), false);
+        let open = (0..12).fold(Rule::any(), |all, at| {
+            all.and(&start(at).or(&pattern("z$", true)))
+        });
+        assert!(open.0.iter().any(|case| !case.apart.is_empty()));
+        assert!(open.is_longer_than(5));
+        assert!(!open.and(&Rule::length(0, Some(5))).is_longer_than(5));
+        assert!(open.and(&Rule::length(0, Some(6))).is_longer_than(5));
+    }
+
     /// Compare many pairs of small rules with the answers for every text they can accept.
     #[test]
     fn rules_are_equal_exactly_when_all_answers_are() {
@@ -436,8 +494,9 @@ mod tests {
                 .skip(a_answers.iter().filter(|yes| **yes).count() % 10)
                 .step_by(10)
                 .for_each(|(b_answers, b)| match first_difference(a, b) {
-                    None => assert_eq!(a_answers, b_answers, "{a:?}\n{b:?}"),
-                    Some((text, _)) => {
+                    Err(TooLarge) => assert_eq!(Some(a), None, "{b:?}"),
+                    Ok(None) => assert_eq!(a_answers, b_answers, "{a:?}\n{b:?}"),
+                    Ok(Some((text, _))) => {
                         assert_ne!(a.accepts(&text), b.accepts(&text), "{text:?}\n{a:?}\n{b:?}");
                     }
                 });
@@ -474,13 +533,13 @@ mod tests {
             assert_eq!(all.accepts(&text), expected, "{text:?}");
         }
         let turned: Vec<_> = parts.iter().rev().cloned().collect();
-        assert_eq!(first_difference(&all, &join(&turned)), None);
+        assert_eq!(first_difference(&all, &join(&turned)), Ok(None));
         for left_out in 0..parts.len() {
             let mut fewer = parts.to_vec();
             let gone = fewer.remove(left_out);
             let example = shortest(&join(&fewer), &all, |a, b| a && !b);
             // Only the text says which of them it is about.
-            if let Some((text, _)) = example {
+            if let Ok(Some((text, _))) = example {
                 assert!(!gone.accepts(&text), "{text:?}");
                 assert!(fewer.iter().all(|one| one.accepts(&text)), "{text:?}");
             } else {
@@ -500,7 +559,7 @@ mod tests {
         ] {
             let (short, written) = (pattern(short, true), pattern(written, true));
             assert_ne!(short, Rule::any());
-            assert_eq!(first_difference(&short, &written), None);
+            assert_eq!(first_difference(&short, &written), Ok(None));
         }
     }
 
@@ -509,9 +568,14 @@ mod tests {
     fn long_and_open_ended_rules_are_compared() {
         let set = |chars: &'static str| Set::of(|c| chars.contains(c));
         let open = Rule::every(set("ab"));
-        assert_eq!(first_difference(&open, &open.clone()), None);
+        assert_eq!(first_difference(&open, &open.clone()), Ok(None));
         let limited = open.and(&Rule::length(0, Some(4096)));
-        let count = |a: &Rule, b: &Rule| first_difference(a, b).map(|(_, count)| count);
+        let count = |a: &Rule, b: &Rule| {
+            first_difference(a, b)
+                .ok()
+                .flatten()
+                .map(|(_, count)| count)
+        };
         assert_eq!(count(&open, &limited), Some(4097));
         // These took minutes, or had no end.
         let most = usize::MAX;
@@ -522,7 +586,10 @@ mod tests {
             let (even, third) = (even.and(&limited), third.and(&limited));
             let long = Rule::length(long - 100, None);
             let both = pattern("^(a{6})*$", true).and(&limited).and(&long);
-            assert_eq!(first_difference(&even.and(&third).and(&long), &both), None);
+            assert_eq!(
+                first_difference(&even.and(&third).and(&long), &both),
+                Ok(None)
+            );
         }
         // Behind the first limit, the states of the shorter rule are still there for a moment.
         let hex = pattern("^([0-9a-f]{2})*$", true).and(&Rule::length(0, Some(1_000_000_000)));
@@ -544,11 +611,14 @@ mod tests {
             .and(&Rule::beyond(set("a")))
             .and(&Rule::beyond(set("b")));
         let once = open.and(&Rule::beyond(set("a")));
-        let (text, _) = first_difference(&twice, &once).unwrap_or_default();
+        let (text, _) = first_difference(&twice, &once)
+            .ok()
+            .flatten()
+            .unwrap_or_default();
         assert_ne!(twice.accepts(&text), once.accepts(&text));
         // A list and a pattern can be the same rule.
         let list = Rule::listed(["a".to_owned(), "b".to_owned()]);
         let short = Rule::every(set("ab")).and(&Rule::length(1, Some(1)));
-        assert_eq!(first_difference(&list, &short), None);
+        assert_eq!(first_difference(&list, &short), Ok(None));
     }
 }

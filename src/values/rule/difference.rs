@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::values::rule::{Case, Rule, Set, beyond, first_difference};
+use crate::values::rule::{Case, Rule, Set, TooLarge, beyond, first_difference};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Shape {
@@ -98,16 +98,16 @@ pub fn quoted(text: &str, count: usize) -> String {
 }
 
 /// What differs between two rules, in words. Empty if they accept the same texts.
-pub fn differences(sql: &Rule, rust: &Rule, code: &str) -> Vec<String> {
-    let examples: Vec<_> = [("SQL", beyond(sql, rust)), (code, beyond(rust, sql))]
+pub fn differences(sql: &Rule, rust: &Rule, code: &str) -> Result<Vec<String>, TooLarge> {
+    let examples: Vec<_> = [("SQL", beyond(sql, rust)?), (code, beyond(rust, sql)?)]
         .into_iter()
         .filter_map(|(side, text)| Some(format!("example: only {side} accepts {}", text?)))
         .collect();
     if examples.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
-    if first_difference(sql, &Rule::any()).is_none() {
-        return vec!["SQL allows every text".to_owned()];
+    if first_difference(sql, &Rule::any()) == Ok(None) {
+        return Ok(vec!["SQL allows every text".to_owned()]);
     }
     let mut found = match (&sql.0[..], &rust.0[..]) {
         ([sql], [rust])
@@ -121,7 +121,7 @@ pub fn differences(sql: &Rule, rust: &Rule, code: &str) -> Vec<String> {
         _ => Vec::new(),
     };
     found.extend(examples);
-    found
+    Ok(found)
 }
 
 fn describe(sql: &Normal, rust: &Normal, code: &str) -> Vec<String> {

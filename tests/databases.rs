@@ -358,10 +358,10 @@ fn many_rules_on_one_text_stay_small() -> anyhow::Result<()> {
         assert_eq!(rule.accepts(text), is_accepted, "{text}");
     }
     let short = rule.and(&Rule::length(0, Some(1)));
-    assert_eq!(first_difference(&rule, &rule.and(&rule)), None);
+    assert_eq!(first_difference(&rule, &rule.and(&rule)), Ok(None));
     assert_eq!(
-        first_difference(&short, &rule).map(|(_, count)| count),
-        Some(2)
+        first_difference(&short, &rule).map(|found| found.map(|(_, count)| count)),
+        Ok(Some(2))
     );
     Ok(())
 }
@@ -414,6 +414,64 @@ fn words_with_other_capitals_can_fit() -> anyhow::Result<()> {
         "tasks.state can never hold `OLD`",
         "1 match, 1 partly, 1 differ, 0 missing, 0 unnamed, 0 not checked",
     ] {
+        assert!(text.contains(expected), "{expected}: {text}");
+    }
+    Ok(())
+}
+
+/// Whether `é` is `e` depends on the collation, so nothing is said about words that only differ so.
+#[test]
+fn words_with_other_accents_can_fit() -> anyhow::Result<()> {
+    let arguments = ["--database", "mysql", "--sql", "accents.sql"];
+    let arguments = [&arguments[..], &["--rust", "accents.rs", "--verbose"]].concat();
+    let (_, text) = lint("words", &arguments)?;
+    for expected in [
+        "not checked: cannot compare places.same: only letters such as `é` differ",
+        "differ: places.fewer and Fewer accept different values",
+        "= value: only SQL has `bar`\n",
+        "differ: places.other and Other accept different values",
+        "differ: the default of places.other breaks its own rule",
+        "differ: places.exact and Exact accept different values",
+        "differ: the default of places.exact breaks its own rule",
+        "places.same can never hold `bar`",
+    ] {
+        assert!(text.contains(expected), "{expected}: {text}");
+    }
+    for wrong in [
+        "the default of places.same",
+        "can never hold `strasse`",
+        "can never hold `wait...`",
+    ] {
+        assert!(!text.contains(wrong), "{wrong}: {text}");
+    }
+    Ok(())
+}
+
+/// Each `if` is another way through the function. A copy of the rest for each took gigabytes.
+#[test]
+fn a_very_long_function_is_read() -> anyhow::Result<()> {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("ifs");
+    std::fs::create_dir_all(&folder)?;
+    for (count, expected) in [(900, "match: a.v and W"), (5000, "too many ways through")] {
+        let words: Vec<_> = (0..count).map(|at| format!("w{at}")).collect();
+        let sql = format!(
+            "CREATE TABLE a (v text CHECK (v NOT IN ('{}')))",
+            words.join("', '")
+        );
+        let checks = words.iter();
+        let checks = checks
+            .map(|word| format!("if s == \"{word}\" {{ return \"\", errors.New(\"no\") }}\n"));
+        let checks: String = checks.collect();
+        let code = "package a\ntype A struct { V W `db:\"v\"` }\ntype W string\n";
+        let code =
+            format!("{code}func NewW(s string) (W, error) {{\n{checks}return W(s), nil\n}}\n");
+        std::fs::write(folder.join("a.sql"), sql)?;
+        std::fs::write(folder.join("a.go"), code)?;
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_dbtype-lint"))
+            .current_dir(&folder)
+            .args(["--sql", "a.sql", "--go", "a.go", "--verbose"])
+            .output()?;
+        let text = String::from_utf8(output.stdout)?;
         assert!(text.contains(expected), "{expected}: {text}");
     }
     Ok(())
