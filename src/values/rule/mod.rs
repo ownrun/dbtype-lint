@@ -4,6 +4,7 @@
 mod difference;
 mod search;
 mod set;
+mod similar;
 mod spelling;
 
 use std::collections::BTreeSet;
@@ -15,10 +16,23 @@ pub use difference::{differences, quoted};
 pub use search::{TooLarge, beyond, first_difference};
 use search::{alphabet, shortest};
 pub use set::Set;
+use similar::{has_other_letters, may_be_equal};
 
 /// Which texts a type accepts: those that fit at least one case.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rule(Vec<Case>);
+
+/// Whether the database can take `é` for `e` in the list. Rules with the same words are still equal.
+#[derive(Debug, Clone, Copy, Default)]
+struct Loose(bool);
+
+impl PartialEq for Loose {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Loose {}
 
 /// All conditions must hold.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,6 +49,7 @@ struct Case {
     beyond: Vec<Set>,
     /// A closed list of texts. The other fields count too.
     listed: Option<BTreeSet<String>>,
+    is_loose: Loose,
     except: BTreeSet<String>,
     /// Patterns that say more than the fields above, and whether the text has to match them.
     patterns: Vec<(Pattern, bool)>,
@@ -134,6 +149,16 @@ impl Rule {
     pub fn listed(words: impl IntoIterator<Item = String>) -> Self {
         Case {
             listed: Some(words.into_iter().collect()),
+            ..Case::any()
+        }
+        .into()
+    }
+
+    /// A list of a database that can take `é` for `e`.
+    pub fn loosely_listed(words: impl IntoIterator<Item = String>) -> Self {
+        Case {
+            listed: Some(words.into_iter().collect()),
+            is_loose: Loose(true),
             ..Case::any()
         }
         .into()
@@ -372,6 +397,7 @@ impl Case {
             last: Set::all(),
             beyond: Vec::new(),
             listed: None,
+            is_loose: Loose(false),
             except: BTreeSet::new(),
             patterns: Vec::new(),
             splits: Vec::new(),
@@ -391,29 +417,49 @@ impl Case {
                 (Some(a), Some(b)) => Some(a.intersection(b).cloned().collect()),
                 (a, b) => a.clone().or_else(|| b.clone()),
             },
+            is_loose: Loose(self.is_loose.0 || other.is_loose.0),
             except: self.except.union(&other.except).cloned().collect(),
             patterns: [&self.patterns[..], &other.patterns[..]].concat(),
             splits: [&self.splits[..], &other.splits[..]].concat(),
             apart: [&self.apart[..], &other.apart[..]].concat(),
         };
         if let (Some(a), Some(b)) = (&self.listed, &other.listed) {
-            let small: BTreeSet<_> = b.iter().map(|word| word.to_lowercase()).collect();
-            let is_other =
-                |word: &String| !b.contains(word) && small.contains(&word.to_lowercase());
-            // They have a word in common if the database ignores capitals.
-            if a.iter().any(is_other) {
+            let fold = |word: &String| match both.is_loose.0 {
+                true => word.trim_end_matches(' ').to_lowercase(),
+                false => word.to_lowercase(),
+            };
+            let others: BTreeSet<_> = b.iter().map(fold).collect();
+            // Comparing each word with each other one takes long, and two plain ones are never equal.
+            let odd: Vec<_> = others
+                .iter()
+                .filter(|word| has_other_letters(word))
+                .collect();
+            let may_be_other = |word: &String| {
+                odd.iter().any(|other| may_be_equal(word, other))
+                    || (has_other_letters(word)
+                        && others.iter().any(|other| may_be_equal(word, other)))
+            };
+            let is_other = |word: &String| {
+                let word = fold(word);
+                others.contains(&word) || (both.is_loose.0 && may_be_other(&word))
+            };
+            // They have a word in common if the database ignores capitals or accents.
+            if a.difference(b).any(is_other) {
                 both.listed = Some(a.clone());
                 both.apart.push(Rule::listed(b.iter().cloned()));
+                return both;
             }
         }
         let Some(words) = &both.listed else {
             return both;
         };
-        // Bytes and capitals can still change what fits, so then the whole case stays.
-        if words
-            .iter()
-            .any(|word| word.contains(|c: char| !c.is_ascii() || c.is_alphabetic()))
-        {
+        // Bytes and capitals can still change what fits, and `…` for `...`, so then the whole case
+        // stays.
+        let is_open = |word: &String| {
+            word.contains(|c: char| !c.is_ascii() || c.is_alphabetic())
+                || (both.is_loose.0 && word.contains("..."))
+        };
+        if words.iter().any(is_open) {
             return both;
         }
         let words = words.iter().filter(|word| both.accepts(word)).cloned();

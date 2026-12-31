@@ -57,6 +57,12 @@ pub(super) struct Pairs {
 }
 
 impl Pairs {
+    /// What was found out about a single pair.
+    fn answer(&self) -> (usize, usize, Option<Kind>) {
+        let kind = self.findings.first().map(|finding| finding.kind);
+        (self.matches.len(), self.partly.len(), kind)
+    }
+
     /// Compare one SQL type with all Rust types of the same name.
     pub(super) fn compare(
         &mut self,
@@ -100,7 +106,7 @@ impl Pairs {
                     self.findings.push(not_checked(title, err));
                 }
                 Ok(reading) => {
-                    let reading = without_line_end(schema, item, reading, self.code);
+                    let reading = without_line_end(schema, item, reading, self.code, false);
                     self.compare_pair((name, item), &sql_values, ty, reading);
                 }
                 Err(err) => self.findings.push(not_checked(title, err)),
@@ -351,7 +357,7 @@ impl Pairs {
         ty: &rust::RustType,
         places: Vec<(Place, String)>,
     ) -> Option<Finding> {
-        let mut sql_values = match schema.values(item) {
+        let sql_values = match schema.values(item) {
             Ok(values) => values,
             Err(err) => {
                 let title = format!("cannot compare {name}: cannot read its rule");
@@ -379,31 +385,31 @@ impl Pairs {
             return Some(refused(name, item, &why, places));
         }
         let collation = item.stored();
-        if collation.ignores_capitals {
-            let is_same =
-                |sql: &Values| sql.differences(&reading.values, self.code) == Ok(Vec::new());
-            let was_same = is_same(&sql_values);
-            let (exact, loose) = collation.spelled_like(&reading.values, sql_values);
-            if reading.unread.is_none() && !was_same {
-                let why = match (is_same(&exact), is_same(&loose)) {
-                    (true, _) => "only the capitals differ, and the database ignores them",
-                    (_, true) => {
-                        "only letters such as `é` differ, and the database can ignore that"
-                    }
-                    _ => "",
-                };
-                if !why.is_empty() {
-                    return Some(refused(name, item, why, places));
-                }
-            }
-            sql_values = loose;
+        let is_same = |sql: &Values| sql.differences(&reading.values, self.code) == Ok(Vec::new());
+        let was_same = !collation.ignores_capitals || is_same(&sql_values);
+        let (exact, loose) = collation.spelled_like(&reading.values, sql_values);
+        if reading.unread.is_none() && !was_same && is_same(&exact) {
+            let why = "only the capitals differ, and the database ignores them";
+            return Some(refused(name, item, why, places));
         }
-        let mut own = Self {
-            code: self.code,
-            ..Self::default()
+        let compared = |values: &Values, is_loose: bool| {
+            let mut own = Self {
+                code: self.code,
+                ..Self::default()
+            };
+            let reading = without_line_end(schema, item, reading.clone(), self.code, is_loose);
+            own.compare_pair((name, item), values, ty, reading);
+            own
         };
-        let reading = without_line_end(schema, item, reading, self.code);
-        own.compare_pair((name, item), &sql_values, ty, reading);
+        let mut own = compared(&exact, false);
+        if loose != exact {
+            let other = compared(&loose, true);
+            if other.answer() != own.answer() {
+                let why = "only letters such as `é` differ, and the database can ignore that";
+                return Some(refused(name, item, why, places));
+            }
+            own = other;
+        }
         own.findings
             .iter_mut()
             .for_each(|finding| finding.places.extend(places.iter().cloned()));
@@ -427,11 +433,13 @@ fn without_line_end(
     item: &sql::Item,
     mut reading: rust::Reading,
     code: &str,
+    is_loose: bool,
 ) -> rust::Reading {
     let Some((strict, why)) = schema.values_without_line_end(item) else {
         return reading;
     };
-    let (_, strict) = item.stored().spelled_like(&reading.values, strict);
+    let (exact, loose) = item.stored().spelled_like(&reading.values, strict);
+    let strict = if is_loose { loose } else { exact };
     if reading.unread.is_none() && strict.differences(&reading.values, code) == Ok(Vec::new()) {
         reading.unread = Some(why);
     }

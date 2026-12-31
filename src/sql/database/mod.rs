@@ -58,24 +58,20 @@ impl Collation {
     }
 
     /// Whether it can ignore accents too. How far it does depends on the version.
-    fn is_loose(self) -> bool {
+    pub(crate) fn is_loose(self) -> bool {
         self.ignores_capitals && !self.only_ascii
     }
 
     /// Whether a column with this rule takes the text, for example as its default. If that is not
     /// clear, it does.
     pub(crate) fn takes(self, rule: &Rule, text: &str) -> bool {
-        let fold = |text: &str| self.fold(text);
-        let is_other = |word: &String| fold(word) != fold(text);
-        rule.takes(text, &fold) || (self.is_loose() && rule.similar(text).any(is_other))
+        rule.takes(text, &|text| self.fold(text), self.is_loose())
     }
 
     /// Whether a query for the text can find something in a column with this rule. If that is not
     /// clear, it can.
     pub(crate) fn finds(self, rule: &Rule, text: &str) -> bool {
-        // Another rule can refuse the word itself, but not one of another length, such as `…`.
-        rule.takes_a_spelling(text, &|text| self.fold(text))
-            || (self.is_loose() && rule.similar(text).next().is_some())
+        rule.takes_a_spelling(text, &|text| self.fold(text), self.is_loose())
     }
 
     /// The values of a column, with its words in the spellings of the code. The second answer also

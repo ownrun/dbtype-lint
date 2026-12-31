@@ -434,12 +434,20 @@ fn words_with_other_accents_can_fit() -> anyhow::Result<()> {
         "differ: places.exact and Exact accept different values",
         "differ: the default of places.exact breaks its own rule",
         "places.same can never hold `bar`",
+        "not checked: cannot compare places.both_lists: only letters such as `é` differ",
+        // Not `partly`, as the database can also refuse `cafe`.
+        "not checked: cannot compare places.half: only letters such as `é` differ",
+        "places.slug can never hold `expired`",
     ] {
         assert!(text.contains(expected), "{expected}: {text}");
     }
     for wrong in [
         "the default of places.same",
         "can never hold `strasse`",
+        "can never hold `café`",
+        "the default of places.both_lists",
+        "the default of places.spaces",
+        "the default of places.number",
         "can never hold `wait...`",
     ] {
         assert!(!text.contains(wrong), "{wrong}: {text}");

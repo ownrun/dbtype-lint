@@ -1,5 +1,6 @@
 //! Search for the shortest text that only one of two rules accepts.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::values::pattern::Pattern;
@@ -25,6 +26,21 @@ enum Part {
     Before(Vec<Option<Progress>>),
     /// With the length of the second part, up to the largest one that matters.
     After(Vec<Option<Progress>>, usize),
+}
+
+/// About how much memory this takes.
+fn bytes(all: &[Option<Progress>]) -> usize {
+    let inner = all.iter().flatten().map(|progress| {
+        // Even a small set takes a whole node.
+        let places = progress.places.iter();
+        let places = places.map(|set| 24 + 112 * set.len().div_ceil(6));
+        let parts = progress.parts.iter().map(|part| match part {
+            Part::Before(all) | Part::After(all, _) => size_of::<Part>() + bytes(all),
+        });
+        let apart = progress.apart.iter().map(|all| 24 + bytes(all));
+        progress.left.len() + places.chain(parts).chain(apart).sum::<usize>()
+    });
+    size_of_val(all) + inner.sum::<usize>()
 }
 
 impl Rule {
@@ -161,13 +177,6 @@ impl Case {
         own.chain(apart.flat_map(Self::words)).collect()
     }
 
-    /// About how much there is to remember for each text.
-    fn size(&self) -> usize {
-        let parts = self.splits.iter().flat_map(|one| [&one.before, &one.after]);
-        let cases = parts.chain(&self.apart).flat_map(|rule| &rule.0);
-        1 + self.patterns.len() + cases.map(Self::size).sum::<usize>()
-    }
-
     /// The numbers in the rule. Only at them, a step or an end depends on the position.
     fn limits(&self) -> Vec<usize> {
         let parts = self.splits.iter().flat_map(|s| [&s.before, &s.after]);
@@ -220,8 +229,8 @@ pub(super) fn alphabet(cases: &[&Case]) -> Vec<char> {
     all.iter().filter_map(Set::sample).collect()
 }
 
-/// How much the search may remember, about 500 MB.
-const MOST: usize = 2_000_000;
+/// How many bytes the search may remember.
+const MOST: usize = 400_000_000;
 
 /// The search would need too much memory, so nothing can be said.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -256,7 +265,6 @@ fn shortest_within(
         return Ok(None);
     }
     let cases: Vec<&Case> = a.0.iter().chain(&b.0).collect();
-    let size: usize = cases.iter().map(|case| case.size()).sum();
     let words: BTreeSet<&String> = cases.iter().flat_map(|case| case.words()).collect();
     let alphabet = alphabet(&cases);
 
@@ -273,6 +281,7 @@ fn shortest_within(
         BTreeMap::from([((start, Some(String::new())), None)]);
     let mut seen: BTreeSet<Position> = BTreeSet::new();
     let mut count = 0_usize;
+    let (mut size, mut seen_size) = (0, 0);
     // The states at an earlier length, the first limit behind it, and for how long to keep them.
     let mut earlier: (usize, Option<usize>, usize, Vec<Position>) = (0, None, 0, Vec::new());
     while !states.is_empty() {
@@ -306,8 +315,9 @@ fn shortest_within(
             return Ok(Some((text.into_iter().rev().collect(), count)));
         }
         let mut next = BTreeMap::new();
+        let mut next_size = 0;
         for ((progress, word), last) in &states {
-            if (next.len() + seen.len()) * size > most {
+            if size + next_size + seen_size > most {
                 return Err(TooLarge);
             }
             alphabet.iter().for_each(|c| {
@@ -326,11 +336,13 @@ fn shortest_within(
                         let next = words.range::<&String, _>(start..).next();
                         next.is_some_and(|word| word.starts_with(start))
                     });
-                next.entry((progress, word)).or_insert_with(|| {
+                if let Entry::Vacant(entry) = next.entry((progress, word)) {
+                    let (progress, word) = entry.key();
+                    next_size += 100 + bytes(progress) + word.as_ref().map_or(0, String::len);
                     // Nothing is at the largest place, so the first character has none before it.
                     texts.push((last.unwrap_or(usize::MAX), *c));
-                    Some(texts.len() - 1)
-                });
+                    entry.insert(Some(texts.len() - 1));
+                }
             });
         }
         let Some(longer) = count.checked_add(1) else {
@@ -339,8 +351,10 @@ fn shortest_within(
         count = longer;
         if count > largest {
             next.retain(|position, _| seen.insert(position.clone()));
+            seen_size += next_size;
         }
         states = next;
+        size = next_size;
     }
     Ok(None)
 }
@@ -423,8 +437,8 @@ mod tests {
         let find = |c| pattern(&format!("{c}"), true);
         let all = ('a'..='h').fold(Rule::any(), |all, c| all.and(&find(c)));
         let search = |most| shortest_within(&all, &Rule(Vec::new()), |a, _| a, most);
-        assert_eq!(search(1_000), Err(TooLarge));
-        let found = search(1_000_000).ok().flatten();
+        assert_eq!(search(10_000), Err(TooLarge));
+        let found = search(MOST).ok().flatten();
         assert_eq!(found.map(|(_, count)| count), Some(8));
     }
 

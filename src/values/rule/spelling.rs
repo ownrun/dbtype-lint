@@ -5,13 +5,19 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::values::pattern::Pattern;
 use crate::values::rule::search::shortest;
+use crate::values::rule::similar::{may_be_equal, similar};
 use crate::values::rule::{Case, Rule};
 
 /// The same text for all spellings of a word.
 pub type Fold<'a> = &'a dyn Fn(&str) -> String;
 
-/// Every text that only differs from this one in the capitals.
+/// Every text that only differs from this one in the capitals, and in spaces at its end if those do
+/// not count.
 fn spellings(text: &str, fold: Fold<'_>) -> Option<Rule> {
+    let (text, end) = match fold(" ").is_empty() {
+        true => (text.trim_end_matches(' '), " *$"),
+        false => (text, "$"),
+    };
     let letters = text.chars().map(|c| {
         let own = c.to_string();
         let others = [own.to_lowercase(), own.to_uppercase()];
@@ -22,52 +28,9 @@ fn spellings(text: &str, fold: Fold<'_>) -> Option<Rule> {
             .collect();
         format!("(?:{})", Vec::from_iter(all).join("|"))
     });
-    let pattern = format!("^(?:{})$", letters.collect::<String>());
+    let pattern = format!("^(?:{}){end}", letters.collect::<String>());
     let pattern = Pattern::new(&regex_syntax::parse(&pattern).ok()?)?;
     Some(Rule::pattern(pattern, true))
-}
-
-/// Whether every collation of MySQL and MariaDB that ignores capitals tells this small letter from
-/// all others like it. The others can be equal to such letters, such as `é` to `e`.
-/// shortcut: those for Latin, Lithuanian and Latvian also take `i` for `j` or `y`. Look at the name of
-/// the collation if a real table has one of them.
-fn is_plain(c: char) -> bool {
-    match c {
-        'й' | 'ς' => false,
-        ' '..='~' | 'а'..='я' | 'α'..='ω' | '一'..='鿿' | '가'..='힣' => true,
-        _ => false,
-    }
-}
-
-/// Whether a database can take the texts for the same. MySQL takes `é` for `e`, `ß` for `ss` and `…`
-/// for `...`, but that depends on the collation. So a letter that is not plain can stand for others.
-fn may_be_equal(a: &str, b: &str) -> bool {
-    const MOST: usize = 4;
-    let [a, b] = [a, b].map(|text| text.to_lowercase().chars().collect::<Vec<_>>());
-    if a.iter().chain(&b).copied().all(is_plain) {
-        return a == b;
-    }
-    // Whether the first characters of both, as many as the place says, can be the same.
-    let mut fits = vec![vec![false; b.len() + 1]; a.len() + 1];
-    fits[0][0] = true;
-    for i in 0..=a.len() {
-        for j in 0..=b.len() {
-            if !fits[i][j] {
-                continue;
-            }
-            let (own, other) = (a.get(i), b.get(j));
-            if own.is_some() && own == other {
-                fits[i + 1][j + 1] = true;
-            }
-            if own.is_some_and(|c| !is_plain(*c)) {
-                (j..=b.len().min(j + MOST)).for_each(|to| fits[i + 1][to] = true);
-            }
-            if other.is_some_and(|c| !is_plain(*c)) {
-                (i..=a.len().min(i + MOST)).for_each(|to| fits[to][j + 1] = true);
-            }
-        }
-    }
-    fits[a.len()][b.len()]
 }
 
 impl Rule {
@@ -77,17 +40,22 @@ impl Rule {
         Some(found?.0)
     }
 
-    /// What is left of the rule for the spellings of one text.
-    fn about(&self, text: &str, fold: Fold<'_>) -> Self {
+    /// What is left of the rule for the spellings of one text. With `is_loose`, as everywhere here,
+    /// texts that the database only may take for the same count too.
+    fn about(&self, text: &str, fold: Fold<'_>, is_loose: bool) -> Self {
         let folded = fold(text);
-        let is_in = |words: &BTreeSet<String>| words.iter().any(|word| fold(word) == folded);
+        let is_same = |word: &String| {
+            let word = fold(word);
+            word == folded || (is_loose && may_be_equal(&word, &folded))
+        };
+        let is_in = |words: &BTreeSet<String>| words.iter().any(is_same);
         let cases = self.0.iter();
         let cases = cases.filter(|case| case.listed.as_ref().is_none_or(is_in));
         let cases = cases.map(|case| Case {
             apart: case
                 .apart
                 .iter()
-                .map(|rule| rule.about(text, fold))
+                .map(|rule| rule.about(text, fold, is_loose))
                 .collect(),
             ..case.without_list()
         });
@@ -95,23 +63,21 @@ impl Rule {
     }
 
     /// Whether the database takes the text as it is written.
-    pub fn takes(&self, text: &str, fold: Fold<'_>) -> bool {
-        self.about(text, fold).accepts(text)
+    pub fn takes(&self, text: &str, fold: Fold<'_>, is_loose: bool) -> bool {
+        self.about(text, fold, is_loose).accepts(text)
     }
 
     /// Whether the database takes some spelling of the text, so that a query can find it.
-    pub fn takes_a_spelling(&self, text: &str, fold: Fold<'_>) -> bool {
-        let rule = self.about(text, fold);
+    pub fn takes_a_spelling(&self, text: &str, fold: Fold<'_>, is_loose: bool) -> bool {
+        let rule = self.about(text, fold, is_loose);
+        let all = || match is_loose {
+            true => similar(&fold(text)),
+            false => spellings(text, fold),
+        };
         // If a spelling cannot be looked for, nothing is said against the text.
         let is_found =
             |all: Rule| shortest(&rule.and(&all), &Self(Vec::new()), |a, _| a) != Ok(None);
-        rule.accepts(text) || (!rule.0.is_empty() && spellings(text, fold).is_none_or(is_found))
-    }
-
-    /// The words of the lists that the database can take for the same as this text.
-    pub fn similar(&self, text: &str) -> impl Iterator<Item = &String> {
-        let words = self.words().into_iter();
-        words.filter(move |word| may_be_equal(word, text))
+        rule.accepts(text) || (!rule.0.is_empty() && all().is_none_or(is_found))
     }
 
     fn words(&self) -> Vec<&String> {
@@ -124,8 +90,7 @@ impl Rule {
     }
 
     /// The same rule with the words of its lists in the spellings of the code, if the database takes
-    /// those. Then the rules can be compared exactly. With `is_loose`, words that the database only
-    /// may take for the same count too.
+    /// those. Then the rules can be compared exactly.
     pub fn spelled_like(&self, code: &Self, fold: Fold<'_>, is_loose: bool) -> Self {
         let mut known: BTreeMap<String, BTreeSet<&String>> = BTreeMap::new();
         for word in code.words() {
@@ -134,13 +99,18 @@ impl Rule {
         if is_loose {
             let own: BTreeSet<_> = self.words().into_iter().map(|word| fold(word)).collect();
             let others = code.words().into_iter().map(|word| (fold(word), word));
-            let others: Vec<_> = others.filter(|(folded, _)| !own.contains(folded)).collect();
-            for word in own {
-                let similar = others
-                    .iter()
-                    .filter(|(other, _)| may_be_equal(&word, other));
-                let similar: Vec<_> = similar.map(|(_, written)| *written).collect();
-                known.entry(word).or_default().extend(similar);
+            let others = others.map(|(folded, word)| (own.contains(&folded), folded, word));
+            let others: Vec<_> = others.collect();
+            // With two lists, it can be a word of only one of them.
+            let is_split = self.0.iter().any(|case| !case.apart.is_empty());
+            for word in &own {
+                // A word that both have needs no other.
+                let is_shared = !is_split && known.contains_key(word);
+                let similar = others.iter().filter(|(is_own, other, _)| {
+                    !(is_shared && *is_own) && may_be_equal(word, other)
+                });
+                let similar: Vec<_> = similar.map(|(_, _, written)| *written).collect();
+                known.entry(word.clone()).or_default().extend(similar);
             }
         }
         self.spelled(code, &known, fold)
