@@ -50,6 +50,10 @@ impl Reader<'_> {
 
     /// Compare the expression with a form that calls the value `value`. pg_dump adds casts to text, which change nothing.
     fn is(&self, expr: &Expr, form: &str) -> bool {
+        // No form has these, and writing out a long rule again for each of its parts takes minutes.
+        if is_joined(bare(expr)) {
+            return false;
+        }
         let plain = |text: &str| {
             let text = text
                 .to_lowercase()
@@ -222,26 +226,34 @@ impl Reader<'_> {
         )
     }
 
-    /// Read a rule about the length or the first byte.
-    /// The rule without `value IS NULL OR`. It is about the values that are there.
-    fn without_null<'e>(&self, expr: &'e Expr) -> &'e Expr {
-        match expr {
-            Expr::BinaryOp {
-                left,
-                op: BinaryOperator::Or,
-                right,
-            } if self.is(left, "valueisnull") => right,
-            Expr::BinaryOp {
-                left,
-                op: BinaryOperator::Or,
-                right,
-            } if self.is(right, "valueisnull") => left,
-            _ => expr,
+    /// The rules that `OR` joins, without `value IS NULL`. They are about the values that are there.
+    fn either<'e>(&self, expr: &'e Expr) -> Vec<&'e Expr> {
+        let (mut parts, mut rest) = (Vec::new(), vec![expr]);
+        while let Some(expr) = rest.pop() {
+            match expr {
+                Expr::BinaryOp {
+                    left,
+                    op: BinaryOperator::Or,
+                    right,
+                } => rest.extend([&**right, &**left]),
+                _ => parts.push(expr),
+            }
         }
+        let is_null = |part: &&Expr| self.is(part, "valueisnull");
+        if !parts.iter().all(is_null) {
+            parts.retain(|part| !is_null(part));
+        }
+        parts
     }
 
+    /// Read a rule about the length or the first byte.
     pub(super) fn bytes(&self, expr: &Expr) -> Result<Bytes, Unreadable> {
-        let expr = self.without_null(expr);
+        let parts = self.either(expr);
+        let [expr] = parts[..] else {
+            let mut parts = parts.into_iter().map(|part| self.bytes(part));
+            let none = Bytes::length(&Amounts::new([]));
+            return parts.try_fold(none, |all, part| Ok(all.or(&part?)));
+        };
         if let Some(plain) = without_not(expr) {
             return self.bytes(&plain);
         }
@@ -266,11 +278,6 @@ impl Reader<'_> {
             } => Ok(self.bytes(left)?.and(&self.bytes(right)?)),
             Expr::BinaryOp {
                 left,
-                op: Op::Or,
-                right,
-            } => Ok(self.bytes(left)?.or(&self.bytes(right)?)),
-            Expr::BinaryOp {
-                left,
                 op: op @ (Op::Eq | Op::NotEq),
                 right,
             } if is_first(left) => Ok(Bytes::starts_with(self.byte(right)?, *op == Op::Eq)),
@@ -283,16 +290,21 @@ impl Reader<'_> {
 
     /// Read a rule about a number, or about a length in bytes.
     pub(super) fn amounts(&self, expr: &Expr, subject: &[&str]) -> Result<Amounts, Unreadable> {
-        let expr = self.without_null(expr);
+        let parts = self.either(expr);
+        let [expr] = parts[..] else {
+            let parts = parts.into_iter().map(|part| self.amounts(part, subject));
+            let parts: Vec<_> = parts.collect::<Result<_, _>>()?;
+            return Ok(Amounts::new(parts.iter().flat_map(Amounts::ranges)));
+        };
         if let Some(plain) = without_not(expr) {
             return self.amounts(&plain, subject);
         }
         use BinaryOperator as Op;
         let is_subject = |expr: &Expr| subject.iter().any(|form| self.is(expr, form));
         let any_of = |values: &[Expr]| {
-            values.iter().try_fold(Amounts::new([]), |all, value| {
-                Ok(all.or(&Amounts::one(self.amount(value)?)))
-            })
+            let values = values.iter().map(|value| self.amount(value));
+            let values: Vec<_> = values.collect::<Result<_, _>>()?;
+            Ok(Amounts::new(values.into_iter().map(|value| (value, value))))
         };
         match expr {
             Expr::Nested(inner) => self.amounts(inner, subject),
@@ -304,13 +316,6 @@ impl Reader<'_> {
             } => Ok(self
                 .amounts(left, subject)?
                 .and(&self.amounts(right, subject)?)),
-            Expr::BinaryOp {
-                left,
-                op: Op::Or,
-                right,
-            } => Ok(self
-                .amounts(left, subject)?
-                .or(&self.amounts(right, subject)?)),
             Expr::BinaryOp { left, op, right } if is_subject(left) => {
                 let limit = self.amount(right)?;
                 match op {
@@ -368,7 +373,11 @@ impl Reader<'_> {
     }
 
     pub(super) fn read(&self, expr: &Expr) -> Result<Rule, Unreadable> {
-        let expr = self.without_null(expr);
+        let parts = self.either(expr);
+        let [expr] = parts[..] else {
+            let parts = parts.into_iter().map(|part| self.read(part));
+            return Ok(Rule::one_of(parts.collect::<Result<Vec<_>, _>>()?));
+        };
         if let Some(plain) = without_not(expr) {
             return self.read(&plain);
         }
@@ -388,11 +397,6 @@ impl Reader<'_> {
                 op: Op::And,
                 right,
             } => Ok(self.read(left)?.and(&self.read(right)?)),
-            Expr::BinaryOp {
-                left,
-                op: Op::Or,
-                right,
-            } => Ok(self.read(left)?.or(&self.read(right)?)),
             Expr::IsNotNull(inner) if self.is(inner, "value") => Ok(Rule::any()),
             Expr::Like {
                 negated,
@@ -555,8 +559,8 @@ impl Reader<'_> {
 }
 
 /// The same rule without `NOT` in front of it, as each database writes that in its own way.
-/// shortcut: not for a rule of many parts, as each `AND` in it can double the work. Raise the number
-/// when somebody has such a rule.
+/// shortcut: not for a rule of very many parts, as each step copies all that is below it. Change the
+/// rule in place when somebody has such a rule.
 // Inside the functions that call themselves it would take much of the stack.
 #[inline(never)]
 fn without_not(expr: &Expr) -> Option<Box<Expr>> {
@@ -564,20 +568,23 @@ fn without_not(expr: &Expr) -> Option<Box<Expr>> {
         Expr::UnaryOp {
             op: UnaryOperator::Not,
             expr: inner,
-        } if !matches!(bare(inner), Expr::Function(_)) && parts(inner) <= 20 => opposite(inner),
+        } if !matches!(bare(inner), Expr::Function(_)) && parts(inner) <= 200 => opposite(inner),
         Expr::Between { negated: true, .. } => opposite(&opposite(expr)?),
         _ => None,
     };
     opposite.map(Box::new)
 }
 
+const fn is_joined(expr: &Expr) -> bool {
+    use BinaryOperator::{And, Or};
+    matches!(expr, Expr::BinaryOp { op: And | Or, .. })
+}
+
 /// How many rules `AND` and `OR` join.
 fn parts(expr: &Expr) -> usize {
     let mut count = 1;
     let _ = visit_expressions(expr, |expr| {
-        let is_joined = matches!(expr, Expr::BinaryOp { op, .. }
-            if matches!(op, BinaryOperator::And | BinaryOperator::Or));
-        count += usize::from(is_joined);
+        count += usize::from(is_joined(expr));
         ControlFlow::<()>::Continue(())
     });
     count

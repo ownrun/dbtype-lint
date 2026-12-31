@@ -15,6 +15,8 @@ struct Progress {
     /// Where the text can be in each pattern.
     places: Vec<BTreeSet<usize>>,
     parts: Vec<Part>,
+    /// In each rule that is kept apart.
+    apart: Vec<Vec<Option<Progress>>>,
 }
 
 /// Where the text is in a `Split`.
@@ -39,9 +41,9 @@ impl Rule {
         next.iter().any(Option::is_some).then_some(next)
     }
 
-    fn ends(&self, all: &[Option<Progress>], count: usize) -> bool {
+    fn ends(&self, all: &[Option<Progress>], count: usize, word: Option<&String>) -> bool {
         let mut cases = self.0.iter().zip(all);
-        cases.any(|(case, progress)| case.ends(progress.as_ref(), count, None))
+        cases.any(|(case, progress)| case.ends(progress.as_ref(), count, word))
     }
 
     /// The largest number in the rule.
@@ -55,7 +57,7 @@ impl Split {
         match part {
             Part::Before(all) if c == self.at => self
                 .before
-                .ends(all, position)
+                .ends(all, position, None)
                 .then(|| Part::After(self.after.start(), 0)),
             Part::Before(all) => self.before.step(all, position, c).map(Part::Before),
             Part::After(all, count) => {
@@ -66,7 +68,7 @@ impl Split {
     }
 
     fn ends(&self, part: &Part) -> bool {
-        matches!(part, Part::After(all, count) if self.after.ends(all, *count))
+        matches!(part, Part::After(all, count) if self.after.ends(all, *count, None))
     }
 }
 
@@ -91,6 +93,7 @@ impl Case {
                 .iter()
                 .map(|split| Part::Before(split.before.start()))
                 .collect(),
+            apart: self.apart.iter().map(Rule::start).collect(),
         }
     }
 
@@ -120,12 +123,17 @@ impl Case {
         let parts = parts
             .map(|(split, part)| split.step(part, position, c))
             .collect::<Option<_>>()?;
+        let apart = self.apart.iter().zip(&progress.apart);
+        let apart = apart
+            .map(|(rule, all)| rule.step(all, position, c))
+            .collect::<Option<_>>()?;
         let left = self.beyond.iter().zip(&progress.left);
         Some(Progress {
             ends_well: self.last.has(c),
             left: left.map(|(set, left)| *left || !set.has(c)).collect(),
             places,
             parts,
+            apart,
         })
     }
 
@@ -135,6 +143,7 @@ impl Case {
         progress.is_some_and(|progress| {
             let mut patterns = self.patterns.iter().zip(&progress.places);
             let mut splits = self.splits.iter().zip(&progress.parts);
+            let mut apart = self.apart.iter().zip(&progress.apart);
             count >= self.min
                 && progress.ends_well
                 && progress.left.iter().all(|left| *left)
@@ -142,16 +151,20 @@ impl Case {
                 && splits.all(|(split, part)| split.ends(part))
                 && self.listed.as_ref().is_none_or(is_in)
                 && !is_in(&self.except)
+                && apart.all(|(rule, all)| rule.ends(all, count, word))
         })
     }
 
-    pub(super) fn words(&self) -> impl Iterator<Item = &String> {
-        self.listed.iter().flatten().chain(&self.except)
+    pub(super) fn words(&self) -> Vec<&String> {
+        let apart = self.apart.iter().flat_map(|rule| &rule.0);
+        let own = self.listed.iter().flatten().chain(&self.except);
+        own.chain(apart.flat_map(Self::words)).collect()
     }
 
     /// The numbers in the rule. Only at them, a step or an end depends on the position.
     fn limits(&self) -> Vec<usize> {
         let parts = self.splits.iter().flat_map(|s| [&s.before, &s.after]);
+        let parts = parts.chain(&self.apart);
         let parts = parts.flat_map(|rule| rule.0.iter().flat_map(Self::limits));
         [self.min]
             .into_iter()
@@ -173,6 +186,12 @@ impl Case {
             .chain(patterns)
             .cloned()
             .chain(parts)
+            .chain(
+                self.apart
+                    .iter()
+                    .flat_map(|rule| &rule.0)
+                    .flat_map(Self::sets),
+            )
             .collect()
     }
 }
@@ -186,16 +205,17 @@ type Position = (Vec<Option<Progress>>, Option<String>);
 ///
 /// Reads both rules side by side, one character at a time, and keeps each different state once.
 /// Characters that no set tells apart lead to the same state, so one of them stands for all.
+/// shortcut: ten or more rules that each look for another character anywhere in the text take all the
+/// memory, as each set of characters found so far is a state. Stop and say so if a real table has them.
 fn shortest(a: &Rule, b: &Rule, wanted: impl Fn(bool, bool) -> bool) -> Option<(String, usize)> {
     if a == b {
         return None;
     }
     let cases: Vec<&Case> = a.0.iter().chain(&b.0).collect();
     let words: BTreeSet<&String> = cases.iter().flat_map(|case| case.words()).collect();
-    let letters = words
-        .iter()
-        .flat_map(|word| word.chars())
-        .map(|c| Set::new([(u32::from(c), u32::from(c))]));
+    let letters: BTreeSet<char> = words.iter().flat_map(|word| word.chars()).collect();
+    let letters = letters.into_iter().map(u32::from);
+    let letters = letters.map(|c| Set::new([(c, c)]));
     let sets = cases.iter().flat_map(|case| case.sets());
     let alphabet: Vec<char> = sets
         .chain(letters)
@@ -269,7 +289,10 @@ fn shortest(a: &Rule, b: &Rule, wanted: impl Fn(bool, bool) -> bool) -> Option<(
                 let word = word
                     .as_ref()
                     .map(|word| format!("{word}{c}"))
-                    .filter(|start| words.iter().any(|word| word.starts_with(start)));
+                    .filter(|start| {
+                        let next = words.range::<&String, _>(start..).next();
+                        next.is_some_and(|word| word.starts_with(start))
+                    });
                 next.entry((progress, word)).or_insert_with(|| {
                     // Nothing is at the largest place, so the first character has none before it.
                     texts.push((last.unwrap_or(usize::MAX), *c));
@@ -423,6 +446,44 @@ mod tests {
                     scope.spawn(move || part.iter().for_each(compare));
                 });
         });
+    }
+
+    /// Rules that are kept apart give the same answers as each of them alone.
+    #[test]
+    fn many_joined_rules_are_exact() {
+        let word = |text: &str| Rule::listed([text.to_owned()]);
+        let parts = [
+            pattern("^a", true).or(&pattern("b$", true)),
+            pattern("aa", false).or(&Rule::length(4, None)),
+            word("a").or(&Rule::length(2, None)),
+            pattern("^ ", false).or(&word(" b")),
+            pattern(" $", false).or(&pattern("^b", true)),
+            Rule::length(0, Some(3)).or(&pattern("b b", true)),
+            pattern("bbb", false).or(&Rule::except(["abbb".to_owned()])),
+            pattern("^ab", false).or(&pattern("a$", true)),
+        ];
+        let join = |parts: &[Rule]| parts.iter().fold(Rule::any(), |all, one| all.and(one));
+        let all = join(&parts);
+        assert!(all.0.iter().any(|case| !case.apart.is_empty()));
+        for text in texts() {
+            let expected = parts.iter().all(|one| one.accepts(&text));
+            assert_eq!(all.accepts(&text), expected, "{text:?}");
+        }
+        let turned: Vec<_> = parts.iter().rev().cloned().collect();
+        assert_eq!(first_difference(&all, &join(&turned)), None);
+        for left_out in 0..parts.len() {
+            let mut fewer = parts.to_vec();
+            let gone = fewer.remove(left_out);
+            let example = shortest(&join(&fewer), &all, |a, b| a && !b);
+            // Only the text says which of them it is about.
+            if let Some((text, _)) = example {
+                assert!(!gone.accepts(&text), "{text:?}");
+                assert!(fewer.iter().all(|one| one.accepts(&text)), "{text:?}");
+            } else {
+                let is_same = |text: &String| all.accepts(text) == join(&fewer).accepts(text);
+                assert!(texts().iter().all(is_same), "{left_out}");
+            }
+        }
     }
 
     #[test]
