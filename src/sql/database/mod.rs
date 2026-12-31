@@ -41,6 +41,17 @@ pub struct Collation {
     pub ignores_last_spaces: bool,
 }
 
+impl Collation {
+    /// Whether a column with this rule can hold the text.
+    pub(crate) fn accepts(self, rule: &Rule, text: &str) -> bool {
+        let is_accepted = || {
+            let rule = rule.without_capitals(true);
+            rule.accepts(&text.to_lowercase()) || rule.accepts(&text.to_uppercase())
+        };
+        rule.accepts(text) || (self.ignores_capitals && is_accepted())
+    }
+}
+
 impl Database {
     pub fn is_mysql(self) -> bool {
         matches!(self, Self::Mysql | Self::Mariadb)

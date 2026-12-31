@@ -19,9 +19,9 @@ pub enum Values {
 }
 
 impl Values {
-    pub(crate) fn without_capitals(&self) -> Self {
+    pub(crate) fn without_capitals(&self, is_sql: bool) -> Self {
         match self {
-            Self::Text(rule) => Self::Text(rule.without_capitals()),
+            Self::Text(rule) => Self::Text(rule.without_capitals(is_sql)),
             other => other.clone(),
         }
     }

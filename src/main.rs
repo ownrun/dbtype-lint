@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::io::IsTerminal as _;
+use std::io::{ErrorKind, IsTerminal as _, Write};
 use std::panic::resume_unwind;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -8,7 +8,7 @@ use anyhow::Context as _;
 use clap::Parser;
 use dbtype_lint::code::Language;
 use dbtype_lint::queries::ignore::{MAYBE, RULES};
-use dbtype_lint::report::{Kind, Printer, github_errors};
+use dbtype_lint::report::{Finding, Kind, Printer, github_errors};
 use dbtype_lint::sql::database::Database;
 use dbtype_lint::{Report, check};
 
@@ -112,33 +112,39 @@ fn ignored(text: &str) -> Result<(String, Option<PathBuf>), String> {
     }
 }
 
-/// All of the output but the lines for GitHub.
-fn print(report: Report, arguments: &Arguments) {
+fn print(out: &mut impl Write, report: Report, arguments: &Arguments) -> std::io::Result<()> {
+    if arguments.github {
+        let findings = report.findings.iter();
+        let certain: Vec<_> = findings.filter(|one| one.kind != Kind::Maybe).collect();
+        for error in github_errors(&certain) {
+            writeln!(out, "{error}")?;
+        }
+    }
     let printer = Printer::new(report.sources, std::io::stdout().is_terminal());
     if arguments.verbose {
-        report
-            .matches
-            .iter()
-            .for_each(|(name, ty)| println!("match: {name} and {ty}"));
+        for (name, ty) in &report.matches {
+            writeln!(out, "match: {name} and {ty}")?;
+        }
     }
-    report.partly.iter().for_each(|partly| {
+    for partly in &report.partly {
         let (sql, rust, unread) = (&partly.sql, &partly.rust, &partly.unread);
-        println!(
+        writeln!(
+            out,
             "partly: {sql} accepts all that {rust} accepts, maybe more: {unread} ({})",
             unread.place
-        );
-    });
+        )?;
+    }
     // They cannot fail, but nobody should think that they are checked.
-    report.left_out.iter().for_each(|(what, place)| {
-        println!("left out: {what} ({place})");
-    });
-    let order = report.order.iter();
-    order.for_each(|line| println!("order: {line}"));
-    report
-        .findings
-        .iter()
-        .filter(|finding| arguments.maybe || finding.kind != Kind::Maybe)
-        .for_each(|finding| println!("{}", printer.print(finding)));
+    for (what, place) in &report.left_out {
+        writeln!(out, "left out: {what} ({place})")?;
+    }
+    for line in &report.order {
+        writeln!(out, "order: {line}")?;
+    }
+    let is_shown = |finding: &&Finding| arguments.maybe || finding.kind != Kind::Maybe;
+    for finding in report.findings.iter().filter(is_shown) {
+        writeln!(out, "{}", printer.print(finding))?;
+    }
     let count = |kind: Kind| report.findings.iter().filter(|f| f.kind == kind).count();
     let known = if arguments.known.is_some() {
         let outdated = count(Kind::Outdated);
@@ -146,7 +152,8 @@ fn print(report: Report, arguments: &Arguments) {
     } else {
         String::new()
     };
-    println!(
+    writeln!(
+        out,
         "{} match, {} partly, {} differ, {} missing, {} unnamed, {} not checked, {} left out{known}",
         report.matches.len(),
         report.partly.len(),
@@ -155,11 +162,11 @@ fn print(report: Report, arguments: &Arguments) {
         count(Kind::Unnamed),
         count(Kind::NotChecked),
         report.left_out.len(),
-    );
+    )?;
     let skipped = &report.coverage.skipped;
     if arguments.verbose {
         for (why, place) in skipped {
-            println!("SQL skipped: {why} ({place})");
+            writeln!(out, "SQL skipped: {why} ({place})")?;
         }
     }
     if report.coverage.checked + skipped.len() > 0 {
@@ -170,12 +177,13 @@ fn print(report: Report, arguments: &Arguments) {
         let reasons = reasons
             .iter()
             .map(|(why, count)| format!(", {count} {why}"));
-        println!(
+        writeln!(
+            out,
             "SQL in the code: {} checked, {} skipped{}",
             report.coverage.checked,
             skipped.len(),
             reasons.collect::<String>()
-        );
+        )?;
     }
     let maybe = count(Kind::Maybe);
     if maybe > 0 {
@@ -184,8 +192,9 @@ fn print(report: Report, arguments: &Arguments) {
         } else {
             ", see them with --maybe"
         };
-        println!("Maybe wrong: {maybe}{hint}");
+        writeln!(out, "Maybe wrong: {maybe}{hint}")?;
     }
+    Ok(())
 }
 
 /// Rules are read by functions that call themselves, and each `OR` in a rule goes one step deeper.
@@ -225,14 +234,12 @@ fn main() -> anyhow::Result<ExitCode> {
             one.rule == Some(rule) && path.as_ref().is_none_or(is_there)
         })
     });
-    if arguments.github {
-        let findings = report.findings.iter();
-        let certain: Vec<_> = findings.filter(|one| one.kind != Kind::Maybe).collect();
-        let errors = github_errors(&certain);
-        errors.iter().for_each(|error| println!("{error}"));
-    }
     let is_wrong = report.findings.iter().any(|one| one.kind != Kind::Maybe);
-    print(report, &arguments);
+    match print(&mut std::io::stdout().lock(), report, &arguments) {
+        // Whoever reads it has seen enough, such as `head`.
+        Err(err) if err.kind() == ErrorKind::BrokenPipe => {}
+        printed => printed.context("printing")?,
+    }
     Ok(match is_wrong {
         true => ExitCode::FAILURE,
         false => ExitCode::SUCCESS,
