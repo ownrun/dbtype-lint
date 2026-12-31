@@ -366,6 +366,22 @@ fn many_rules_on_one_text_stay_small() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A word that another rule refuses can still fit: the length can be in bytes, and the database can
+/// ignore capitals.
+#[test]
+fn words_that_other_rules_refuse_are_not_guessed() -> anyhow::Result<()> {
+    let arguments = ["--database", "mysql", "--sql", "words.sql"];
+    let arguments = [&arguments[..], &["--rust", "words.rs", "--verbose"]].concat();
+    let (_, text) = lint("words", &arguments)?;
+    for column in ["same", "more", "code_more", "capitals"] {
+        let start = format!("not checked: cannot compare words.{column}:");
+        assert!(text.contains(&start), "{column}: {text}");
+    }
+    assert!(text.contains("partly: words.code_same accepts"), "{text}");
+    assert!(text.contains("only the capitals differ"), "{text}");
+    Ok(())
+}
+
 /// A generated rule can have thousands of parts.
 #[test]
 fn a_very_long_rule_is_read() -> anyhow::Result<()> {

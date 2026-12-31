@@ -31,7 +31,7 @@ struct Case {
     last: Set,
     /// The text needs a character outside each of these sets, for example one that is not a space.
     beyond: Vec<Set>,
-    /// A closed list of texts. Then nothing else is in the case.
+    /// A closed list of texts. The other fields only stay if they refuse some of them, see `and`.
     listed: Option<BTreeSet<String>>,
     except: BTreeSet<String>,
     /// Patterns that say more than the fields above, and whether the text has to match them.
@@ -227,12 +227,14 @@ impl Rule {
     /// All lists as one, so that rules with many of them stay small.
     fn joined(all: impl Iterator<Item = Case>) -> Self {
         let (mut cases, mut words, mut place) = (Vec::new(), BTreeSet::new(), None);
-        for case in all {
-            if let Some(listed) = case.listed {
-                place.get_or_insert(cases.len());
-                words.extend(listed);
-            } else {
-                cases.push(case);
+        let any = Case::any();
+        for mut case in all {
+            match case.listed.take() {
+                Some(listed) if case == any => {
+                    place.get_or_insert(cases.len());
+                    words.extend(listed);
+                }
+                listed => cases.push(Case { listed, ..case }),
             }
         }
         if let Some(place) = place
@@ -318,8 +320,9 @@ impl Case {
             }
             _ => {}
         }
-        // shortcut: the search takes seconds for large rules, so they are not compared. Look for
-        // the length alone, without the text, if one is missed.
+        // shortcut: the search takes seconds for large rules, so they are not compared, and neither
+        // are those with rules kept apart. Look for the length alone, without the text, if one is
+        // missed.
         let patterns = self.patterns.iter().map(|(one, _)| one.sets().count());
         let places: usize = patterns.sum();
         let is_large = limit > 10_000 || limit * places * places > 2_000_000;
@@ -382,9 +385,15 @@ impl Case {
         let Some(words) = &both.listed else {
             return both;
         };
-        let words = words.iter().filter(|word| both.accepts(word)).cloned();
+        let is_kept = |word: &String| both.accepts(word);
+        let (words, refused): (BTreeSet<_>, _) = words.iter().cloned().partition(is_kept);
+        // The length can still turn out to be in bytes, and the capitals to be ignored.
+        let is_open = |word: &String| word.contains(|c: char| !c.is_ascii() || c.is_alphabetic());
+        if refused.iter().any(is_open) {
+            return both;
+        }
         Self {
-            listed: Some(words.collect()),
+            listed: Some(words),
             ..Self::any()
         }
     }
