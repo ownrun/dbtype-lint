@@ -342,7 +342,7 @@ impl Migrations {
                     Vec::new(),
                     default,
                 );
-                item.compare_with(column.collation);
+                item.collation = column.collation;
                 item.doubt = column.doubt;
                 item.takes_null = column.takes_null;
                 item.is_filled = column.is_filled || column.is_key;

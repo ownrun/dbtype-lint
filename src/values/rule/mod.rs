@@ -4,6 +4,7 @@
 mod difference;
 mod search;
 mod set;
+mod spelling;
 
 use std::collections::BTreeSet;
 
@@ -31,7 +32,7 @@ struct Case {
     last: Set,
     /// The text needs a character outside each of these sets, for example one that is not a space.
     beyond: Vec<Set>,
-    /// A closed list of texts. The other fields only stay if they refuse some of them, see `and`.
+    /// A closed list of texts. The other fields count too.
     listed: Option<BTreeSet<String>>,
     except: BTreeSet<String>,
     /// Patterns that say more than the fields above, and whether the text has to match them.
@@ -139,32 +140,6 @@ impl Rule {
 
     pub fn is_list(&self) -> bool {
         self.0.iter().all(|case| case.listed.is_some())
-    }
-
-    /// The same with every word in lower case.
-    /// The words in small letters. In a database that ignores capitals, a word stands for every way to
-    /// write it, and stays if one of them fits the rest of the rule. In code, it has to fit itself.
-    pub fn without_capitals(&self, is_sql: bool) -> Self {
-        let lower = |word: &String| word.to_lowercase();
-        let cases = self.0.iter().map(|case| {
-            let Some(words) = &case.listed else {
-                return Case {
-                    except: case.except.iter().map(lower).collect(),
-                    apart: (case.apart.iter())
-                        .map(|rule| rule.without_capitals(is_sql))
-                        .collect(),
-                    ..case.clone()
-                };
-            };
-            let words = words
-                .iter()
-                .filter(|word| case.accepts(word) || (is_sql && case.fits_other_capitals(word)));
-            Case {
-                listed: Some(words.map(lower).collect()),
-                ..Case::any()
-            }
-        });
-        Self(cases.collect())
     }
 
     pub fn except(words: impl IntoIterator<Item = String>) -> Self {
@@ -313,23 +288,6 @@ impl From<Case> for Rule {
 }
 
 impl Case {
-    /// Whether the word fits all but the list if some letters are written large or small.
-    fn fits_other_capitals(&self, word: &str) -> bool {
-        let pattern = format!("^(?i:{})$", regex_syntax::escape(word));
-        let pattern = regex_syntax::parse(&pattern).ok();
-        // If that cannot be read, nothing is said against the word.
-        pattern
-            .and_then(|hir| Pattern::new(&hir))
-            .is_none_or(|pattern| {
-                let case = Self {
-                    listed: None,
-                    ..self.clone()
-                };
-                let texts = Rule::from(case).and(&Rule::pattern(pattern, true));
-                beyond(&texts, &Rule(Vec::new())).is_some()
-            })
-    }
-
     /// Whether there is a text of more characters.
     fn is_longer_than(&self, limit: usize) -> bool {
         if self.longest().is_some_and(|longest| longest <= limit) {
@@ -397,15 +355,13 @@ impl Case {
     }
 
     fn and(&self, other: &Self) -> Self {
-        let both = Self {
+        let mut both = Self {
             min: self.min.max(other.min),
             max: self.max.into_iter().chain(other.max).min(),
             first: self.first.and(&other.first),
             rest: self.rest.and(&other.rest),
             last: self.last.and(&other.last),
             beyond: [&self.beyond[..], &other.beyond[..]].concat(),
-            // shortcut: in a database that ignores capitals, a word in both lists is lost if they write
-            // it with other capitals. Compare them in small letters if a real column has two lists.
             listed: match (&self.listed, &other.listed) {
                 (Some(a), Some(b)) => Some(a.intersection(b).cloned().collect()),
                 (a, b) => a.clone().or_else(|| b.clone()),
@@ -415,18 +371,29 @@ impl Case {
             splits: [&self.splits[..], &other.splits[..]].concat(),
             apart: [&self.apart[..], &other.apart[..]].concat(),
         };
+        if let (Some(a), Some(b)) = (&self.listed, &other.listed) {
+            let small: BTreeSet<_> = b.iter().map(|word| word.to_lowercase()).collect();
+            let is_other =
+                |word: &String| !b.contains(word) && small.contains(&word.to_lowercase());
+            // They have a word in common if the database ignores capitals.
+            if a.iter().any(is_other) {
+                both.listed = Some(a.clone());
+                both.apart.push(Rule::listed(b.iter().cloned()));
+            }
+        }
         let Some(words) = &both.listed else {
             return both;
         };
-        let is_kept = |word: &String| both.accepts(word);
-        let (words, refused): (BTreeSet<_>, _) = words.iter().cloned().partition(is_kept);
-        // The length can still turn out to be in bytes, and the capitals to be ignored.
-        let is_open = |word: &String| word.contains(|c: char| !c.is_ascii() || c.is_alphabetic());
-        if refused.iter().any(is_open) {
+        // Bytes and capitals can still change what fits, so then the whole case stays.
+        if words
+            .iter()
+            .any(|word| word.contains(|c: char| !c.is_ascii() || c.is_alphabetic()))
+        {
             return both;
         }
+        let words = words.iter().filter(|word| both.accepts(word)).cloned();
         Self {
-            listed: Some(words),
+            listed: Some(words.collect()),
             ..Self::any()
         }
     }

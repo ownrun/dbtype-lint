@@ -1,6 +1,10 @@
 pub struct Codes {
     pub large: Large,
     pub fewer: Fewer,
+    pub refused: Small,
+    pub pattern: Small,
+    pub accent: Small,
+    pub twice: Fewer,
     pub fine: Small,
     pub wrong: Small,
     pub counted: Counted,

@@ -50,6 +50,7 @@ fn refused(schema: &Schema, version: &Version, lines: &[KnownLine]) -> BTreeMap<
             let Some(reading) = reading else {
                 continue;
             };
+            let values = item.stored().spelled_like(&reading.values, values);
             if let Some(example) = values.beyond_missing(&reading.values) {
                 let text = format!("{name} refuses {example}, which {} allows", ty.name);
                 found.insert(format!("{name} {}", ty.name), text);

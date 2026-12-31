@@ -79,17 +79,19 @@ impl Item {
         rules.sort();
         let default = self.default.as_ref().map(|(value, _)| value.to_string());
         let null = self.takes_null;
-        let (ty, collation) = (&self.data_type, self.collation);
+        let (ty, collation) = (&self.data_type, self.stored());
         format!(
             "{ty:?} {} {collation:?} {null:?} {default:?} {rules:?}",
             self.is_array
         )
     }
 
-    /// An enum always stores its own spelling, so there everything counts.
-    pub fn compare_with(&mut self, collation: Collation) {
-        if !self.is_list() {
-            self.collation = collation;
+    /// How the stored values compare. An enum always stores its own spelling, so there everything
+    /// counts.
+    pub fn stored(&self) -> Collation {
+        match self.is_list() {
+            true => Collation::default(),
+            false => self.collation,
         }
     }
 

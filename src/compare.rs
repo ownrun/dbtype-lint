@@ -332,7 +332,7 @@ impl Pairs {
             }
         };
         let unread = format!("cannot compare {name}: cannot read the rule of {}", ty.name);
-        let mut reading = match source.values_beside(ty, &sql_values) {
+        let reading = match source.values_beside(ty, &sql_values) {
             Ok(reading) => reading,
             Err(err) => {
                 let mut finding = not_checked(unread, err);
@@ -350,19 +350,15 @@ impl Pairs {
                 .join(", ");
             return Some(refused(name, item, &why, places));
         }
-        if item.collation.ignores_capitals
-            && !sql_values
-                .differences(&reading.values, self.code)
-                .is_empty()
-        {
-            sql_values = sql_values.without_capitals(true);
-            reading.values = reading.values.without_capitals(false);
-            reading.ascii = reading.ascii.map(|ascii| ascii.without_capitals(false));
-            if reading.unread.is_none()
-                && sql_values
-                    .differences(&reading.values, self.code)
-                    .is_empty()
-            {
+        let collation = item.stored();
+        if collation.ignores_capitals {
+            let is_same = |sql: &Values| {
+                let differences = sql.differences(&reading.values, self.code);
+                differences.is_empty()
+            };
+            let was_same = is_same(&sql_values);
+            sql_values = collation.spelled_like(&reading.values, sql_values);
+            if reading.unread.is_none() && !was_same && is_same(&sql_values) {
                 let why = "only the capitals differ, and the database ignores them";
                 return Some(refused(name, item, why, places));
             }
@@ -400,6 +396,7 @@ fn without_line_end(
     let Some((strict, why)) = schema.values_without_line_end(item) else {
         return reading;
     };
+    let strict = item.stored().spelled_like(&reading.values, strict);
     if reading.unread.is_none() && strict.differences(&reading.values, code).is_empty() {
         reading.unread = Some(why);
     }

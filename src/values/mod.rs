@@ -19,13 +19,6 @@ pub enum Values {
 }
 
 impl Values {
-    pub(crate) fn without_capitals(&self, is_sql: bool) -> Self {
-        match self {
-            Self::Text(rule) => Self::Text(rule.without_capitals(is_sql)),
-            other => other.clone(),
-        }
-    }
-
     /// Every ASCII text. In those, each character is one byte.
     pub(crate) fn ascii() -> Self {
         Self::Text(Rule::every(rule::Set::new([(0, 0x7f)])))

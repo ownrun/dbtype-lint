@@ -111,9 +111,9 @@ pub fn differences(sql: &Rule, rust: &Rule, code: &str) -> Vec<String> {
     }
     let mut found = match (&sql.0[..], &rust.0[..]) {
         ([sql], [rust])
-            if [sql, rust]
-                .iter()
-                .all(|one| one.patterns.is_empty() && one.apart.is_empty()) =>
+            if [sql, rust].iter().all(|one| {
+                one.listed.is_some() || (one.patterns.is_empty() && one.apart.is_empty())
+            }) =>
         {
             describe(&sql.clone().normal(), &rust.clone().normal(), code)
         }

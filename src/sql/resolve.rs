@@ -55,7 +55,7 @@ impl Schema {
             line_end: &RefCell::new(None),
             takes_line: true,
             database: item.database,
-            collation: item.collation,
+            collation: item.stored(),
         };
         // pg_dump casts a default to the type below the domain.
         let mut value = value;
@@ -63,7 +63,7 @@ impl Schema {
             value = expr;
         }
         let refused = match self.values(item).ok()? {
-            Values::Text(rule) => !item.collation.accepts(&rule, &reader.text(value).ok()?),
+            Values::Text(rule) => !item.collation.takes(&rule, &reader.text(value).ok()?),
             Values::Number(amounts) => !amounts.has(reader.amount(value).ok()?),
             Values::Bytes(_) => false,
         };
@@ -171,7 +171,7 @@ impl Schema {
                     line_end,
                     takes_line,
                     database: item.database,
-                    collation: item.collation,
+                    collation: item.stored(),
                 };
                 Ok(match values {
                     Values::Text(rule) => Values::Text(rule.and(&reader.read(check)?)),

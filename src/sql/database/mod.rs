@@ -38,17 +38,43 @@ pub enum Database {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Collation {
     pub ignores_capitals: bool,
+    /// Whether that is only so for the letters of ASCII.
+    pub only_ascii: bool,
     pub ignores_last_spaces: bool,
 }
 
 impl Collation {
-    /// Whether a column with this rule can hold the text.
-    pub(crate) fn accepts(self, rule: &Rule, text: &str) -> bool {
-        let is_accepted = || {
-            let rule = rule.without_capitals(true);
-            rule.accepts(&text.to_lowercase()) || rule.accepts(&text.to_uppercase())
+    /// The same text for all those that `=` takes for equal.
+    fn fold(self, text: &str) -> String {
+        let text = match self.ignores_last_spaces {
+            true => text.trim_end_matches(' '),
+            false => text,
         };
-        rule.accepts(text) || (self.ignores_capitals && is_accepted())
+        match (self.ignores_capitals, self.only_ascii) {
+            (false, _) => text.to_owned(),
+            (true, false) => text.to_lowercase(),
+            (true, true) => text.to_ascii_lowercase(),
+        }
+    }
+
+    /// Whether a column with this rule takes the text, for example as its default.
+    pub(crate) fn takes(self, rule: &Rule, text: &str) -> bool {
+        rule.takes(text, &|text| self.fold(text))
+    }
+
+    /// Whether a query for the text can find something in a column with this rule.
+    pub(crate) fn finds(self, rule: &Rule, text: &str) -> bool {
+        rule.takes_a_spelling(text, &|text| self.fold(text))
+    }
+
+    /// The values of a column, with its words in the spellings of the code.
+    pub(crate) fn spelled_like(self, code: &Values, column: Values) -> Values {
+        match (column, code) {
+            (Values::Text(rule), Values::Text(code)) if self.ignores_capitals => {
+                Values::Text(rule.spelled_like(code, &|text| self.fold(text)))
+            }
+            (column, _) => column,
+        }
     }
 }
 
@@ -182,6 +208,7 @@ impl Database {
                 ignores_capitals: !name.is_some_and(|name| {
                     name == "binary" || name.ends_with("_bin") || name.ends_with("_cs")
                 }),
+                only_ascii: false,
                 // shortcut: without a name it is the one of MySQL 8. Ask for it if somebody has an
                 // older server and does not name it.
                 ignores_last_spaces: name.map_or(self == Self::Mariadb, |name| {
@@ -190,6 +217,7 @@ impl Database {
             },
             Self::Sqlite => Collation {
                 ignores_capitals: name == Some("nocase"),
+                only_ascii: true,
                 ignores_last_spaces: name == Some("rtrim"),
             },
         }
