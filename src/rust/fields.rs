@@ -31,8 +31,8 @@ impl RustType {
                 ..
             } => {
                 let is_meant = |one: &&Column| match one.is_explicit {
-                    true => is_same_name(&one.name, column, str::to_lowercase),
-                    false => is_same_name(&one.name, column, plain),
+                    true => is_same_name(&one.name.to_lowercase(), column),
+                    false => plain(&one.name) == plain(column),
                 };
                 let found = columns.iter().filter(is_meant);
                 return found
@@ -53,7 +53,7 @@ impl RustType {
             _ => return Vec::new(),
         };
         let mut fields = self.struct_fields(source, item, self.table().is_some());
-        fields.retain(|field| is_same_name(&field.column, column, str::to_lowercase));
+        fields.retain(|field| is_same_name(&field.column.to_lowercase(), column));
         fields
     }
 

@@ -762,10 +762,10 @@ fn a_name_that_the_database_cuts_is_the_same() -> anyhow::Result<()> {
            @Column(name = \"begrunnelsen\") val gone: String?,
          )
          interface Notes : JpaRepository<Note, Int> {{
-           @Query(\"SELECT {long}one, {} FROM notes\", nativeQuery = true) fun all(): List<String>
+           @Query(\"SELECT {} FROM notes\", nativeQuery = true) fun all(): List<String>
          }}",
         &long[..63],
-        &long[..63],
+        &format!("{long}one"),
     );
     std::fs::write(folder.join("Note.kt"), code)?;
     let (text, _) = lint(&folder, &["--migrations", ".", "--kotlin", "."])?;

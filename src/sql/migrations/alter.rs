@@ -9,7 +9,7 @@ use sqlparser::ast::{
     ObjectName, RenameTableNameKind, TableConstraint, Value, visit_expressions_mut,
 };
 
-use crate::sql::database::{Database, is_computed};
+use crate::sql::database::{Database, is_computed, is_same_name};
 use crate::sql::migrations::rules::{drop_rule, rename_rule};
 use crate::sql::migrations::table::{
     Body, Failure, NOT_CREATED, Table, Type, column_rule, default_of, plain_type, type_name,
@@ -190,8 +190,9 @@ impl Migrations {
             };
         };
         let table = self.table(&name)?;
-        let has_column =
-            |table: &Table, column: &str| table.columns.iter().any(|c| c.name == column);
+        let has_column = |table: &Table, column: &str| {
+            table.columns.iter().any(|c| is_same_name(column, &c.name))
+        };
         match operation {
             Op::AddConstraint { constraint, .. } => {
                 self.constrain(path, &name, constraint, None)?
@@ -215,6 +216,9 @@ impl Migrations {
                 if !has_column(table, &column) && !if_exists && !table.has_others {
                     return Err(Failure::from("no earlier migration creates the column"));
                 }
+                let mut names = table.columns.iter().map(|c| &c.name);
+                let own = names.find(|name| is_same_name(&column, name)).cloned();
+                let column = own.unwrap_or(column);
                 table.columns.retain(|c| c.name != column);
                 table.constraints.retain(|rule| !rule.mentions(&column));
                 Ok(())

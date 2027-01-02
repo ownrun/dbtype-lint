@@ -422,14 +422,21 @@ mod tests {
             ),
             (
                 Database::Postgres,
-                "SET LOCAL a.b = 'on';\n\\ir v2.9.1_004.sql\n\\if :x\nCREATE TABLE a (id int);",
-                "a: id",
+                "SET LOCAL a.b = 'on';\n\\ir v2.9.1_004.sql\nCREATE TABLE a (id int);\n\\ir b.sql\n\
+                 CREATE TABLE b (id int);\nSELECT 'x'\n\\gexec\nCREATE TABLE c (id int);",
+                "a: id, b: id, c: id",
             ),
             (
                 Database::Postgres,
                 "CREATE TABLE \"{{ index .Options \"Namespace\" }}\".\"a\" (id int);
                  CREATE TABLE \"${schema}\".b (id int);",
                 "a: id, b: id",
+            ),
+            (
+                Database::Postgres,
+                "CREATE TABLE a (id int); INSERT INTO b VALUES ('\n\\end{document}'); DROP TABLE a;
+                 CREATE TABLE b (x text);",
+                "b: x",
             ),
             (
                 Database::Mysql,
@@ -455,6 +462,11 @@ mod tests {
             let all: Vec<_> = tables.chain(found.types.keys().cloned()).collect();
             assert_eq!(all.join(", "), expected, "{text}");
         }
+        // This is how PostgreSQL renames a column. MySQL refuses it, so it is no name of the table.
+        let mut found = Migrations::new(Database::Mysql);
+        let text = "CREATE TABLE a (id int); ALTER TABLE a RENAME id TO x;";
+        found.read(&Arc::from(Path::new("1.sql")), text);
+        assert!(found.tables.contains_key("a"), "{:?}", found.tables);
     }
 
     #[test]

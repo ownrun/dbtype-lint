@@ -323,7 +323,9 @@ pub fn gone(schema: &Schema, source: &Crate) -> Vec<(String, Finding)> {
         let has = |own: &str| {
             let columns = schema.items.keys();
             let mut columns = columns.filter_map(|key| key.strip_prefix(&prefix));
-            columns.any(|column| is_same_name(own, column, plain))
+            columns.any(|column| {
+                plain(column) == plain(own) || is_same_name(&own.to_lowercase(), column)
+            })
         };
         if !has_all || has(&field.column) {
             continue;

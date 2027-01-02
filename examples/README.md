@@ -109,7 +109,7 @@ Fleet is only sent and never stored, and Formbricks lets nobody choose `members`
 | [procrastinate](https://github.com/procrastinate-org/procrastinate), a task queue | Python | PostgreSQL | 2 | 1 | 1 NULL |
 | [listenbrainz](https://github.com/metabrainz/listenbrainz-server), a history of music | Python | PostgreSQL | 1 | 3 | 2 values, 1 NULL |
 | [supabase-auth](https://github.com/supabase/auth), the login server of Supabase | Go | PostgreSQL | 1 | 30 | 29 NULL, 1 size of a number |
-| [kaka-api](https://github.com/navikt/kaka-api), quality reviews | Kotlin | PostgreSQL | 0 | 94 | 94 NULL |
+| [kaka-api](https://github.com/navikt/kaka-api), quality reviews | Kotlin | PostgreSQL | 0 | 92 | 92 NULL |
 | [datamate](https://github.com/ModelEngine-Group/DataMate), data for AI models | Python | PostgreSQL | 0 | 24 | 21 NULL, 3 missing columns |
 | [harness](https://github.com/harness/harness), code hosting | Go | PostgreSQL | 0 | 27 | 25 NULL, 2 `SET NULL` |
 | [thingsboard](https://github.com/thingsboard/thingsboard), an IoT platform | Java | PostgreSQL | 0 | 23 | 23 NULL |

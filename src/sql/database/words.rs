@@ -1,7 +1,7 @@
 //! Words that the parser does not know, in ones that it knows.
 
 use sqlparser::keywords::Keyword;
-use sqlparser::tokenizer::{Token, TokenWithSpan};
+use sqlparser::tokenizer::{Token, TokenWithSpan, Whitespace};
 
 pub fn keyword(token: &TokenWithSpan) -> Option<Keyword> {
     match &token.token {
@@ -78,8 +78,21 @@ pub(super) fn cockroach_words(tokens: &[TokenWithSpan]) -> Vec<TokenWithSpan> {
     kept
 }
 
+/// The words before the name of a table.
+const BEFORE_TABLE: &[&str] = &[
+    "TABLE",
+    "EXISTS",
+    "ONLY",
+    "REFERENCES",
+    "FROM",
+    "JOIN",
+    "INTO",
+    "UPDATE",
+];
+
 /// Flyway puts the name of a schema into `${schema}.orders`, and templates of Go into
-/// `{{ .Schema }}.orders` or `"{{ .Schema }}".orders`. The places stay the same.
+/// `{{ .Schema }}.orders`. In quotes, as in `"{{ .Schema }}".orders`, it can also be a table in a
+/// query, so that only counts where a table has to be. The places stay the same.
 pub(super) fn without_placeholders(text: &str) -> String {
     let text = without_names(text, ("\"${", "}\"."), "_-:.");
     let text = without_names(&text, ("${", "}."), "_-:.");
@@ -87,16 +100,55 @@ pub(super) fn without_placeholders(text: &str) -> String {
     without_names(&text, ("{{", "}}."), "_-:. \"")
 }
 
-/// Without the lines for `psql`, such as `\ir other.sql`, which are not SQL.
-pub(super) fn without_commands(text: &str) -> String {
+/// Commands that say which statements run. Those behind them stay unread.
+const CHOICES: &[&str] = &["if", "elif", "else"];
+
+/// Without the lines for `psql`, such as `\ir other.sql`. It also takes such a line out of a longer text,
+/// so this is only for what cannot be read otherwise.
+pub(super) fn without_lines(text: &str) -> String {
     let is_command = |line: &str| {
         let name = line.trim_start().strip_prefix('\\');
-        name.is_some_and(|name| name.starts_with(|c: char| c.is_ascii_lowercase()))
+        let name = name.and_then(|name| name.split_whitespace().next());
+        name.is_some_and(|name| {
+            name.starts_with(|c: char| c.is_ascii_lowercase()) && !CHOICES.contains(&name)
+        })
     };
     let lines = text.split_inclusive('\n');
     lines
         .map(|line| if is_command(line) { "\n" } else { line })
         .collect()
+}
+
+/// Without the lines for `psql`. `\gexec` and others like it end a statement.
+pub(super) fn without_commands(tokens: Vec<TokenWithSpan>) -> Vec<TokenWithSpan> {
+    let is_end = |token: &TokenWithSpan| {
+        matches!(
+            token.token,
+            Token::Whitespace(Whitespace::Newline | Whitespace::SingleLineComment { .. })
+        )
+    };
+    let mut kept: Vec<TokenWithSpan> = Vec::new();
+    let mut tokens = tokens.into_iter().peekable();
+    let mut is_start = true;
+    while let Some(token) = tokens.next() {
+        let name = tokens
+            .peek()
+            .filter(|_| is_start && token.token == Token::Backslash);
+        let name = name.and_then(|next| match &next.token {
+            Token::Word(word) if !CHOICES.contains(&word.value.as_str()) => Some(&word.value),
+            _ => None,
+        });
+        if let Some(name) = name {
+            if name.starts_with('g') {
+                kept.push(with(&token, Token::SemiColon));
+            }
+            while tokens.next_if(|next| !is_end(next)).is_some() {}
+            continue;
+        }
+        is_start = is_end(&token) || (is_start && matches!(token.token, Token::Whitespace(_)));
+        kept.push(token);
+    }
+    kept
 }
 
 /// `CREATE DOMAIN name text`, where `AS` can be missing.
@@ -126,7 +178,13 @@ fn without_names(text: &str, (start, end): (&str, &str), others: &str) -> String
             name.chars()
                 .all(|c| c.is_alphanumeric() || others.contains(c))
         };
-        let named = after.split_once(end).filter(|(name, _)| is_name(name));
+        let last = before.split_whitespace().next_back().unwrap_or_default();
+        let is_schema = !start.starts_with('"')
+            || BEFORE_TABLE
+                .iter()
+                .any(|word| last.eq_ignore_ascii_case(word));
+        let named = after.split_once(end);
+        let named = named.filter(|(name, _)| is_schema && is_name(name));
         rest = match named {
             Some((name, after)) => {
                 let width = start.len() + name.chars().count() + end.len();
@@ -365,7 +423,10 @@ pub(super) fn mysql_words(tokens: &[TokenWithSpan]) -> Vec<TokenWithSpan> {
         let is_name = |next: &TokenWithSpan| {
             matches!(next.token, Token::Word(_)) && !others.iter().any(|word| is_word(next, word))
         };
-        if is_alter && is_word(token, "RENAME") && tokens.get(at + 1).is_some_and(is_name) {
+        // PostgreSQL has `RENAME old TO new` for a column.
+        let is_all = tokens.get(at + 2).is_none_or(|t| !is_word(t, "TO"));
+        if is_alter && is_word(token, "RENAME") && is_all && tokens.get(at + 1).is_some_and(is_name)
+        {
             kept.push(token.clone());
             kept.push(with(token, Token::make_keyword("TO")));
             at += 1;
@@ -508,7 +569,7 @@ pub(super) fn sqlite_words(tokens: &[TokenWithSpan]) -> Vec<TokenWithSpan> {
         // `ALTER TABLE main.users` is about `users`.
         let is_main = token.token == Token::Period
             && matches!(&kept[..], [.., before, name] if is_word(name, "main")
-                && matches!(keyword(before), Some(Keyword::TABLE | Keyword::EXISTS)));
+                && BEFORE_TABLE.iter().any(|word| is_word(before, word)));
         if is_main {
             kept.pop();
         } else if is_word(token, "GLOB") && kept.last().is_some_and(|token| is_word(token, "NOT")) {

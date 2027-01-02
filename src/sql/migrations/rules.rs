@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use sqlparser::ast::{ColumnDef, ColumnOption, Expr, Ident, TableConstraint, visit_expressions};
 
-use crate::sql::database::Database;
+use crate::sql::database::{Database, is_same_name};
 use crate::sql::migrations::table::{Constraint, Failure, column_rule};
 use crate::sql::migrations::{Migrations, is_in, last, lower};
 
@@ -190,7 +190,7 @@ pub(super) fn drop_rule(
     if_exists: bool,
 ) -> Result<(), Failure> {
     let count = rules.len();
-    rules.retain(|rule| rule.name != name);
+    rules.retain(|rule| !is_same_name(name, &rule.name));
     // Keys have names too, and are not kept here.
     let is_key = ["_pkey", "_key", "_pk", "_unique", "_uq", "_excl"]
         .iter()
@@ -210,7 +210,9 @@ pub(super) fn drop_rule(
 }
 
 pub(super) fn rename_rule(rules: &mut [Constraint], old: &Ident, new: &Ident) {
-    let found = rules.iter_mut().find(|rule| rule.name == lower(old));
+    let found = rules
+        .iter_mut()
+        .find(|rule| is_same_name(&lower(old), &rule.name));
     if let Some(rule) = found {
         rule.name = lower(new);
     }
