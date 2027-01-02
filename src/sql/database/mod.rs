@@ -29,6 +29,9 @@ pub fn is_same_name(name: &str, sql: &str) -> bool {
     name == sql || (name.len().max(sql.len()) > 63 && cut(name) == cut(sql))
 }
 
+pub(crate) const ONLY_ACCENTS: &str =
+    "only letters such as `é` differ, and the database can ignore that";
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, clap::ValueEnum)]
 pub enum Database {
     /// It has the parser of PostgreSQL itself, so YugabyteDB is the same here.
@@ -66,6 +69,8 @@ impl Collation {
     }
 
     /// Whether it can ignore accents too. How far it does depends on the version.
+    /// shortcut: one with `_as_ci` only takes some signs for letters, such as `…` for `...`. Look at the
+    /// name of the collation if somebody misses a line about an accent there.
     pub(crate) fn is_loose(self) -> bool {
         self.ignores_capitals && !self.only_ascii
     }
@@ -74,6 +79,12 @@ impl Collation {
     /// clear, it does.
     pub(crate) fn takes(self, rule: &Rule, text: &str) -> bool {
         rule.takes(text, &|text| self.fold(text), self.is_loose())
+    }
+
+    /// Whether only accents decide if a column with this rule takes the text.
+    pub(crate) fn is_unclear(self, rule: &Rule, text: &str) -> bool {
+        let fold = |text: &str| self.fold(text);
+        self.is_loose() && rule.takes(text, &fold, true) != rule.takes(text, &fold, false)
     }
 
     /// Whether a query for the text can find something in a column with this rule. If that is not
@@ -234,7 +245,9 @@ impl Database {
             Self::Postgres | Self::Cockroach => Collation::default(),
             Self::Mysql | Self::Mariadb => Collation {
                 ignores_capitals: !name.is_some_and(|name| {
-                    name == "binary" || name.ends_with("_bin") || name.ends_with("_cs")
+                    // `_ai_cs` of MariaDB ignores accents, so it is not exact either.
+                    let is_exact = name.ends_with("_cs") && !name.ends_with("_ai_cs");
+                    name == "binary" || name.ends_with("_bin") || is_exact
                 }),
                 only_ascii: false,
                 // shortcut: without a name it is the one of MySQL 8. Ask for it if somebody has an

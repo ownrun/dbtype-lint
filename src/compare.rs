@@ -3,6 +3,7 @@
 use crate::known::KnownLine;
 use crate::report::{Finding, Kind, Place, Unreadable};
 use crate::rust::{Field, Held};
+use crate::sql::database::ONLY_ACCENTS;
 use crate::sql::migrations::last;
 use crate::stored::is_shared;
 use crate::values::amount::Amounts;
@@ -405,8 +406,7 @@ impl Pairs {
         if loose != exact {
             let other = compared(&loose, true);
             if other.answer() != own.answer() {
-                let why = "only letters such as `é` differ, and the database can ignore that";
-                return Some(refused(name, item, why, places));
+                return Some(refused(name, item, ONLY_ACCENTS, places));
             }
             own = other;
         }

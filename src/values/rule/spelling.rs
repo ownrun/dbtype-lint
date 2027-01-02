@@ -11,12 +11,18 @@ use crate::values::rule::{Case, Rule};
 /// The same text for all spellings of a word.
 pub type Fold<'a> = &'a dyn Fn(&str) -> String;
 
+/// The pattern for what can follow a text that the database takes for the same.
+fn end(fold: Fold<'_>) -> &'static str {
+    if fold(" ").is_empty() { " *$" } else { "$" }
+}
+
 /// Every text that only differs from this one in the capitals, and in spaces at its end if those do
 /// not count.
 fn spellings(text: &str, fold: Fold<'_>) -> Option<Rule> {
-    let (text, end) = match fold(" ").is_empty() {
-        true => (text.trim_end_matches(' '), " *$"),
-        false => (text, "$"),
+    let end = end(fold);
+    let text = match end {
+        "$" => text,
+        _ => text.trim_end_matches(' '),
     };
     let letters = text.chars().map(|c| {
         let own = c.to_string();
@@ -71,7 +77,7 @@ impl Rule {
     pub fn takes_a_spelling(&self, text: &str, fold: Fold<'_>, is_loose: bool) -> bool {
         let rule = self.about(text, fold, is_loose);
         let all = || match is_loose {
-            true => similar(&fold(text)),
+            true => similar(&fold(text), end(fold)),
             false => spellings(text, fold),
         };
         // If a spelling cannot be looked for, nothing is said against the text.
@@ -80,7 +86,7 @@ impl Rule {
         rule.accepts(text) || (!rule.0.is_empty() && all().is_none_or(is_found))
     }
 
-    fn words(&self) -> Vec<&String> {
+    pub(crate) fn words(&self) -> Vec<&String> {
         let cases = self.0.iter();
         let words = cases.flat_map(|case| {
             let apart = case.apart.iter().flat_map(Self::words);

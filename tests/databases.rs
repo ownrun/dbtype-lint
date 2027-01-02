@@ -438,6 +438,13 @@ fn words_with_other_accents_can_fit() -> anyhow::Result<()> {
         // Not `partly`, as the database can also refuse `cafe`.
         "not checked: cannot compare places.half: only letters such as `é` differ",
         "places.slug can never hold `expired`",
+        "differ: the default of places.no_number breaks its own rule",
+        // Without an accent, so the collation of MySQL 8 is certain. It counts spaces at the end.
+        "places.country can never hold `EU`",
+        "places.short can never hold `CHE`",
+        // The enum keeps its own spelling, and the `CHECK` takes it.
+        "match: places.state and State",
+        "not checked: cannot compare places.place: cannot read its rule",
     ] {
         assert!(text.contains(expected), "{expected}: {text}");
     }

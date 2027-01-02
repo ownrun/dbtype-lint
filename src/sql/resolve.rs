@@ -6,8 +6,10 @@ use sqlparser::ast::Expr;
 
 use crate::Values;
 use crate::report::{Place, Unreadable};
+use crate::sql::database::ONLY_ACCENTS;
 use crate::sql::reader::Reader;
 use crate::sql::{Item, Schema, ValueType};
+use crate::values::rule::Rule;
 
 impl Schema {
     /// Whether the type of a column has a default of its own.
@@ -66,7 +68,11 @@ impl Schema {
             Values::Text(rule) => {
                 let text = reader.text(value).ok()?;
                 // MySQL also takes the number of a word in an enum.
-                let is_number = item.is_list() && text.parse::<u32>().is_ok();
+                let words = match &item.data_type {
+                    ValueType::Known(Values::Text(words)) if item.is_list() => words.words().len(),
+                    _ => 0,
+                };
+                let is_number = text.parse().is_ok_and(|at| (1..=words).contains(&at));
                 !is_number && !item.collation.takes(&rule, &text)
             }
             Values::Number(amounts) => !amounts.has(reader.amount(value).ok()?),
@@ -176,9 +182,22 @@ impl Schema {
                     line_end,
                     takes_line,
                     database: item.database,
-                    collation: item.stored(),
+                    collation: item.collation,
                 };
                 Ok(match values {
+                    Values::Text(rule) if item.is_list() => {
+                        let read = reader.read(check)?;
+                        let mut words: Vec<_> = rule.words().into_iter().cloned().collect();
+                        // The database compares them as it does in any column, but stores them as they are.
+                        if words
+                            .iter()
+                            .any(|word| item.collation.is_unclear(&read, word))
+                        {
+                            return reader.refuse(check, ONLY_ACCENTS);
+                        }
+                        words.retain(|word| item.collation.takes(&read, word));
+                        Values::Text(Rule::listed(words))
+                    }
                     Values::Text(rule) => Values::Text(rule.and(&reader.read(check)?)),
                     Values::Number(amounts) => {
                         Values::Number(amounts.and(&reader.amounts(check, &["value"])?))

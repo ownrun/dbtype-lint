@@ -5,6 +5,8 @@ pub struct Places {
     pub exact: Exact,
     pub both_lists: BothLists,
     pub half: Half,
+    pub state: State,
+    pub place: Place,
 }
 
 pub struct Same(String);
@@ -85,10 +87,38 @@ impl TryFrom<String> for Half {
     }
 }
 
+pub struct State(String);
+
+impl TryFrom<String> for State {
+    type Error = ();
+
+    fn try_from(text: String) -> Result<Self, ()> {
+        if !matches!(text.as_str(), "Open" | "bar") {
+            return Err(());
+        }
+        Ok(Self(text))
+    }
+}
+
+pub struct Place(String);
+
+impl TryFrom<String> for Place {
+    type Error = ();
+
+    fn try_from(text: String) -> Result<Self, ()> {
+        if !matches!(text.as_str(), "café" | "bar") {
+            return Err(());
+        }
+        Ok(Self(text))
+    }
+}
+
 pub fn find() {
     sqlx::query("SELECT 1 FROM places WHERE slug = 'café'");
     sqlx::query("SELECT 1 FROM places WHERE slug = 'expired'");
     sqlx::query("SELECT 1 FROM places WHERE same = 'strasse'");
     sqlx::query("SELECT 1 FROM places WHERE same = 'bar'");
     sqlx::query("SELECT 1 FROM places WHERE dots = 'wait...'");
+    sqlx::query("SELECT 1 FROM places WHERE country = 'EU'");
+    sqlx::query("SELECT 1 FROM places WHERE short = 'CHE'");
 }

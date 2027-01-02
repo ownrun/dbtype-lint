@@ -5,10 +5,12 @@ use crate::values::pattern::Pattern;
 use crate::values::rule::Rule;
 
 /// Letters that people also write as one. The databases have more of them, such as `⑩` for `10`.
-/// shortcut: those only count if a list has the single one. Add them here if a table stores them.
-const JOINED: [&str; 18] = [
-    "...", "ffi", "ffl", "aa", "ae", "ch", "dz", "ff", "fi", "fl", "ij", "lj", "nj", "oe", "ss",
-    "st", "th", "ue",
+/// shortcut: those only count if a list has the single one. Add them here if a table stores them. `th` and
+/// `ue` are one letter only for a few languages. Look at the name of the collation if somebody misses a
+/// line about a query for a text that is too long.
+const JOINED: [&str; 17] = [
+    "...", "ffi", "ffl", "aa", "ae", "dz", "ff", "fi", "fl", "ij", "lj", "nj", "oe", "ss", "st",
+    "th", "ue",
 ];
 
 /// From here on are signs such as `…` and `℡`, which stand for up to four letters.
@@ -76,8 +78,9 @@ pub(super) fn may_be_equal(a: &str, b: &str) -> bool {
     fits[a.len()][b.len()]
 }
 
-/// Every text that a database can take for this one, which has small letters. Nothing if it is too long.
-pub(super) fn similar(text: &str) -> Option<Rule> {
+/// Every text that a database can take for this one, which has small letters. `end` is the pattern for
+/// what can follow. Nothing if it is too long.
+pub(super) fn similar(text: &str, end: &str) -> Option<Rule> {
     let all_joined = JOINED.map(regex_syntax::escape).join("|");
     let all_joined = format!("(?i:{all_joined})");
     let mut pattern = String::from("^");
@@ -105,8 +108,7 @@ pub(super) fn similar(text: &str) -> Option<Rule> {
         };
         rest = &rest[own.len()..];
     }
-    // Some collations ignore spaces at the end.
-    let pattern = Pattern::new(&regex_syntax::parse(&(pattern + " *$")).ok()?)?;
+    let pattern = Pattern::new(&regex_syntax::parse(&(pattern + end)).ok()?)?;
     Some(Rule::pattern(pattern, true))
 }
 
@@ -132,13 +134,13 @@ mod tests {
         ] {
             for (a, b) in [(a, b), (b, a)] {
                 assert_eq!(may_be_equal(a, b), is_same, "{a} {b}");
-                let all = similar(a);
+                let all = similar(a, "$");
                 assert_eq!(all.map(|all| all.accepts(b)), Some(is_same), "{a} {b}");
             }
         }
         // Here the accent is a character of its own.
         assert!(may_be_equal("cafe\u{301}", "café") && may_be_equal("cafe\u{301}", "cafe"));
-        let all = similar("offices");
+        let all = similar("offices", " *$");
         assert!(all.is_some_and(|all| all.accepts("OﬃCÉs  ") && !all.accepts("offics")));
     }
 }
