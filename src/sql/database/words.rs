@@ -79,10 +79,41 @@ pub(super) fn cockroach_words(tokens: &[TokenWithSpan]) -> Vec<TokenWithSpan> {
 }
 
 /// Flyway puts the name of a schema into `${schema}.orders`, and templates of Go into
-/// `{{ .Schema }}.orders`. The places stay the same.
+/// `{{ .Schema }}.orders` or `"{{ .Schema }}".orders`. The places stay the same.
 pub(super) fn without_placeholders(text: &str) -> String {
-    let text = without_names(text, ("${", "}."), "_-:.");
+    let text = without_names(text, ("\"${", "}\"."), "_-:.");
+    let text = without_names(&text, ("${", "}."), "_-:.");
+    let text = without_names(&text, ("\"{{", "}}\"."), "_-:. \"");
     without_names(&text, ("{{", "}}."), "_-:. \"")
+}
+
+/// Without the lines for `psql`, such as `\ir other.sql`, which are not SQL.
+pub(super) fn without_commands(text: &str) -> String {
+    let is_command = |line: &str| {
+        let name = line.trim_start().strip_prefix('\\');
+        name.is_some_and(|name| name.starts_with(|c: char| c.is_ascii_lowercase()))
+    };
+    let lines = text.split_inclusive('\n');
+    lines
+        .map(|line| if is_command(line) { "\n" } else { line })
+        .collect()
+}
+
+/// `CREATE DOMAIN name text`, where `AS` can be missing.
+pub(super) fn with_domain_as(mut tokens: Vec<TokenWithSpan>) -> Vec<TokenWithSpan> {
+    let words = [0, 1].map(|at| tokens.get(at).and_then(keyword));
+    if words != [Some(Keyword::CREATE), Some(Keyword::DOMAIN)] {
+        return tokens;
+    }
+    let mut at = 3;
+    while tokens.get(at).is_some_and(|one| one.token == Token::Period) {
+        at += 2;
+    }
+    if let Some(next) = tokens.get(at).filter(|next| !is_word(next, "AS")) {
+        let word = with(next, Token::make_keyword("AS"));
+        tokens.insert(at, word);
+    }
+    tokens
 }
 
 /// `others` are the characters that a name can have next to letters and digits.
@@ -329,6 +360,17 @@ pub(super) fn mysql_words(tokens: &[TokenWithSpan]) -> Vec<TokenWithSpan> {
             at += 1;
             continue;
         }
+        // `RENAME new_name` is `RENAME TO new_name`.
+        let others = ["TO", "AS", "COLUMN", "INDEX", "KEY", "CONSTRAINT"];
+        let is_name = |next: &TokenWithSpan| {
+            matches!(next.token, Token::Word(_)) && !others.iter().any(|word| is_word(next, word))
+        };
+        if is_alter && is_word(token, "RENAME") && tokens.get(at + 1).is_some_and(is_name) {
+            kept.push(token.clone());
+            kept.push(with(token, Token::make_keyword("TO")));
+            at += 1;
+            continue;
+        }
         // `ADD (a int, b int)` is `ADD a int, ADD b int`.
         let is_list = is_alter
             && depth == 1
@@ -365,8 +407,8 @@ pub(super) fn mysql_words(tokens: &[TokenWithSpan]) -> Vec<TokenWithSpan> {
     kept
 }
 
-/// SQLite takes any words for a type, such as `UNSIGNED BIG INT`. The parser gets one word that means
-/// the same.
+/// SQLite takes any words for a type, such as `UNSIGNED BIG INT` or `FLOAT[512]`, where `[512]` is a
+/// word in quotes. The parser gets one word that means the same.
 pub(super) fn with_short_types(tokens: &[TokenWithSpan]) -> Vec<TokenWithSpan> {
     const ENDS: &[&str] = &[
         "CONSTRAINT",
@@ -383,7 +425,7 @@ pub(super) fn with_short_types(tokens: &[TokenWithSpan]) -> Vec<TokenWithSpan> {
         "FOREIGN",
     ];
     let is_end = |token: &TokenWithSpan| ENDS.iter().any(|word| is_word(token, word));
-    let is_plain = |token: &&TokenWithSpan| keyword(token).is_some() && !is_end(token);
+    let is_plain = |token: &&TokenWithSpan| matches!(token.token, Token::Word(_)) && !is_end(token);
     let is_create = tokens.first().and_then(keyword) == Some(Keyword::CREATE);
     let mut kept: Vec<TokenWithSpan> = Vec::new();
     let mut depth = 0_i32;
@@ -463,7 +505,13 @@ pub(super) fn sqlite_words(tokens: &[TokenWithSpan]) -> Vec<TokenWithSpan> {
                 .map(|word| with(token, Token::make_keyword(word)))
                 .collect()
         };
-        if is_word(token, "GLOB") && kept.last().is_some_and(|token| is_word(token, "NOT")) {
+        // `ALTER TABLE main.users` is about `users`.
+        let is_main = token.token == Token::Period
+            && matches!(&kept[..], [.., before, name] if is_word(name, "main")
+                && matches!(keyword(before), Some(Keyword::TABLE | Keyword::EXISTS)));
+        if is_main {
+            kept.pop();
+        } else if is_word(token, "GLOB") && kept.last().is_some_and(|token| is_word(token, "NOT")) {
             // The parser only knows `NOT LIKE`. SQLite has no operator `!~`, so it can stand for this.
             kept.pop();
             kept.push(with(token, Token::ExclamationMarkTilde));

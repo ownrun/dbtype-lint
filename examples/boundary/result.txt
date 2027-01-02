@@ -31,14 +31,11 @@ left out: wh_auth_token_accumulating_fact: a rule over auth_token_issued_time, a
 left out: wh_auth_token_accumulating_fact: a rule over auth_token_deleted_time, auth_token_valid_time_range (code/internal/db/schema/migrations/oss/postgres/84/01_wh_auth_token.up.sql:75)
 left out: wh_auth_token_accumulating_fact: a rule over auth_token_approximate_active_time_range, auth_token_valid_time_range (code/internal/db/schema/migrations/oss/postgres/84/01_wh_auth_token.up.sql:77)
 left out: worker_auth_ca_certificate: a rule over not_valid_before, not_valid_after (code/internal/db/schema/migrations/oss/postgres/34/03_worker_authentication.up.sql:54)
-left out: a change of wt_full_name that cannot be followed: sql parser error: Expected: AS, found: text at Line: 20, Column: 28 (code/internal/db/schema/migrations/oss/postgres/1/02_domains.up.sql:20)
 left out: a script that makes statements about tables or types (code/internal/db/schema/migrations/oss/postgres/69/01_rename_constraints.up.sql:8)
 left out: a script that makes statements about tables or types (code/internal/db/schema/migrations/oss/postgres/69/01_rename_constraints.up.sql:66)
 left out: auth_ldap_account.member_of_groups: a rule about this kind of value (code/internal/db/schema/migrations/oss/postgres/65/01_ldap.up.sql:394)
 left out: auth_ldap_managed_group.group_names: a rule about this kind of value (code/internal/db/schema/migrations/oss/postgres/65/01_ldap.up.sql:547)
 left out: session_state.active_time_range: a rule about this kind of value (code/internal/db/schema/migrations/oss/postgres/92/02_session_state_tstzrange.up.sql:56)
-left out: auth_ldap_account.full_name: no single type wt_full_name is in these files (code/internal/db/schema/migrations/oss/postgres/65/01_ldap.up.sql:388)
-left out: auth_oidc_account.full_name: no single type wt_full_name is in these files (code/internal/db/schema/migrations/oss/postgres/2/04_oidc.up.sql:141)
 left out: credential_static_json_credential_hst.valid_range: no single type tstzrange is in these files (code/internal/db/schema/migrations/oss/postgres/71/13_static_credential_history.up.sql:52)
 left out: credential_static_password_credential_hst.valid_range: no single type tstzrange is in these files (code/internal/db/schema/migrations/oss/postgres/101/01_credential_static_password_credential.up.sql:81)
 left out: credential_static_ssh_private_key_credential_hst.valid_range: no single type tstzrange is in these files (code/internal/db/schema/migrations/oss/postgres/71/13_static_credential_history.up.sql:129)
@@ -91,6 +88,7 @@ not checked: cannot read the rule of the SQL type wt_bexprfilter
 not checked: cannot read the rule of the SQL type wt_canonical_grant
 not checked: cannot read the rule of the SQL type wt_description
 not checked: cannot read the rule of the SQL type wt_email
+not checked: cannot read the rule of the SQL type wt_full_name
 not checked: cannot read the rule of the SQL type wt_name
 not checked: cannot read the rule of the SQL type wt_network_address
 not checked: cannot read the rule of the SQL type wt_public_id
@@ -100,4 +98,4 @@ not checked: cannot read the rule of the SQL type wt_tagpair
 not checked: cannot read the rule of the SQL type wt_target_alias
 not checked: cannot read the rule of the SQL type wt_url
 not checked: cannot read the rule of the SQL type wt_url_safe_id
-0 match, 0 partly, 5 differ, 7 missing, 249 unnamed, 16 not checked, 69 left out
+0 match, 0 partly, 5 differ, 7 missing, 249 unnamed, 17 not checked, 66 left out

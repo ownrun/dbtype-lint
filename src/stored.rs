@@ -8,7 +8,7 @@ use crate::code::Language;
 use crate::compare::{is_table, label, plain};
 use crate::report::{Finding, Kind, Place};
 use crate::rust::{Crate, Field, Held};
-use crate::sql::database::Database;
+use crate::sql::database::{Database, is_same_name};
 use crate::sql::migrations::last;
 use crate::sql::{Item, Schema};
 use crate::values::amount::Amounts;
@@ -323,7 +323,7 @@ pub fn gone(schema: &Schema, source: &Crate) -> Vec<(String, Finding)> {
         let has = |own: &str| {
             let columns = schema.items.keys();
             let mut columns = columns.filter_map(|key| key.strip_prefix(&prefix));
-            columns.any(|column| plain(column) == plain(own))
+            columns.any(|column| is_same_name(own, column, plain))
         };
         if !has_all || has(&field.column) {
             continue;

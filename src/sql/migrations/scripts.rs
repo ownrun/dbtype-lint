@@ -7,7 +7,7 @@ use sqlparser::keywords::Keyword;
 use sqlparser::tokenizer::{Location, Span, Token, TokenWithSpan};
 
 use crate::report::Place;
-use crate::sql::database::{is_word, keyword};
+use crate::sql::database::{is_same_name, is_word, keyword};
 use crate::sql::migrations::table::Failure;
 use crate::sql::migrations::words::{
     dynamic_change, is_about_keys, name_of, names_if_missing, start,
@@ -247,7 +247,10 @@ impl Migrations {
             }
             _ => Vec::new(),
         };
-        let is_named = |name: &str| missing.iter().any(|one| one.eq_ignore_ascii_case(name));
+        let is_named = |name: &str| {
+            let mut names = missing.iter();
+            names.any(|one| is_same_name(one, name, str::to_lowercase))
+        };
         let is_there = |piece: &&[TokenWithSpan]| {
             start(piece).is_none_or(|at| {
                 let name = name_of(&piece[at..]);

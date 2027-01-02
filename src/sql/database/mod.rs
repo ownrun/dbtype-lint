@@ -16,10 +16,22 @@ use crate::values::rule::Rule;
 pub use pattern::mysql_pattern;
 use types::{mysql_type, numbers, postgres_type, serial, sqlite_type, texts};
 use words::{
-    cockroach_words, mysql_words, sqlite_words, with_commas, with_known_not_null,
-    with_plain_comments, with_short_types, without_lists, without_placeholders,
+    cockroach_words, mysql_words, sqlite_words, with_commas, with_domain_as, with_known_not_null,
+    with_plain_comments, with_short_types, without_commands, without_lists, without_placeholders,
 };
 pub use words::{is_word, keyword, parts};
+
+/// PostgreSQL cuts a name after 63 bytes.
+fn cut(name: &str) -> &str {
+    &name[..name.floor_char_boundary(63)]
+}
+
+/// Whether a name in the code is the one in the SQL, which can be cut. Only then does it have 60 bytes
+/// or more, as a character has up to four.
+pub fn is_same_name(code: &str, sql: &str, form: fn(&str) -> String) -> bool {
+    let (code, short) = (form(code), form(sql));
+    code == short || ((60..64).contains(&sql.len()) && code.starts_with(&short))
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, clap::ValueEnum)]
 pub enum Database {
@@ -112,10 +124,21 @@ impl Database {
     pub fn tokens(self, text: &str) -> Result<Vec<TokenWithSpan>, (Location, String)> {
         // Drizzle writes this between statements. MySQL has no comment that starts with `-->`.
         let text = text.replace("--> statement-breakpoint", "--  statement-breakpoint");
-        let text = without_placeholders(&text);
-        Tokenizer::new(self.dialect(), &text)
+        let mut text = without_placeholders(&text);
+        if matches!(self, Self::Postgres | Self::Cockroach) {
+            text = without_commands(&text);
+        }
+        let mut tokens = Tokenizer::new(self.dialect(), &text)
             .tokenize_with_location()
-            .map_err(|err| (err.location, err.message))
+            .map_err(|err| (err.location, err.message))?;
+        if self == Self::Postgres {
+            for token in &mut tokens {
+                if let Token::Word(word) = &mut token.token {
+                    word.value.truncate(cut(&word.value).len());
+                }
+            }
+        }
+        Ok(tokens)
     }
 
     pub fn parse(self, tokens: &[TokenWithSpan]) -> Result<Statement, ParserError> {
@@ -139,7 +162,7 @@ impl Database {
             .cloned()
             .collect();
         match self {
-            Self::Postgres => with_known_not_null(&without_lists(&tokens)),
+            Self::Postgres => with_known_not_null(&without_lists(&with_domain_as(tokens))),
             Self::Cockroach => cockroach_words(&tokens),
             Self::Mysql | Self::Mariadb => mysql_words(&with_plain_comments(tokens)),
             Self::Sqlite => sqlite_words(&with_short_types(&with_commas(tokens))),

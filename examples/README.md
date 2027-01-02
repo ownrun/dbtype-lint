@@ -108,14 +108,14 @@ Fleet is only sent and never stored, and Formbricks lets nobody choose `members`
 | [river](https://github.com/riverqueue/river), a job queue | Go | PostgreSQL | 2 | 0 |  |
 | [procrastinate](https://github.com/procrastinate-org/procrastinate), a task queue | Python | PostgreSQL | 2 | 1 | 1 NULL |
 | [listenbrainz](https://github.com/metabrainz/listenbrainz-server), a history of music | Python | PostgreSQL | 1 | 3 | 2 values, 1 NULL |
-| [supabase-auth](https://github.com/supabase/auth), the login server of Supabase | Go | PostgreSQL | 1 | 29 | 28 NULL, 1 size of a number |
-| [kaka-api](https://github.com/navikt/kaka-api), quality reviews | Kotlin | PostgreSQL | 0 | 66 | 66 NULL |
+| [supabase-auth](https://github.com/supabase/auth), the login server of Supabase | Go | PostgreSQL | 1 | 30 | 29 NULL, 1 size of a number |
+| [kaka-api](https://github.com/navikt/kaka-api), quality reviews | Kotlin | PostgreSQL | 0 | 94 | 94 NULL |
 | [datamate](https://github.com/ModelEngine-Group/DataMate), data for AI models | Python | PostgreSQL | 0 | 24 | 21 NULL, 3 missing columns |
 | [harness](https://github.com/harness/harness), code hosting | Go | PostgreSQL | 0 | 27 | 25 NULL, 2 `SET NULL` |
 | [thingsboard](https://github.com/thingsboard/thingsboard), an IoT platform | Java | PostgreSQL | 0 | 23 | 23 NULL |
 | [dolphinscheduler](https://github.com/apache/dolphinscheduler), a workflow scheduler | Java | PostgreSQL, MySQL | 0 | 9 | 9 size of a number |
 | [zed](https://github.com/zed-industries/zed), the server of a code editor | Rust | PostgreSQL | 0 | 7 | 7 NULL |
-| [authelia](https://github.com/authelia/authelia), a login server | Go | SQLite, MySQL | 0 | 6 | 6 NULL |
+| [authelia](https://github.com/authelia/authelia), a login server | Go | SQLite, MySQL | 0 | 7 | 7 NULL |
 | [vaultwarden](https://github.com/dani-garcia/vaultwarden), a password server | Rust | PostgreSQL, SQLite, MySQL | 0 | 6 | 6 NULL |
 | [db-gpt](https://github.com/eosphoros-ai/DB-GPT), agents for data | Python | MySQL | 0 | 9 | 5 NULL, 3 missing columns (the code adds one of them when it runs), 1 kind of value |
 | [boundary](https://github.com/hashicorp/boundary), access to servers | Go | PostgreSQL | 0 | 5 | 5 size of a number |

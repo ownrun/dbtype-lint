@@ -92,8 +92,8 @@ impl Migrations {
     }
 
     /// The rule with its name. PostgreSQL makes one, and a later migration can use it.
-    /// shortcut: PostgreSQL cuts a name after 63 bytes. Do it here too when `DROP CONSTRAINT` does not
-    /// find such a long name. Until then, its table is in doubt.
+    /// shortcut: PostgreSQL shortens the parts of a name that it makes to 63 bytes in all. Do it here too
+    /// when `DROP CONSTRAINT` does not find such a long name. Until then, its table is in doubt.
     pub(super) fn named(
         &self,
         owner: &str,

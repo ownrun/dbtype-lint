@@ -16,6 +16,7 @@ use super::syntax::{flat, place, without_option};
 use crate::code::Language;
 use crate::plain;
 use crate::sql::Schema;
+use crate::sql::database::is_same_name;
 use crate::stored::{Basic, Native};
 use crate::typescript::prisma::{PRISMA, is_prisma};
 
@@ -30,8 +31,8 @@ impl RustType {
                 ..
             } => {
                 let is_meant = |one: &&Column| match one.is_explicit {
-                    true => one.name.to_lowercase() == column,
-                    false => plain(&one.name) == plain(column),
+                    true => is_same_name(&one.name, column, str::to_lowercase),
+                    false => is_same_name(&one.name, column, plain),
                 };
                 let found = columns.iter().filter(is_meant);
                 return found
@@ -52,7 +53,7 @@ impl RustType {
             _ => return Vec::new(),
         };
         let mut fields = self.struct_fields(source, item, self.table().is_some());
-        fields.retain(|field| field.column.to_lowercase() == column);
+        fields.retain(|field| is_same_name(&field.column, column, str::to_lowercase));
         fields
     }
 

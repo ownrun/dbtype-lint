@@ -82,4 +82,4 @@ left out: user_memories_preferences.tags: a list of any texts (code/packages/dat
 left out: users.interests: a list of any texts (code/packages/database/migrations/0063_add_columns_for_several_tables.sql:12)
 left out: verify_criteria.tags: a list of any texts (code/packages/database/migrations/0160_acceptance_check_assets.sql:32)
 differ: global_files.creator can be NULL, and globalFiles.creator cannot
-3 match, 0 partly, 1 differ, 0 missing, 1154 unnamed, 0 not checked, 80 left out
+3 match, 0 partly, 1 differ, 0 missing, 1156 unnamed, 0 not checked, 80 left out
