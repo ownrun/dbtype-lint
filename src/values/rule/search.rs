@@ -129,8 +129,12 @@ impl Case {
             .zip(&progress.places)
             .map(|((pattern, _), places)| pattern.step(places, c))
             .collect();
-        let is_lost = |((_, matches), places): (&(Pattern, bool), &BTreeSet<usize>)| {
-            *matches && places.is_empty()
+        let is_lost = |((pattern, matches), places): (&(Pattern, bool), &BTreeSet<usize>)| {
+            if *matches {
+                places.is_empty()
+            } else {
+                pattern.is_done(places)
+            }
         };
         if self.patterns.iter().zip(&places).any(is_lost) {
             return None;
@@ -391,6 +395,23 @@ mod tests {
             .take(5)
             .flatten()
             .collect()
+    }
+
+    /// Each character that is not allowed doubled the states, although a text with one is lost.
+    #[test]
+    fn many_characters_can_be_forbidden() {
+        let all = [
+            "/", ":", "<", ">", "#", "&", "%", "!", "a", "b", "c", "d", "e", "f",
+        ];
+        let none = |all: &[&str]| {
+            let rules = all.iter().map(|c| pattern(c, false));
+            rules.fold(Rule::length(0, Some(99)), |rule, one| rule.and(&one))
+        };
+        let one_more = shortest_within(&none(&all[1..]), &none(&all), |a, b| a != b, 1_000_000);
+        assert_eq!(one_more, Ok(Some(("/".to_owned(), 1))));
+        let more = none(&all).and(&Rule::length(0, Some(98)));
+        let longer = shortest_within(&none(&all), &more, |a, b| a != b, 1_000_000);
+        assert!(longer.is_ok_and(|found| found.is_some_and(|(_, count)| count == 99)));
     }
 
     fn pattern(text: &str, matches: bool) -> Rule {

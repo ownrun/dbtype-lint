@@ -16,6 +16,8 @@ pub struct Pattern {
     next: Vec<Places>,
     /// Where a text can end.
     last: Places,
+    /// Where it can end, and also after any other characters.
+    done: Places,
 }
 
 /// A part of an expression: how it can start and end, and whether it can be empty.
@@ -70,6 +72,7 @@ impl Pattern {
             sets: Vec::new(),
             next: vec![Places::new()],
             last: Places::new(),
+            done: Places::new(),
         };
         let parts: Vec<Part> = branches(hir)?
             .iter()
@@ -81,6 +84,14 @@ impl Pattern {
             pattern.last.insert(0);
         }
         *pattern.next.first_mut()? = whole.first;
+        let has = |from: usize, to: usize| pattern.next.get(from).is_some_and(|n| n.contains(&to));
+        let is_loop = |at: &usize| {
+            let set = pattern.sets.get(at.wrapping_sub(1));
+            has(*at, *at) && set.is_some_and(|set| *set == Set::all())
+        };
+        let loops: Vec<_> = pattern.last.iter().copied().filter(is_loop).collect();
+        let is_done = |at: &usize| loops.iter().any(|one| has(*at, *one));
+        pattern.done = pattern.last.iter().copied().filter(is_done).collect();
         Some(pattern)
     }
 
@@ -250,6 +261,11 @@ impl Pattern {
 
     pub fn ends(&self, places: &Places) -> bool {
         !places.is_disjoint(&self.last)
+    }
+
+    /// Whether every longer text matches too.
+    pub fn is_done(&self, places: &Places) -> bool {
+        !places.is_disjoint(&self.done)
     }
 
     pub fn sets(&self) -> impl Iterator<Item = &Set> {

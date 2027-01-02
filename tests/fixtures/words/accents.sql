@@ -9,5 +9,10 @@ CREATE TABLE places (
     half varchar(9) NOT NULL CHECK (half IN ('café')),
     slug varchar(6) NOT NULL CHECK (regexp_like(slug, '^[a-z]+\\z', 'c')),
     spaces varchar(9) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'ecole ' CHECK (spaces IN ('école')),
-    number enum('a', 'b') NOT NULL DEFAULT '2'
+    number enum('a', 'b') NOT NULL DEFAULT '2',
+    no_number enum('10', '20') NOT NULL DEFAULT '3',
+    country varchar(3) NOT NULL CHECK (char_length(country) = 3),
+    short varchar(9) NOT NULL CHECK (char_length(short) = 2),
+    state enum('Open', 'bar') NOT NULL CHECK (state IN ('open', 'bar')),
+    place enum('café', 'bar') NOT NULL CHECK (place IN ('cafe', 'bar'))
 );

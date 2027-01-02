@@ -41,7 +41,7 @@ impl Reader<'_> {
         });
     }
 
-    fn refuse<T>(&self, expr: &Expr, what: impl Into<String>) -> Result<T, Unreadable> {
+    pub(super) fn refuse<T>(&self, expr: &Expr, what: impl Into<String>) -> Result<T, Unreadable> {
         Err(Unreadable {
             what: what.into(),
             place: place(self.path, expr.span()),
