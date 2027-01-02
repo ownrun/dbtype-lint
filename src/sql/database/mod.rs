@@ -16,10 +16,18 @@ use crate::values::rule::Rule;
 pub use pattern::mysql_pattern;
 use types::{mysql_type, numbers, postgres_type, serial, sqlite_type, texts};
 use words::{
-    cockroach_words, mysql_words, sqlite_words, with_known_not_null, with_plain_comments,
-    with_short_types, without_lists, without_placeholders,
+    cockroach_words, mysql_words, sqlite_words, with_commas, with_domain_as, with_known_not_null,
+    with_plain_comments, with_short_types, without_commands, without_lines, without_lists,
+    without_placeholders,
 };
 pub use words::{is_word, keyword, parts};
+
+/// Whether a name is the one in the SQL. PostgreSQL cuts both after 63 bytes, and people write what is
+/// left or the whole name.
+pub fn is_same_name(name: &str, sql: &str) -> bool {
+    let cut = |name: &str| name[..name.floor_char_boundary(63)].to_owned();
+    name == sql || (name.len().max(sql.len()) > 63 && cut(name) == cut(sql))
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, clap::ValueEnum)]
 pub enum Database {
@@ -113,9 +121,15 @@ impl Database {
         // Drizzle writes this between statements. MySQL has no comment that starts with `-->`.
         let text = text.replace("--> statement-breakpoint", "--  statement-breakpoint");
         let text = without_placeholders(&text);
-        Tokenizer::new(self.dialect(), &text)
-            .tokenize_with_location()
-            .map_err(|err| (err.location, err.message))
+        let read = |text: &str| Tokenizer::new(self.dialect(), text).tokenize_with_location();
+        let tokens = if self.is_postgres() {
+            // The rest of a line for `psql` can be text that is no SQL at all.
+            let tokens = read(&text).or_else(|err| read(&without_lines(&text)).map_err(|_| err));
+            tokens.map(without_commands)
+        } else {
+            read(&text)
+        };
+        tokens.map_err(|err| (err.location, err.message))
     }
 
     pub fn parse(self, tokens: &[TokenWithSpan]) -> Result<Statement, ParserError> {
@@ -139,10 +153,10 @@ impl Database {
             .cloned()
             .collect();
         match self {
-            Self::Postgres => with_known_not_null(&without_lists(&tokens)),
+            Self::Postgres => with_known_not_null(&without_lists(&with_domain_as(tokens))),
             Self::Cockroach => cockroach_words(&tokens),
             Self::Mysql | Self::Mariadb => mysql_words(&with_plain_comments(tokens)),
-            Self::Sqlite => sqlite_words(&with_short_types(&tokens)),
+            Self::Sqlite => sqlite_words(&with_short_types(&with_commas(tokens))),
         }
     }
 

@@ -389,6 +389,86 @@ mod tests {
         assert_eq!(names, expected);
     }
 
+    /// Real migrations have all of these, and the parser knows none of them.
+    #[test]
+    fn rare_forms_of_changes_are_followed() {
+        let long = "a".repeat(62);
+        let long = format!(
+            "CREATE TABLE a ({long}bc int CHECK ({long}bc > 0), {long}x int);
+             ALTER TABLE a RENAME COLUMN {long}b TO b; ALTER TABLE a DROP COLUMN {long}x;"
+        );
+        let rule = "r".repeat(70);
+        let script = format!(
+            "CREATE TABLE a (id int); DO $$ BEGIN
+               IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = '{rule}') THEN
+                 ALTER TABLE a ADD CONSTRAINT {rule} CHECK (id > 0);
+               END IF;
+             END $$;"
+        );
+        let cases = [
+            (
+                Database::Postgres,
+                "CREATE TABLE a (id int); ALTER TABLE a ALTER COLUMN id DROP IDENTITY IF EXISTS;
+                 ALTER TABLE a ALTER id DROP IDENTITY;",
+                "a: id",
+            ),
+            (Database::Postgres, &long, "a: b"),
+            (Database::Postgres, &script, "a: id"),
+            (
+                Database::Postgres,
+                "CREATE DOMAIN app.short text CONSTRAINT one CHECK (length(value) < 9);
+                 CREATE DOMAIN long AS text; CREATE TABLE a (id app.short);",
+                "a: id, app.short, long",
+            ),
+            (
+                Database::Postgres,
+                "SET LOCAL a.b = 'on';\n\\ir v2.9.1_004.sql\nCREATE TABLE a (id int);\n\\ir b.sql\n\
+                 CREATE TABLE b (id int);\nSELECT 'x'\n\\gexec\nCREATE TABLE c (id int);",
+                "a: id, b: id, c: id",
+            ),
+            (
+                Database::Postgres,
+                "CREATE TABLE \"{{ index .Options \"Namespace\" }}\".\"a\" (id int);
+                 CREATE TABLE \"${schema}\".b (id int);",
+                "a: id, b: id",
+            ),
+            (
+                Database::Postgres,
+                "CREATE TABLE a (id int); INSERT INTO b VALUES ('\n\\end{document}'); DROP TABLE a;
+                 CREATE TABLE b (x text);",
+                "b: x",
+            ),
+            (
+                Database::Mysql,
+                "CREATE TABLE a (id int); ALTER TABLE a RENAME `to`; ALTER TABLE `to` RENAME b;
+                 ALTER TABLE b RENAME AS c; ALTER TABLE c RENAME COLUMN id TO x;",
+                "c: x",
+            ),
+            (
+                Database::Sqlite,
+                "CREATE TABLE a (v FLOAT[512] NOT NULL CHECK (typeof(v) == 'blob'), id INTEGER);
+                 ALTER TABLE main.a ADD COLUMN main text; DROP TABLE IF EXISTS main.b;",
+                "a: v, id, main",
+            ),
+        ];
+        for (database, text, expected) in cases {
+            let mut found = Migrations::new(database);
+            found.read(&Arc::from(Path::new("1.sql")), text);
+            assert!(found.left_out.is_empty(), "{text}: {:?}", found.left_out);
+            let tables = found.tables.iter().map(|(name, table)| {
+                let columns: Vec<_> = table.columns.iter().map(|c| c.name.as_str()).collect();
+                format!("{name}: {}", columns.join(", "))
+            });
+            let all: Vec<_> = tables.chain(found.types.keys().cloned()).collect();
+            assert_eq!(all.join(", "), expected, "{text}");
+        }
+        // This is how PostgreSQL renames a column. MySQL refuses it, so it is no name of the table.
+        let mut found = Migrations::new(Database::Mysql);
+        let text = "CREATE TABLE a (id int); ALTER TABLE a RENAME id TO x;";
+        found.read(&Arc::from(Path::new("1.sql")), text);
+        assert!(found.tables.contains_key("a"), "{:?}", found.tables);
+    }
+
     #[test]
     fn folders_have_the_order_of_their_tool() {
         let sorted = |expected: &[&str]| {

@@ -10,7 +10,7 @@ use sqlparser::ast::{
 };
 
 use crate::report::{Place, Unreadable};
-use crate::sql::database::Collation;
+use crate::sql::database::{Collation, is_same_name};
 use crate::sql::migrations::{is_in, known, lower, object};
 use crate::sql::place;
 
@@ -98,7 +98,8 @@ pub(super) struct Table {
 impl Table {
     pub(super) fn column(&mut self, name: &Ident) -> Result<&mut Column, Failure> {
         let name = lower(name);
-        let found = self.columns.iter_mut().find(|column| column.name == name);
+        let mut columns = self.columns.iter_mut();
+        let found = columns.find(|column| is_same_name(&name, &column.name));
         found.ok_or_else(|| Failure::from("no earlier migration creates the column"))
     }
 
@@ -110,6 +111,7 @@ impl Table {
         new: &Ident,
     ) -> Result<(), Failure> {
         let column = self.column(old)?;
+        let old = &Ident::new(column.name.clone());
         column.name = lower(new);
         column.place = place(path, new.span);
         let (from, to) = (column_rule(&lower(old)), column_rule(&lower(new)));

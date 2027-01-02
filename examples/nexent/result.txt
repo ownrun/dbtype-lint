@@ -1,3 +1,4 @@
+left out: nexent.ag_resource_review_t: a rule over resource_type, version_no (code/deploy/sql/migrations/v2.9.1_005_resource_review_submissions.sql:24)
 left out: nexent.file_cleanse_job_t: a rule over status, artifact (code/deploy/sql/migrations/v2.9.0_010_file_cleanse_job.sql:30)
 left out: nexent.file_cleanse_job_t: a rule over status, attempt_id, owner_id, lease_until (code/deploy/sql/migrations/v2.9.0_010_file_cleanse_job.sql:31)
 left out: nexent.file_cleanse_job_t: a rule over run_id, scope_kind, knowledge_id, file_id, file_version (code/deploy/sql/migrations/v2.9.0_011_file_cleanse_scope.sql:18)
@@ -111,7 +112,6 @@ left out: a change of nexent.conversation_message_t that cannot be followed: no 
 left out: a change of nexent.model_record_t that cannot be followed: no earlier migration creates it (code/deploy/sql/migrations/v2.9.0_merged_migrations.sql:861)
 left out: a change of nexent.user_account_t that cannot be followed: no earlier migration creates the column (code/deploy/sql/migrations/v2.9.0_merged_migrations.sql:1153)
 left out: a script that changes tables or types only in some cases (code/deploy/sql/migrations/v2.9.0_merged_migrations.sql:1153)
-left out: a migration that cannot be read: Unexpected character '_' (code/deploy/sql/migrations/v2.9.1_005_resource_review_submissions.sql:49)
 left out: nexent.agent_execution_t.resource_versions: a rule about this kind of value (code/deploy/sql/migrations/v2.9.0_merged_migrations.sql:718)
 left out: nexent.conversation_memory_completion_t.selected_items: a rule about this kind of value (code/deploy/sql/migrations/v2.9.0_merged_migrations.sql:878)
 left out: nexent.file_cleanse_job_t.artifact: a rule about this kind of value (code/deploy/sql/migrations/v2.9.0_010_file_cleanse_job.sql:34)
@@ -136,4 +136,4 @@ differ: nexent.ag_skill_tools_rel_t.skill_id can be NULL, and SkillToolRelation.
 differ: nexent.ag_skill_tools_rel_t.tool_id can be NULL, and SkillToolRelation.tool_id cannot
 differ: nexent.memory_records_t.tenant_id can be NULL, and MemoryRecord.tenant_id cannot
 differ: nexent.memory_records_t.user_id can be NULL, and MemoryRecord.user_id cannot
-0 match, 0 partly, 4 differ, 0 missing, 859 unnamed, 0 not checked, 134 left out
+0 match, 0 partly, 4 differ, 0 missing, 869 unnamed, 0 not checked, 134 left out

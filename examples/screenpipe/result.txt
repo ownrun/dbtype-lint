@@ -1,7 +1,7 @@
 left out: activity_intervals: a rule over start_at, end_at (code/crates/screenpipe-db/src/migrations/20260817000000_create_activity_ledger.sql:37)
 left out: starred_sessions: a rule over start, end (code/crates/screenpipe-db/src/migrations/20261002190000_starred_sessions.sql:9)
-left out: a change of speaker_embeddings that cannot be followed: sql parser error: Expected: ',' or ')' after column definition, found: [512] at Line: 11, Column: 20 (code/crates/screenpipe-db/src/migrations/20241108202826_create_speaker_table.sql:9)
 left out: activity_actions.confidence: a rule about this kind of value (code/crates/screenpipe-db/src/migrations/20260817000000_create_activity_ledger.sql:53)
 left out: activity_intervals.confidence: a rule about this kind of value (code/crates/screenpipe-db/src/migrations/20260817000000_create_activity_ledger.sql:33)
 left out: activity_tasks.confidence: a rule about this kind of value (code/crates/screenpipe-db/src/migrations/20260817000000_create_activity_ledger.sql:16)
+left out: speaker_embeddings.embedding: a rule about this kind of value (code/crates/screenpipe-db/src/migrations/20241108202826_create_speaker_table.sql:13)
 0 match, 0 partly, 0 differ, 0 missing, 209 unnamed, 0 not checked, 6 left out

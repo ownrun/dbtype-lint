@@ -742,6 +742,45 @@ fn a_table_that_is_not_followed_keeps_its_name() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// PostgreSQL cuts a name after 63 bytes, and code can use both.
+#[test]
+fn a_name_that_the_database_cuts_is_the_same() -> anyhow::Result<()> {
+    let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cut_names");
+    std::fs::create_dir_all(&folder)?;
+    let long = "begrunnelsen_er_mangelfull_eller_ikke_skriftliggjort_i_vedtaket_";
+    let sql = format!(
+        "CREATE TABLE notes (id int NOT NULL, {long}one text, {}_og_i_saken boolean NOT NULL);",
+        "klagefristen_er_oversittet_og_det_er_ikke_kommentert_i_klagen"
+    );
+    std::fs::write(folder.join("1.sql"), sql)?;
+    let code = format!(
+        "@Entity @Table(name = \"notes\") class Note(
+           @Id val id: Int,
+           @Column(name = \"{}\") val one: String?,
+           val klagefristenErOversittetOgDetErIkkeKommentertIKlagenOgISaken: Boolean,
+           @Column(name = \"{long}\") val other: String?,
+           @Column(name = \"begrunnelsen\") val gone: String?,
+         )
+         interface Notes : JpaRepository<Note, Int> {{
+           @Query(\"SELECT {} FROM notes\", nativeQuery = true) fun all(): List<String>
+         }}",
+        &long[..63],
+        &format!("{long}one"),
+    );
+    std::fs::write(folder.join("Note.kt"), code)?;
+    let (text, _) = lint(&folder, &["--migrations", ".", "--kotlin", "."])?;
+    let differ: Vec<_> = text
+        .lines()
+        .filter(|line| line.contains("differ: "))
+        .collect();
+    assert_eq!(
+        differ,
+        ["differ: the table notes has no column for Note.gone"],
+        "{text}"
+    );
+    Ok(())
+}
+
 /// A script can add the column to all tables, also if it names none of them.
 #[test]
 fn a_loop_over_all_tables_can_add_the_column() -> anyhow::Result<()> {

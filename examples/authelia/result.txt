@@ -3,12 +3,10 @@ differ: totp_configurations.issuer can be NULL, and TOTPConfiguration.Issuer can
 differ: webauthn_credentials.attachment can be NULL, and WebAuthnCredential.Attachment cannot
 differ: webauthn_credentials.attestation_format can be NULL, and WebAuthnCredential.AttestationFormat cannot
 0 match, 0 partly, 4 differ, 0 missing, 201 unnamed, 0 not checked, 0 left out
-left out: a change of totp_configurations that cannot be followed: sql parser error: Expected: TO, found: EOF (code/internal/storage/migrations/mysql/V0002.WebAuthn.up.sql:1)
-left out: a change of u2f_devices that cannot be followed: sql parser error: Expected: TO, found: EOF (code/internal/storage/migrations/mysql/V0002.WebAuthn.up.sql:4)
-left out: a change of webauthn_devices that cannot be followed: sql parser error: Expected: TO, found: EOF (code/internal/storage/migrations/mysql/V0003.WebAuthnKIDLength.up.sql:1)
 left out: a procedure that can change tables (code/internal/storage/migrations/mysql/V0007.ConsistencyFixes.up.sql:4)
 left out: a procedure that can change tables (code/internal/storage/migrations/mysql/V0007.ConsistencyFixes.up.sql:21)
 left out: a procedure that can change tables (code/internal/storage/migrations/mysql/V0040.OAuth2RefreshTokenGracePeriod.up.sql:6)
 differ: migrations.version_before can be NULL, and Migration.Before cannot
+differ: totp_configurations.issuer can be NULL, and TOTPConfiguration.Issuer cannot
 differ: webauthn_credentials.attestation_format can be NULL, and WebAuthnCredential.AttestationFormat cannot
-0 match, 0 partly, 2 differ, 0 missing, 201 unnamed, 0 not checked, 6 left out
+0 match, 0 partly, 3 differ, 0 missing, 201 unnamed, 0 not checked, 3 left out

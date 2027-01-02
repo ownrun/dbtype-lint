@@ -62,6 +62,8 @@ pub(super) fn head_length(tokens: &[TokenWithSpan]) -> usize {
 
 /// Whether a change that the parser does not know can be about values. Keys and the time of a check
 /// are not.
+/// shortcut: after `ALTER COLUMN id DROP IDENTITY`, the column still counts as filled. Change it there if
+/// somebody misses a line about an `INSERT` without it.
 pub(super) fn can_change(operation: &[TokenWithSpan]) -> bool {
     let words: Vec<_> = operation.iter().filter_map(keyword).collect();
     let keys = [
@@ -77,6 +79,15 @@ pub(super) fn can_change(operation: &[TokenWithSpan]) -> bool {
         _ if words.contains(&Keyword::ENFORCED) => true,
         [Keyword::ADD | Keyword::DROP | Keyword::RENAME, next, ..] if keys.contains(&next) => false,
         [Keyword::ALTER, Keyword::CONSTRAINT | Keyword::INDEX, ..] => false,
+        [Keyword::ALTER, .., Keyword::DROP, Keyword::IDENTITY]
+        | [
+            Keyword::ALTER,
+            ..,
+            Keyword::DROP,
+            Keyword::IDENTITY,
+            Keyword::IF,
+            Keyword::EXISTS,
+        ] => false,
         _ => words.iter().any(|word| CHANGES.contains(word)),
     }
 }
