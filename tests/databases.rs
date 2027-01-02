@@ -504,6 +504,40 @@ fn a_very_long_rule_is_read() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// SQLite 3.54 takes the first four tables and refuses the others.
+#[test]
+fn sqlite_needs_no_comma_between_two_rules() {
+    let all = "CHECK (v IN ('a', 'b'))";
+    for (rules, is_read) in [
+        (
+            format!(", UNIQUE (id) FOREIGN KEY (id) REFERENCES u (id) ON DELETE CASCADE {all}"),
+            true,
+        ),
+        (
+            format!(", CONSTRAINT one UNIQUE (id) CONSTRAINT two {all}"),
+            true,
+        ),
+        (format!(", {all} PRIMARY KEY (id), UNIQUE (v)"), true),
+        (
+            format!(", FOREIGN KEY (id) REFERENCES u {all} UNIQUE (id)"),
+            true,
+        ),
+        (format!(" FOREIGN KEY (id) REFERENCES u (id), {all}"), false),
+        (format!(", UNIQUE (id) w text, {all}"), false),
+    ] {
+        let text =
+            format!("CREATE TABLE t (id integer, \"check\" text UNIQUE, v text NOT NULL{rules});");
+        let mut schema = Schema {
+            database: Sqlite,
+            ..Schema::default()
+        };
+        schema.read(&Arc::from(Path::new("t.sql")), &text);
+        assert_eq!(schema.findings.is_empty(), is_read, "{text}");
+        let checks = schema.items.get("t.v").map(|item| item.checks.len());
+        assert_eq!(checks, is_read.then_some(1), "{text}");
+    }
+}
+
 /// A partition with a rule of its own stays, and one whose whole table is not in the dump.
 #[test]
 fn only_partitions_without_own_rules_are_left_out() {

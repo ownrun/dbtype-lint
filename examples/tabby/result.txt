@@ -1,6 +1,2 @@
-left out: a change of users that cannot be followed: sql parser error: Expected: ',' or ')' after column definition, found: CONSTRAINT at Line: 12, Column: 5 (code/ee/tabby-db/migrations/0002_users-table.up.sql:1)
-left out: a change of invitations that cannot be followed: sql parser error: Expected: ',' or ')' after column definition, found: CONSTRAINT at Line: 7, Column: 5 (code/ee/tabby-db/migrations/0003_invitations-table.up.sql:1)
-left out: a change of repositories that cannot be followed: sql parser error: Expected: ',' or ')' after column definition, found: CONSTRAINT at Line: 6, Column: 5 (code/ee/tabby-db/migrations/0008_repositories-table.up.sql:1)
-left out: a change of refresh_tokens that cannot be followed: sql parser error: Expected: ',' or ')' after column definition, found: FOREIGN at Line: 17, Column: 3 (code/ee/tabby-db/migrations/0026_clean-up-tables.up.sql:9)
 not checked: cannot compare ingested_documents.status: cannot read the rule of IngestedDocStatus
-0 match, 0 partly, 0 differ, 0 missing, 50 unnamed, 1 not checked, 4 left out
+0 match, 0 partly, 0 differ, 0 missing, 60 unnamed, 1 not checked, 0 left out

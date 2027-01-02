@@ -1,6 +1,2 @@
-left out: a change of assets_new that cannot be followed: sql parser error: Expected: ',' or ')' after column definition, found: FOREIGN at Line: 7, Column: 9 (code/packages/db/drizzle/0029_short_gunslinger.sql:1)
-left out: a change of assets that cannot be followed: no earlier migration creates it (code/packages/db/drizzle/0030_blue_synch.sql:1)
-left out: a change of assets that cannot be followed: no earlier migration creates it (code/packages/db/drizzle/0030_blue_synch.sql:2)
-left out: a change of assets that cannot be followed: no earlier migration creates it (code/packages/db/drizzle/0030_blue_synch.sql:3)
 differ: tagsonbookmarks.attachedby can be NULL, and tagsOnBookmarks.attachedBy cannot
-0 match, 0 partly, 1 differ, 0 missing, 223 unnamed, 0 not checked, 4 left out
+0 match, 0 partly, 1 differ, 0 missing, 227 unnamed, 0 not checked, 0 left out

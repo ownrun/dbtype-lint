@@ -424,6 +424,36 @@ pub(super) fn with_short_types(tokens: &[TokenWithSpan]) -> Vec<TokenWithSpan> {
     kept
 }
 
+/// SQLite needs no comma between two rules of a table, such as `UNIQUE (a) FOREIGN KEY (b) ...`. It
+/// needs the one behind the last column.
+pub(super) fn with_commas(tokens: Vec<TokenWithSpan>) -> Vec<TokenWithSpan> {
+    const STARTS: &[&str] = &["CONSTRAINT", "PRIMARY", "UNIQUE", "CHECK", "FOREIGN"];
+    if tokens.first().and_then(keyword) != Some(Keyword::CREATE) {
+        return tokens;
+    }
+    let mut kept: Vec<TokenWithSpan> = Vec::new();
+    let mut depth = 0_i32;
+    let mut is_rule = false;
+    // `UNIQUE` in `CONSTRAINT one UNIQUE (a)` starts no other rule.
+    let mut has_brackets = false;
+    for token in tokens {
+        let before = kept.last().map(|token| &token.token);
+        let is_first = matches!(before, Some(Token::LParen | Token::Comma));
+        let is_start = depth == 1 && STARTS.iter().any(|word| is_word(&token, word));
+        if depth == 1 && is_first {
+            is_rule = is_start;
+            has_brackets = false;
+        } else if is_start && is_rule && has_brackets {
+            kept.push(with(&token, Token::Comma));
+            has_brackets = false;
+        }
+        has_brackets |= token.token == Token::RParen;
+        depth += opened(&token);
+        kept.push(token);
+    }
+    kept
+}
+
 pub(super) fn sqlite_words(tokens: &[TokenWithSpan]) -> Vec<TokenWithSpan> {
     let mut kept: Vec<TokenWithSpan> = Vec::new();
     for token in tokens {
